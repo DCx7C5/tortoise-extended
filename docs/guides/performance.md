@@ -251,7 +251,7 @@ import asyncio
 async def parallel_search(query_embeddings: list[list[float]]):
     async def search_single(embedding):
         return (
-            await Entity.filter(embedding__cosine_distance=[[embedding], 0.5])
+            await Entity.filter(embedding__cosine_distance=[embedding, 0.5])
             .order_by("embedding__cosine_distance")
             .limit(10)
         )

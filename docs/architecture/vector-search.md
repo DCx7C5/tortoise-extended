@@ -220,7 +220,7 @@ async def batch_search(query_embeddings: list[list[float]], limit: int = 10):
     results = []
     for embedding in query_embeddings:
         similar = (
-            await Entity.filter(embedding__cosine_distance=[[embedding], 0.5])
+            await Entity.filter(embedding__cosine_distance=[embedding, 0.5])
             .order_by("embedding__cosine_distance")
             .limit(limit)
         )

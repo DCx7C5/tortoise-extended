@@ -463,7 +463,7 @@ await RedisCache.init(url="redis://localhost:6379/0")
 @cached(ttl=120)
 async def similar_products(vec):
     return (
-        await Product.filter(embedding__cosine_distance=[[vec], 0.7])
+        await Product.filter(embedding__cosine_distance=[vec, 0.7])
         .order_by("embedding__cosine_distance")
         .limit(12)
     )
@@ -571,7 +571,9 @@ auto-filters `deleted_at IS NULL` on every default-manager query while
 1. **Import order**: `import tortoise_extended` MUST come before `from tortoise import Tortoise`
 2. **Vector dimensions**: Must match `VectorField(dimensions=N)` exactly
 3. **IVFFlat**: Table must have data before creating the index
-4. **Filter tuples**: Use `=[[vector], threshold]` (list containing the pair), not `=([vector], threshold)`
+4. **Similarity filters**: pass `=[vector, threshold]` — one list holding the query vector and the
+   cutoff number. Never `=[[vector], threshold]`: the extra nesting makes the query vector
+   `[[…]]`, which PostgreSQL rejects
 5. **BaseHierarchyModel**: declares `path`, `name`, `parent_id`, `depth`, `namespace` itself — subclass and add your own fields
 6. **BaseGraphEdgeModel helpers are sync QuerySet-returning**: call `.all()` (async) to execute
 7. **Cache is optional**: Redis must be initialized separately via `RedisCache.init()`
