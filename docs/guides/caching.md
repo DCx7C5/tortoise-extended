@@ -7,8 +7,12 @@ step: `CachedField` (Postgres authoritative, Redis is a read-through cache) and
 Both are **wrappers**: they take an existing scalar field instance and reproduce its
 database column exactly — SQL type, nullability, default, uniqueness, index, comment,
 `describe()` and migration output — while carrying the cache metadata
-(`ttl`, `namespace`, `serializer`, `backend`). Adopting one is schema-neutral: the
+(`ttl`, `namespace`, `serializer`, `backend`, `description`). Adopting one is schema-neutral: the
 migrations render the inner field, so a column does not change when you wrap it.
+
+`description` defaults to the inner field's. Setting it on the wrapper overrides that value for
+the column comment (`COMMENT ON COLUMN`), `describe()` and migration output; without either, a
+`#:` comment above the model attribute fills it.
 
 They are optional. Nothing changes for models that do not use them.
 

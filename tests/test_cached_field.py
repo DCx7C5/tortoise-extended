@@ -231,6 +231,26 @@ class CommentedItem(Model):
         app = "shop"
 
 
+class DescribedItem(Model):
+    """Model whose cache field takes its description from the ``#:`` comment."""
+
+    #: Metaclass-filled title comment
+    title = CachedField(CharField(max_length=64))
+
+    class Meta:
+        app = "shop"
+
+
+class DescribedOverrideItem(Model):
+    """Model where the wrapper description outranks the ``#:`` comment."""
+
+    #: Comment the metaclass must not turn into the column description
+    title = CachedField(CharField(max_length=64), description="wrap")
+
+    class Meta:
+        app = "shop"
+
+
 def _app_item(app_label: str) -> type[Model]:
     """Declare a model named ``Item`` in *app_label* (two same-named models)."""
 
@@ -572,6 +592,88 @@ class TestCommentConvergence:
         second = _render_field(rebuilt)
         assert _rendered_signature(second) == _rendered_signature(first)
         assert rebuilt.deconstruct() == field.deconstruct()
+
+
+# ---------------------------------------------------------------------------
+# Description precedence — wrapper override, inner fallback, ``#:`` comment
+# ---------------------------------------------------------------------------
+
+
+class TestDescriptionPrecedence:
+    def test_constructor_keyword_is_accepted_by_both_fields(self) -> None:
+        cache_aside = CachedField(TortoiseCharField(max_length=8), description="wrap")
+        write_through = RedisPrimaryField(TextField(null=True), description="wrap")
+        assert cache_aside.description == "wrap"
+        assert write_through.description == "wrap"
+
+    @pytest.mark.parametrize("field_cls", [CachedField, RedisPrimaryField])
+    def test_both_field_kinds_report_the_override(self, field_cls: type) -> None:
+        # A class-level override of describe() or deconstruct() on one concrete
+        # field must not silently diverge from the base contract.
+        inner = TortoiseCharField(max_length=8, description="inner")
+        wrapped = field_cls(inner, description="wrap")
+        assert wrapped.describe(False)["description"] == "wrap"
+        assert wrapped.deconstruct()[2]["description"] == "wrap"
+
+    def test_wrapper_description_wins_on_all_three_surfaces(self) -> None:
+        inner = TortoiseCharField(max_length=8, description="inner")
+        wrapped = CachedField(inner, description="wrap")
+        # The three surfaces schema generation and ``makemigrations`` read: the
+        # attribute, ``describe(False)`` and the deconstructed kwargs. Before
+        # the ``describe()`` fix the latter reported the inner field's comment.
+        assert wrapped.description == "wrap"
+        assert wrapped.describe(False)["description"] == "wrap"
+        assert wrapped.describe(True)["description"] == "wrap"
+        assert wrapped.deconstruct()[2]["description"] == "wrap"
+
+    def test_inner_description_is_preserved_without_an_override(self) -> None:
+        inner = TortoiseCharField(max_length=8, description="inner")
+        wrapped = CachedField(inner)
+        assert wrapped.description == "inner"
+        assert wrapped.describe(False)["description"] == "inner"
+        assert wrapped.deconstruct()[2]["description"] == "inner"
+
+    def test_missing_description_on_both_stays_unset(self) -> None:
+        wrapped = CachedField(TortoiseCharField(max_length=8))
+        assert wrapped.description is None
+        assert wrapped.describe(False).get("description") is None
+        assert "description" not in wrapped.deconstruct()[2]
+
+    def test_explicit_none_falls_back_to_the_inner_description(self) -> None:
+        inner = TortoiseCharField(max_length=8, description="inner")
+        wrapped = CachedField(inner, description=None)
+        assert wrapped.description == "inner"
+        assert wrapped.describe(False)["description"] == "inner"
+        assert wrapped.deconstruct()[2]["description"] == "inner"
+
+    def test_metaclass_comment_fills_an_empty_description(self) -> None:
+        field = DescribedItem._meta.fields_map["title"]
+        expected = "Metaclass-filled title comment"
+        assert field.description == expected
+        assert field.describe(False)["description"] == expected
+
+    def test_wrapper_override_survives_the_metaclass_comment(self) -> None:
+        field = DescribedOverrideItem._meta.fields_map["title"]
+        assert field.description == "wrap"
+        assert field.describe(False)["description"] == "wrap"
+
+    def test_deconstruct_emits_one_description_kwarg(self) -> None:
+        inner = TortoiseCharField(max_length=8, description="inner")
+        # The inner deconstruction already carries a description; the wrapper
+        # must replace it, never append a second/duplicate kwarg.
+        assert inner.deconstruct()[2]["description"] == "inner"
+        kwargs = CachedField(inner, description="wrap").deconstruct()[2]
+        assert list(kwargs).count("description") == 1
+        assert kwargs["description"] == "wrap"
+
+    def test_migration_writer_renders_the_override(self) -> None:
+        inner = TortoiseCharField(max_length=8, description="inner")
+        wrapped = CachedField(inner, description="wrap")
+        rendered = _render_field(wrapped)
+        assert "description='wrap'" in rendered
+        assert "description='inner'" not in rendered
+        rebuilt = _round_trip_field(wrapped)
+        assert rebuilt.deconstruct() == wrapped.deconstruct()
 
 
 # ---------------------------------------------------------------------------

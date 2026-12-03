@@ -735,8 +735,10 @@ from tortoise_extended.fields import CachedField, RedisPrimaryField
 ### Constructor
 
 ```python
-CachedField(inner, *, ttl=None, namespace="cachefield", serializer=None, backend=None)
-RedisPrimaryField(inner, *, ttl=None, namespace="cachefield", serializer=None, backend=None)
+CachedField(inner, *, ttl=None, namespace="cachefield", serializer=None, backend=None,
+            description=None)
+RedisPrimaryField(inner, *, ttl=None, namespace="cachefield", serializer=None, backend=None,
+                  description=None)
 ```
 
 | Parameter | Type | Default | Meaning |
@@ -746,6 +748,7 @@ RedisPrimaryField(inner, *, ttl=None, namespace="cachefield", serializer=None, b
 | `namespace` | `str` | `"cachefield"` | Redis namespace; the backend prepends it to every key |
 | `serializer` | `Serializer \| None` | `None` | Backend serializer override |
 | `backend` | `CacheBackend \| None` | `None` | Injected backend (tests); otherwise resolved lazily from `RedisCache` |
+| `description` | `str \| None` | `None` | Column comment and `describe()` value; `None` falls back to the inner field's description, so the DDL and the reported description always agree |
 
 ### Python Type
 

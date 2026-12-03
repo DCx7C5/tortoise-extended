@@ -94,6 +94,9 @@ class _CachedFieldBase[V](Field[V]):
     :param backend: Explicit backend. When omitted, a namespace-scoped
         :class:`~tortoise_extended.cache.redis.RedisCacheBackend` is resolved
         lazily from the class-level Redis pool on every access.
+    :param description: Column comment override. ``None`` (the default) keeps
+        the inner field's description; when set, the wrapper's value wins for
+        the column comment, :meth:`describe` and :meth:`deconstruct`.
     :raises ValueError: If *inner* violates any construction-time refusal.
 
     .. note::
@@ -115,6 +118,7 @@ class _CachedFieldBase[V](Field[V]):
         namespace: str = "cachefield",
         serializer: Serializer | None = None,
         backend: CacheBackend | None = None,
+        description: str | None = None,
     ) -> None:
         inner = _require_field_instance(inner)
         inner_name = type(inner).__name__
@@ -159,7 +163,7 @@ class _CachedFieldBase[V](Field[V]):
             db_default=inner.db_default,
             unique=inner.unique,
             db_index=self.inner.index,
-            description=inner.description,
+            description=description if description is not None else inner.description,
             validators=list(self.inner.validators),
         )
 
@@ -239,9 +243,11 @@ class _CachedFieldBase[V](Field[V]):
         The inner description is copied wholesale — field type, python type,
         nullability, default, constraints and per-dialect ``db_field_types`` —
         and only the identity keys are overwritten with the wrapper's own.
-        ``description`` / ``docstring`` are filled from the wrapper when the
-        inner field has none: the model metaclass attaches a ``#:`` comment to
-        the wrapper attribute, not to the inner instance.
+        ``description`` is always taken from the wrapper when set, so
+        :meth:`describe` agrees with the column comment and
+        :meth:`deconstruct`; ``docstring`` is filled from the wrapper only when
+        the inner field has none: the model metaclass attaches a ``#:`` comment
+        to the wrapper attribute, not to the inner instance.
 
         :param serializable: ``True`` for JSON-safe values, ``False`` for raw
             Python objects (see :meth:`tortoise.fields.base.Field.describe`).
@@ -250,7 +256,7 @@ class _CachedFieldBase[V](Field[V]):
         desc = self.inner.describe(serializable)
         desc["name"] = self.model_field_name
         desc["db_column"] = self.source_field or self.model_field_name
-        if desc.get("description") is None and self.description is not None:
+        if self.description is not None:
             desc["description"] = self.description
         if desc.get("docstring") is None and self.docstring is not None:
             desc["docstring"] = self.docstring

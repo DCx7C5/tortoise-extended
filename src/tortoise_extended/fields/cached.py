@@ -347,7 +347,9 @@ class CachedField[V](_CachedFieldBase[V]):
     silent ``None``.
 
     The constructor is inherited from
-    :class:`~tortoise_extended.fields._cached_base._CachedFieldBase`.
+    :class:`~tortoise_extended.fields._cached_base._CachedFieldBase` and accepts
+    the same keywords, including ``description=`` to override the inner field's
+    column comment (and therefore ``describe()`` / ``deconstruct()``).
 
     Usage::
 
