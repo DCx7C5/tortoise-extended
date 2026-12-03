@@ -71,7 +71,8 @@ Raises `RecursiveCTEError` if no anchor query was set.
 ### Basic Pattern
 
 ```python
-from pypika_tortoise import PostgreSQLQuery, Table, RawSQL
+from pypika_tortoise import PostgreSQLQuery, Table
+from tortoise.expressions import RawSQL
 from tortoise_extended import RecursiveCTE
 
 entities = Table("entities")

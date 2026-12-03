@@ -420,7 +420,9 @@ excludes soft-deleted rows; opt out per-query with `.with_deleted()` /
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `Model.all()/.filter()/.exclude()/.get()/.get_or_none()` | `SoftDeleteQuerySet` | Live rows only |
+| `Model.all()/.filter()/.exclude()` | `SoftDeleteQuerySet` | Live rows only |
+| `Model.get()` | `QuerySetSingle[Self]` | Single live row; raises `DoesNotExist` |
+| `Model.get_or_none()` | `QuerySetSingle[Self \| None]` | Single live row or `None` |
 | `Model.with_deleted()` | `SoftDeleteQuerySet` | Include soft-deleted rows |
 | `Model.only_deleted()` | `SoftDeleteQuerySet` | Soft-deleted rows only |
 | `instance.delete()` | `None` | Soft delete (sets `deleted_at`) |
@@ -486,7 +488,7 @@ children themselves would be handled. This base replaces both halves.
 | Field | Type | Description |
 |-------|------|-------------|
 | `deleted_at` | `DatetimeField(null=True, default=None, db_index=True)` | `NULL` = live row (from `BaseSoftDeleteModel`) |
-| `parent_id` | declared by the concrete class | Adjacency-list parent key |
+| `parent_id` | inherited from the identity base (`BaseNode` UUID, `BaseUnifiedNode` BigInt), or declared by the concrete class over a bare identity base | Adjacency-list parent key |
 | `depth` / `is_root` / `child_count` / `namespace` / `metadata_json` | — | from `NodeMixin` |
 
 ### Methods

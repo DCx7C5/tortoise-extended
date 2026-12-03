@@ -6,6 +6,8 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
 ### Added
 
 - `PgCryptoError` is re-exported from the package root, so
@@ -15,6 +17,12 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 - `PGPSymEncrypt` and `PGPSymDecrypt` are re-exported from the package root **and** from
   `tortoise_extended.expressions`, matching `Digest` / `DigestHex` / `HMACDigest`. Shipped in 0.2.0
   but reachable only from `tortoise_extended.expressions.pgcrypto`.
+- `CachedField` / `RedisPrimaryField` accept a `description=` keyword (`_CachedFieldBase.__init__`),
+  overriding the inner field's column comment. It reaches every surface that consumes a
+  description — `COMMENT ON COLUMN`, `describe()` and `deconstruct()` — and `describe()` now always
+  reports the wrapper's value when set, so the reported description and the emitted DDL cannot
+  disagree. `description=None` (the default) keeps the inner field's value; a `#:` comment above the
+  model attribute still fills it when neither is set.
 
 ### Changed
 
@@ -45,6 +53,67 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 - `fields/char.py` and `docs/api/fields.md` attributed the `character varying` warning to
   PostgreSQL 18; it comes from TimescaleDB's `create_hypertable()`. Both now say so and document
   the `ALTER TABLE … ALTER COLUMN … TYPE text` path for columns that predate the switch.
+- A full docs-versus-source audit before the release found the vector pages teaching a query that
+  cannot run: 29 examples wrote `order_by("embedding__cosine_distance")` (and the l2 / inner-product
+  equivalents), but a filter name is not a model field — Tortoise raises
+  `FieldError: Unknown field embedding__cosine_distance`. Proved against live PostgreSQL, then
+  every example rewritten to annotate the distance and order by the alias
+  (`annotate(distance=CosineDistance("embedding", ValueWrapper(vec))).order_by("distance")`), with
+  thresholds expressed as `distance__lte`. Five snippets also imported `RawSQL` from
+  `pypika_tortoise`, which does not export it (the README used it without importing it at all); all
+  now import it from `tortoise.expressions`.
+- The same audit corrected claims that contradicted the library rather than drifted from it: the
+  IVFFlat example used `vector_cosine_ops`, which `IVFFlatIndex` rejects (it accepts only the L2 and
+  inner-product classes); the IVFFlat `lists` rule of thumb had pgvector's two formulas swapped, and
+  its table contradicted both; `HybridSearch`'s scoring note described only the `l2`/`cosine` branch
+  while `inner_product` uses `x / (1 + |x|)`; the `<#>` ranges in `graph-filters.md` and
+  `vector-search.md` were wrong in value and direction (it is the negated inner product: −1
+  identical, 0 orthogonal, +1 opposite for unit vectors, and lower is more similar); empty vectors
+  were said to return infinite distance although pgvector rejects `[]` outright; `to_tree` was
+  documented as an instance method returning a `NodeTree` when it is a classmethod taking a node
+  slice and returning a list; `BaseGraphNodeModel` was said to extend `Model` directly when it
+  subclasses `BaseNode`; `GraphVectorSearch` was said to raise `HybridSearchError` when it raises
+  `GraphTraversalError`; `CONTRIBUTING.md` called `REDIS_PASSWORD` optional although the compose
+  stack refuses to start without it; `HybridSearch`'s `fts_language` and the index constructors'
+  `*args` / keyword-only `fields` were missing or shown positionally; `pathfinding.md` omitted
+  `source_field`, `target_field` and `max_cycles` and typed ids as `Any`; and the `cache.md`
+  `BaseCacheableModel` example used `VectorField` without importing it.
+- A final pass over the pages those two rounds had not reached found fabricated troubleshooting
+  content and wrong connection settings. `troubleshooting.md` quoted `psycopg2` exception classes
+  for an asyncpg library, said IVFFlat index creation *fails* on an empty table (it succeeds and
+  emits `NOTICE: ivfflat index created with little data` / `HINT: Drop the index…`, measured on
+  PostgreSQL 18.7 + pgvector 0.8.6), invented an `asyncpg.exceptions.ConnectionPoolTimeoutError`
+  (the pool raises a bare `TimeoutError`, or blocks), and documented a `ValueError` for a duplicate
+  table when `generate_schemas()` is idempotent (`safe=True`). Every dev DSN and `.env` example now
+  names the database the stack actually creates, `tortoise_test` — 15 examples said
+  `tortoise_extended`; pool sizes use the parameters Tortoise reads, `minsize` / `maxsize`
+  (`min_size` / `max_size` are silently ignored, so the old advice changed nothing). The
+  architecture pages were aligned with the models: the real `BaseNode` fields (`parent_id`, `name`,
+  `depth`, `is_root`, `child_count`, `namespace`, `metadata_json` — no `type`, `description` or
+  `embedding`), `BaseGraphEdgeModel`'s `edge_type` / `properties` / `namespace` /
+  `is_bidirectional`, the fact that only `VectorField` is registered into `tortoise.fields` (not
+  `LTreeField`), the three missing patch sites (`paginate`, `random`, `bulk_insert`), and pgvector's
+  two-branch `lists` formula. `docs/index.md` gained the five missing API pages; `AGENTS.md` gained
+  `pgcrypto`/`citext` and the generated `01`/`02` init scripts, the `pglast` upper bound, and the
+  `test_cached_field_live.py` AUTH-gated test; the README tree gained the five private modules it
+  omitted.
+- A fourth pass over the API reference found examples that could not work as written. The
+  `@invalidate` example repeated its namespace inside the pattern (`"entity:*"` with
+  `namespace="entity"`), but patterns are namespace-relative — the backend scans
+  `entity:entity:*` and matches nothing, so the example invalidated no cache entries; the same
+  wrong snippet sat in the `invalidate` docstring (`cache/decorators.py`) and is corrected there
+  too. The `CacheKey` examples omitted the builder's length-prefix envelope
+  (`"6:entity:3:get:3:123"`, not `"entity:get:123"`), and four cache examples filtered `type=`
+  on a model that declares `entity_type`, which raises `FieldError` at execution. The
+  `CreateContinuousAggregate` table omitted `start_offset`, `end_offset` and `source_table`, and
+  its generated SQL omitted `if_not_exists => TRUE`; the soft-delete table claimed `get()` /
+  `get_or_none()` return a `SoftDeleteQuerySet` when they return `QuerySetSingle`; `parent_id` was
+  attributed to the concrete class although `BaseNode` / `BaseUnifiedNode` declare it; seven field
+  constructors (`IPv4Field`, `InetField`, `MacAddr*`, `PathField`, `URLField`, `UUID4Field`,
+  `UUID7Field`) showed their keyword-only parameters as positional; `InetField`'s write-side list
+  omitted `bytes` and full-length `IPv4Interface` / `IPv6Interface` values; the bucket-unit list
+  omitted microseconds and milliseconds; and `TSVectorField` was said to *require* `source_fields`
+  with `stored=True` when it silently downgrades to a plain `tsvector` instead.
 
 
 ## [0.2.0] - 2026-11-26

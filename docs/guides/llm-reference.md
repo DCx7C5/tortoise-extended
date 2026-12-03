@@ -205,9 +205,15 @@ Category.filter(path__match="root.*.child")
 ### "Find similar items"
 
 ```python
+from pypika_tortoise import ValueWrapper
+from tortoise_extended import CosineDistance
+
 items = (
-    await Item.filter(embedding__cosine_distance=[query_embedding, 0.5])
-    .order_by("embedding__cosine_distance")
+    await Item.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_embedding))
+    )
+    .filter(distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 ```
@@ -465,8 +471,11 @@ await RedisCache.init(url="redis://localhost:6379/0")
 @cached(ttl=120)
 async def similar_products(vec):
     return (
-        await Product.filter(embedding__cosine_distance=[vec, 0.7])
-        .order_by("embedding__cosine_distance")
+        await Product.annotate(
+            distance=CosineDistance("embedding", ValueWrapper(vec))
+        )
+        .filter(distance__lte=0.7)
+        .order_by("distance")
         .limit(12)
     )
 ```

@@ -8,15 +8,16 @@ There is no PyPI release yet — install from git and pin a release tag (add `[r
 caching extras):
 
 ```bash
-uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.2.0"
+uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.3.0"
 ```
 
 ```python
 import tortoise_extended  # noqa: F401 — apply patches (must be imported BEFORE Tortoise.init())
 
+from pypika_tortoise import ValueWrapper
 from tortoise import Tortoise, fields
 from tortoise.models import Model
-from tortoise_extended import VectorField, HNSWIndex
+from tortoise_extended import CosineDistance, HNSWIndex, VectorField
 
 
 class Entity(Model):
@@ -33,10 +34,14 @@ await Tortoise.init(
     modules={"models": ["__main__"]},
 )
 
-# Query with vector similarity
+# Query with vector similarity. A filter name is not an orderable field: annotate the
+# distance term, then order by the annotation.
 entities = (
-    await Entity.filter(embedding__cosine_distance=[query_vec, 0.3])
-    .order_by("embedding__cosine_distance")
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=0.3)
+    .order_by("distance")
     .limit(10)
 )
 ```
@@ -124,6 +129,8 @@ src/tortoise_extended/
 ├── fields/
 │   ├── char.py            # CharField (TEXT column, Python-side length validation)
 │   ├── cached.py          # CachedField / RedisPrimaryField + cached_get/set/invalidate
+│   ├── _cached_base.py    # _CachedFieldBase (wraps an inner field, mirrors its column contract)
+│   ├── _cache_codec.py    # CacheCodec (tagged JSON envelope for cached values)
 │   ├── vector.py          # VectorField (pgvector vector type)
 │   ├── ltree.py           # LTreeField (PostgreSQL ltree type)
 │   ├── ipv4.py            # IPv4Field (PostgreSQL inet type)
@@ -136,7 +143,8 @@ src/tortoise_extended/
 │   └── uuid.py            # UUID4Field / UUID7Field
 ├── indexes/
 │   ├── hnsw_index.py        # HNSWIndex + IVFFlatIndex (pgvector DDL)
-│   └── ltree_index.py       # GiSTIndex
+│   ├── ltree_index.py       # GiSTIndex
+│   └── _dialect.py          # shared PostgreSQL-dialect guard for index DDL
 ├── expressions/
 │   ├── recursive_cte.py     # RecursiveCTE builder
 │   ├── graph_filters.py     # pgvector distance operators
@@ -149,6 +157,8 @@ src/tortoise_extended/
 │   ├── hybrid_search.py     # HybridSearch (vector + FTS weighted scoring)
 │   ├── ltree_filters.py     # ltree query operators
 │   ├── windows.py           # row_number / rank / dense_rank / ntile + windowed aggregates
+│   ├── _soft_delete.py      # soft-delete column detection (soft_delete_column)
+│   ├── _edge_filter.py      # shared edge-type filter (et_clause) + live-row predicate
 │   └── pgcrypto.py          # pgcrypto helpers (Digest, DigestHex, HMACDigest, PGPSymEncrypt, PGPSymDecrypt)
 ├── migrations/
 │   └── operations.py        # CreateHypertable, CreateContinuousAggregate
@@ -335,6 +345,7 @@ Builder for recursive Common Table Expressions. Works with pypika-tortoise's nat
 
 ```python
 from pypika_tortoise import PostgreSQLQuery, Table
+from tortoise.expressions import RawSQL
 from tortoise_extended import RecursiveCTE
 
 entities = Table("entities")
@@ -492,7 +503,7 @@ The suite is configured to fail on warnings (`filterwarnings = ["error"]`) and c
 
 ### Why self-contained VectorField?
 
-`tortoise-embeddings` monkey-patches functions we also patch (`get_filters_for_field`, `MetaInfo.add_field`, `Tortoise.init`, `MigrationWriter._format_operation`). Only one monkey-patch can win per function. Our self-contained ~185-line `VectorField` avoids the conflict entirely.
+`tortoise-embeddings` monkey-patches functions we also patch (`get_filters_for_field`, `MetaInfo.add_field`, `Tortoise.init`, `MigrationWriter._format_operation`). Only one monkey-patch can win per function. Our self-contained 232-line `VectorField` avoids the conflict entirely.
 
 ### Why raw SQL for graph helpers?
 

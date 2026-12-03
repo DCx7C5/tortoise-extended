@@ -81,6 +81,7 @@ from tortoise_extended import IPv4Field
 
 ```python
 IPv4Field(
+    *,
     null: bool = False,
     default: Any = None,
     description: str | None = None,
@@ -154,6 +155,7 @@ from tortoise_extended import InetField
 
 ```python
 InetField(
+    *,
     null: bool = False,
     default: Any = None,
     description: str | None = None,
@@ -200,11 +202,12 @@ v6 = await Server.create(name="web-02", ip="2001:db8::1")
 
 ### Notes
 
-- Accepts `str`, `ipaddress.IPv4Address` or `ipaddress.IPv6Address` on write;
-  always returns an address object on read
+- Accepts `str`, `bytes`, `ipaddress.IPv4Address` / `IPv6Address`, or an
+  `IPv4Interface` / `IPv6Interface` with a full-length prefix (`/32`, `/128`)
+  on write; always returns a plain address object on read
 - Invalid strings raise `ValueError` at save time and at load time
-- Interface/prefix notation (`192.168.1.0/24`) is **not** accepted — this
-  field stores plain host addresses only
+- Shorter prefix notation (`192.168.1.0/24`, `2001:db8::/64`) is **rejected** —
+  this field stores plain host addresses only
 - The `inet` type supports native indexing on PostgreSQL
 
 ---
@@ -224,12 +227,14 @@ from tortoise_extended import MacAddr8Field, MacAddrField
 
 ```python
 MacAddrField(
+    *,
     null: bool = False,
     default: Any = None,
     description: str | None = None,
 )
 
 MacAddr8Field(
+    *,
     null: bool = False,
     default: Any = None,
     description: str | None = None,
@@ -383,6 +388,7 @@ from tortoise_extended import PathField
 
 ```python
 PathField(
+    *,
     null: bool = False,
     default: Any = None,
     description: str | None = None,
@@ -453,6 +459,7 @@ from tortoise_extended import URLField
 
 ```python
 URLField(
+    *,
     null: bool = False,
     default: Any = None,
     description: str | None = None,
@@ -529,6 +536,7 @@ from tortoise_extended import UUID4Field
 
 ```python
 UUID4Field(
+    *,
     null: bool = False,
     default: UUID | Callable[[], UUID] | None = None,
     description: str | None = None,
@@ -596,6 +604,7 @@ from tortoise_extended import UUID7Field
 
 ```python
 UUID7Field(
+    *,
     null: bool = False,
     default: UUID | Callable[[], UUID] | None = None,
     description: str | None = None,

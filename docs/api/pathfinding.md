@@ -27,10 +27,12 @@ from tortoise_extended import shortest_path, all_paths, find_cycles
 await shortest_path(
     node_model: type,
     edge_model: type,
-    from_id: Any,
-    to_id: Any,
+    from_id: int | str | UUID,
+    to_id: int | str | UUID,
     max_hops: int = 6,
     edge_type: str | None = None,
+    source_field: str = "source_id",
+    target_field: str = "target_id",
 ) -> list[RowMapping] | None
 ```
 
@@ -54,11 +56,13 @@ path = await shortest_path(
 await all_paths(
     node_model: type,
     edge_model: type,
-    from_id: Any,
-    to_id: Any,
+    from_id: int | str | UUID,
+    to_id: int | str | UUID,
     max_hops: int = 6,
     max_paths: int = 10,
     edge_type: str | None = None,
+    source_field: str = "source_id",
+    target_field: str = "target_id",
 ) -> list[list[RowMapping]]
 ```
 
@@ -87,6 +91,9 @@ await find_cycles(
     edge_model: type,
     max_depth: int = 10,
     edge_type: str | None = None,
+    source_field: str = "source_id",
+    target_field: str = "target_id",
+    max_cycles: int | None = 100,
 ) -> list[list[RowMapping]]
 ```
 

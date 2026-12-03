@@ -52,7 +52,7 @@ Traversal methods (`children()`, `descendants()`, `ancestors()`, `siblings()`,
 | `bulk_add_children(rows, *, using_db=None)` | `list` | Seed one level in one transaction |
 | `root()` | `Self` | Walk to the root node (async) |
 | `is_ancestor_of(other)` / `is_descendant_of(other)` | `bool` | Ancestry checks (async) |
-| `to_tree()` | `NodeTree` | Materialise the subtree as nested dicts |
+| `to_tree(nodes)` | `list[NodeTree]` | Classmethod: build a nested forest from a flat node slice |
 | `move_to(new_parent)` | `None` | Re-parent a persisted node and shift the subtree (async) |
 | `connect` / `disconnect` / `neighbours` | edge row / `int` / `list` | Node↔edge sugar over a duck-typed `edge_model` |
 | `rebuild_derived(*, namespace=None)` | `int` | Recompute derived columns after out-of-band writes |
@@ -84,9 +84,11 @@ class Category(BaseNode):
 > Deprecated: `BaseGraphNodeModel` is the UUID4-pinned compatibility alias of
 > `BaseNode` (`models/node.py`). New models should derive from `BaseNode`.
 
-Abstract base class for graph nodes with adjacency list traversal. Extends
-`Model` directly and declares all of its own fields — subclass it and add only
-your extra columns.
+Abstract base class for graph nodes with adjacency list traversal. It is a thin
+subclass of `BaseNode`, not a standalone model: it inherits the `NodeMixin` /
+`TimestampMixin` columns (`parent_id`, `depth`, `namespace`, timestamps) and pins
+`id` to a `UUID4Field` for compatibility. Subclass it and add only your extra
+columns.
 
 ### Fields
 

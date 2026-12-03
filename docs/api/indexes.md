@@ -16,11 +16,12 @@ from tortoise_extended import HNSWIndex
 
 ```python
 HNSWIndex(
-    fields: tuple[str, ...],
+    *args,
+    fields: tuple[str, ...] | list[str] | None = None,
+    name: str | None = None,
     m: int = 16,
     ef_construction: int = 200,
     dist_metric: str = "vector_l2_ops",
-    name: str | None = None,
 )
 ```
 
@@ -28,7 +29,7 @@ HNSWIndex(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `fields` | `tuple[str, ...]` | Required | Field names to index |
+| `fields` | `tuple[str, ...] \| list[str] \| None` | `None` | Field names to index (keyword-only; supply this or positional expressions) |
 | `m` | `int` | `16` | Max connections per layer |
 | `ef_construction` | `int` | `200` | Candidate list size during build |
 | `dist_metric` | `str` | `"vector_l2_ops"` | Distance metric |
@@ -121,6 +122,9 @@ WITH (m = 32, ef_construction = 400);
 | Low memory | 8 | 100 | 32 |
 | Production | 24 | 300 | 100 |
 
+`ef` is not a constructor argument — it is the per-query `hnsw.ef_search` setting
+(`SET hnsw.ef_search = 64`): higher for recall, lower for speed.
+
 ### Performance
 
 - **Build time:** O(n × log(n))
@@ -144,10 +148,11 @@ from tortoise_extended import IVFFlatIndex
 
 ```python
 IVFFlatIndex(
-    fields: tuple[str, ...],
+    *args,
+    fields: tuple[str, ...] | list[str] | None = None,
+    name: str | None = None,
     lists: int = 100,
     dist_metric: str = "vector_l2_ops",
-    name: str | None = None,
 )
 ```
 
@@ -155,13 +160,16 @@ IVFFlatIndex(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `fields` | `tuple[str, ...]` | Required | Field names to index |
+| `fields` | `tuple[str, ...] \| list[str] \| None` | `None` | Field names to index (keyword-only; supply this or positional expressions) |
 | `lists` | `int` | `100` | Number of lists (clusters) |
 | `dist_metric` | `str` | `"vector_l2_ops"` | Distance metric |
 | `name` | `str \| None` | `None` | Custom index name |
 
-IVFFlat supports only the L2 and inner-product metrics (`vector_l2_ops`,
-`vector_ip_ops`, `halfvec_l2_ops`, `halfvec_ip_ops`).
+`IVFFlatIndex` accepts only the L2 and inner-product operator classes (`vector_l2_ops`,
+`vector_ip_ops`, `halfvec_l2_ops`, `halfvec_ip_ops`); any other value raises
+`IndexDefinitionError` at construction. pgvector itself also supports cosine IVFFlat, but this
+library deliberately does not — if you need one, create it with raw SQL and pair it with
+`CosineDistance`.
 
 ### Usage
 
@@ -181,7 +189,7 @@ class Chunk(models.Model):
             IVFFlatIndex(
                 fields=("embedding",),
                 lists=100,
-                dist_metric="vector_cosine_ops",
+                dist_metric="vector_l2_ops",
             )
         ]
 ```
@@ -190,36 +198,43 @@ class Chunk(models.Model):
 
 ```sql
 CREATE INDEX "ivfflat_chunks_embedding_abc123" ON chunks
-USING ivfflat (embedding vector_cosine_ops)
+USING ivfflat (embedding vector_l2_ops)
 WITH (lists = 100);
 ```
 
-### Lists Parameter
+### Lists and Probes
 
-| Rows | Recommended Lists |
-|------|-------------------|
-| < 10K | 100 |
-| 10K - 100K | 100-500 |
-| 100K - 1M | 500-2000 |
-| > 1M | 2000-10000 |
+| Rows | Lists |
+|------|-------|
+| up to 1M | `rows / 1000` — 10K → 10, 100K → 100, 1M → 1000 |
+| over 1M | `sqrt(rows)` — 4M → 2000, 100M → 10000 |
 
-(Recommendations follow the pgvector docs; not measured here.)
+(These are pgvector's published starting points, not measured here.)
 
-**Rule of thumb:** `lists = sqrt(rows)` for < 1M rows, `lists = rows / 1000` for > 1M rows.
+Set `ivfflat.probes` per query as well — pgvector's starting point is `sqrt(lists)`. Raising it
+trades speed for recall; at `probes = lists` the scan is exhaustive and the planner stops using
+the index entirely.
 
 ### Requirements
 
-- Data must exist before index creation
-- If the table is empty, index creation will fail
-- Create the table, load data, then create the IVFFlat index (via a later
-  migration or a startup `CREATE INDEX IF NOT EXISTS` statement)
+- Load data **before** creating the index — IVFFlat trains its lists with k-means, so an index
+  built on an empty table has nothing to cluster.
+- Creating the index on an empty table does **not** fail. PostgreSQL accepts the statement and
+  emits `NOTICE: ivfflat index created with little data`, `DETAIL: This will cause low recall`,
+  `HINT: Drop the index until the table has more data` (measured 2026-12-03, PostgreSQL 18.7 +
+  pgvector 0.8.6). The index exists but is useless — drop it and rebuild after the first backfill.
+- Route: create the table, load data, then create the IVFFlat index (via a later migration or a
+  startup `CREATE INDEX IF NOT EXISTS` statement).
 
 ### Performance
 
-- **Build time:** O(n × lists)
-- **Query time:** O(n/lists + lists)
-- **Memory:** O(n × sizeof(float))
-- **Recall:** 90-95% with proper lists
+- **Build:** k-means over the rows into `lists` clusters, so it grows with both the row count and
+  `lists`.
+- **Query:** scans the `probes` lists closest to the query vector; cost grows with rows per list
+  (`rows / lists`) and with `probes`.
+- **Memory:** one entry per indexed row plus the list centroids — less than HNSW.
+- **Recall:** set by `lists` and `probes` together; under-provisioning either degrades results
+  silently rather than erroring.
 
 ---
 
@@ -354,10 +369,10 @@ class Chunk(models.Model):
 ### After Data Insertion
 
 ```python
-# For IVFFlat (requires data)
+# Create the IVFFlat index after loading data
 await connections.get("default").execute_query("""
-    CREATE INDEX ivfflat_chunks_embedding 
-    ON chunks USING ivfflat (embedding vector_cosine_ops) 
+    CREATE INDEX ivfflat_chunks_embedding
+    ON chunks USING ivfflat (embedding vector_cosine_ops)
     WITH (lists = 100);
 """)
 ```

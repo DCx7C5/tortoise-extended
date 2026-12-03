@@ -122,12 +122,15 @@ Results (list[dict])
 
 The package applies monkey-patches at import time:
 
-1. **`VectorField` / `LTreeField` registration** — Adds both field types to `tortoise.fields`
+1. **`VectorField` registration** — installs `VectorField` into `tortoise.fields` (identity-guarded). `LTreeField` is **not** registered there; it is exported from `tortoise_extended` and its filters are patched
 2. **`HNSWIndex` / `IVFFlatIndex` / `GiSTIndex` registration** — Adds the index types to `tortoise.indexes`
 3. **`get_filters_for_field`** — Adds the pgvector (`__l2_distance`, `__cosine_distance`, `__inner_product`) and ltree (`__ancestor_of`, `__descendant_of`, `__match`, ...) filters (patches both `tortoise.filters` and `tortoise.models`)
 4. **pgvector codec** — Injects the **text** codec (`set_type_codec` without `format=`) for both
    `vector` and `halfvec` into every asyncpg connection via the pool init callback
-5. **Migration serialization** — Patches `MigrationWriter._format_operation` so `CreateHypertable` / `CreateContinuousAggregate` round-trip through the built-in `tortoise.migrations` writer (generic deconstruct-based fallback for custom operations)
+5. **`QuerySet.paginate`** — installs this package's offset pagination
+6. **`QuerySet.random`** — installs `ORDER BY RANDOM()` ordering
+7. **`Model.bulk_insert`** — installs the asyncpg `COPY` bulk loader
+8. **Migration serialization** — Patches `MigrationWriter._format_operation` so `CreateHypertable` / `CreateContinuousAggregate` round-trip through the built-in `tortoise.migrations` writer (generic deconstruct-based fallback for custom operations)
 
 These patches are applied once when `import tortoise_extended` executes, and can also be applied explicitly via the public `tortoise_extended.patch()` function (idempotent, safe to call repeatedly). They are safe because they extend existing functions without modifying core behavior.
 

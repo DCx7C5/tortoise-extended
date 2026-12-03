@@ -360,9 +360,15 @@ def invalidate(
 
     Usage:
 
-        @invalidate("entity:*", namespace="entity")
+        @invalidate("*", namespace="entity")
         async def update_entity(entity_id: str, data: dict):
             await Entity.filter(id=entity_id).update(**data)
+
+    Patterns are namespace-relative: the backend prefixes them with
+    ``namespace:`` before scanning, so a pattern must not repeat the
+    namespace (``"entity:*"`` under ``namespace="entity"`` scans
+    ``entity:entity:*`` and matches nothing). Pass ``"*"`` to clear the
+    namespace.
     """
 
     def decorator(

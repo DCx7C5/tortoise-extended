@@ -1901,13 +1901,77 @@ allowlist rejects anything else at construction with `PgCryptoError`.
   module.
 
 **Left alone deliberately.** `PGPEncryptedField.to_db_value`'s `:param value:` line still reads "the
-ciphertext to store, or ``None``" — the `str` case is covered by `:raises TypeError:`. The ~200
-remaining `cast()` calls in `cache/` are a separate, much larger cleanup: the standing no-cast
-directive has not been applied repo-wide, and the three in `_cached_base.py` are already recorded as
-load-bearing (§context of the 0.2.0 work).
+ciphertext to store, or ``None``" — the `str` case is covered by `:raises TypeError:`. The 205
+remaining `cast()` calls in `src/**/*.py` (46 of them under `cache/`; the largest single file is
+`expressions/graph_traversal.py` with 27, not a cache module) are a separate, much larger cleanup:
+the standing no-cast directive has not been applied repo-wide. Their status was measured on
+2026-12-03 rather than assumed. In `fields/_cached_base.py`, the `cast(F, value)` in
+`_require_field_instance` is gate-load-bearing: dropping it keeps **0 errors** but adds one
+`reportUnknownVariableType` warning on the return, so it stays. The two casts in `to_db_value` /
+`to_python_value` can be deleted with a clean **0 errors, 0 warnings, 0 notes**, but only because
+the local stub types those methods `-> Any` — the deletion trades an explicit narrowing for an
+ungated widening, and `reportAny = "none"` in `[tool.basedpyright]` would never flag it. They stay
+until the stub signature carries a real type, which is an upstream-shaped change, not a deletion.
 
 **Gate (2026-11-26, after all three commits).** `uv run ruff format --check src tests` clean ·
 `uv run ruff check src tests` clean · `uv run basedpyright` **0 errors, 0 warnings, 0 notes** ·
 `REDIS_PASSWORD=redis uv run --extra redis pytest tests/ -q` → **2199 passed, 1 skipped**. The +6
 over the release commit is exactly `test_exports.py` parametrising over the three new `__all__`
 names (2 tests each) — not new behaviour.
+
+## O. Release 0.3.0 — cached-field description override (2026-12-03)
+
+**Decision (user, 2026-12-03).** Cut the accumulated `[Unreleased]` content as `0.3.0`: minor, not
+patch, because the release adds public API (`description=` on the cached fields, the root
+`PgCryptoError` and `PGPSymEncrypt` / `PGPSymDecrypt` exports) and removes none. `pyproject.toml`
+0.2.0 → 0.3.0, `[Unreleased]` cut as `## [0.3.0] - 2026-12-03` and reopened empty, annotated tag
+`v0.3.0` on the release commit.
+
+**The feature.** `_CachedFieldBase.__init__` gains a keyword-only `description: str | None = None`
+forwarded to `Field.__init__` as `description if description is not None else inner.description`,
+and `describe()` now assigns the wrapper's description whenever it is set instead of only when the
+inner field has none. Before, `.description` reported the override while `describe(False)` still
+reported the inner comment, so `COMMENT ON COLUMN` and the schema introspection disagreed for the
+same field. `deconstruct()` already carried the wrapper value and needed no change — it is the
+surface `makemigrations` compares, and it must stay wrapper-first or every run sees a phantom
+change. A `#:` comment above the model attribute still fills an unset description, and an explicit
+`description=None` keeps the inner field's value rather than clearing it.
+
+**Tests (authored by `css-tester`, not the implementer).** `tests/test_cached_field.py` 67 → 77
+test functions (120 pytest items after parametrisation):
+constructor keyword on both field classes, override winning on all three surfaces
+(`.description`, `describe(False)`, `deconstruct()[2]`), inner-only preserved, neither set,
+explicit `None` falling back, `#:` metaclass fill, override surviving that comment, and a single
+`description` kwarg in the deconstruction. Mutation proof against the pre-fix source: reverting
+only `describe()` fails the three-surface test (`'inner' == 'wrap'`); reverting only the ctor line
+fails four tests; no assertion passes against both. `describe(True)`, migration rendering of the
+override and the `RedisPrimaryField` `describe`/`deconstruct` paths are not separately asserted —
+the last two are inherited from the same base.
+
+**Documentation.** `docs/api/fields.md` (signature + parameter row) and `docs/guides/caching.md`
+(knob list + precedence paragraph) describe the keyword; `CHANGELOG.md` §`[0.3.0]` records it.
+Install pins moved from `v0.2.0` to `v0.3.0` in seven places across six files (`README.md`,
+`installation.md` ×3, `migration.md`, `api/cache.md`, `guides/caching.md`) so that no page installs
+the previous release after tagging. Truth pass on the rest of `docs/`: 378 documented
+`from tortoise_extended…` names resolve against this tree (0 unimportable modules), 113 relative
+markdown links resolve, all 35 module paths in `docs/architecture/overview.md` exist, the `README.md`
+`src/` tree has no phantom entry (8 modules are collapsed into the `cache/` and `timescale/`
+one-line annotations by design, matching `AGENTS.md`), and no shipped page quotes a test count that
+could rot.
+
+**Gate (2026-12-03, working tree at the release commit).** `uv run ruff format --check src tests`
+→ **154 files already formatted** · `uv run ruff check src tests` → **All checks passed** ·
+`uv run basedpyright` → **0 errors, 0 warnings, 0 notes** ·
+`REDIS_PASSWORD=redis uv run --extra redis pytest tests/ -q` → **2210 passed, 1 skipped**
+(`test_all.py` aggregator; `tests/test_cached_field.py` alone is 120 items). Version
+consistency on four surfaces: `pyproject.toml` 0.3.0, `uv.lock` (one line, `uv lock` resolved 28
+packages with no other change), `importlib.metadata` → 0.3.0, and `uv build` emitting
+`tortoise_extended-0.3.0-py3-none-any.whl` / `.tar.gz` whose `METADATA` carries `Version: 0.3.0`.
+
+**Measured, not inherited: the `character varying` warning.** The `event_type` complaint from the
+live consumer was re-probed on this machine: `tortoise_extended.CharField` creates `text`,
+`tortoise.fields.CharField` creates `character varying(64)`, PostgreSQL 18.7 is silent on a varchar
+column, and `create_hypertable` on a varchar column emits the exact `WARNING` + `HINT` the user
+saw while `text` is silent. Attribution therefore belongs to TimescaleDB, not PostgreSQL 18, and
+the field only fixes columns created after the switch — a pre-existing `varchar` needs
+`ALTER TABLE … ALTER COLUMN … TYPE text` (documented in `docs/api/fields.md`).

@@ -19,6 +19,7 @@ HybridSearch(
     distance_metric: str = "cosine",
     vector_weight: float = 0.7,
     text_weight: float = 0.3,
+    fts_language: str = "english",
 )
 ```
 
@@ -31,6 +32,7 @@ HybridSearch(
 | `distance_metric` | `str` | `"cosine"` | `"cosine"`, `"l2"`, or `"inner_product"` |
 | `vector_weight` | `float` | `0.7` | Weight for vector similarity |
 | `text_weight` | `float` | `0.3` | Weight for text ranking |
+| `fts_language` | `str` | `"english"` | Text-search configuration; must be in the built-in regconfig allowlist (subclass to extend it — the constructor refuses unknown values to prevent regconfig injection) |
 
 ## Methods
 
@@ -89,7 +91,10 @@ results = await search.search(
 
 ## Notes
 
-- Scoring formula: `combined = vector_weight * (1 / (1 + distance)) + text_weight * ts_rank_cd`
+- Scoring formula: `combined = vector_weight * similarity + text_weight * ts_rank_cd`, where
+  `similarity = 1 / (1 + distance)` for `l2` and `cosine`, and `similarity = x / (1 + |x|)` for
+  `inner_product` with `x` the positive inner product (a monotone transform, so it preserves the
+  ordering)
 - Distance metrics: cosine (0=identical, 2=opposite), l2 (0=identical), inner_product (higher=more similar)
 - Raw SQL via `connections.get("default")` — requires initialized Tortoise ORM
 - The `tsvector_field` must exist on the table (add via trigger or computed column)

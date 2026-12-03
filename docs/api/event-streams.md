@@ -115,9 +115,10 @@ rows = await Event.time_series(
 
 Aggregates: `count`, `avg`, `sum`, `min`, `max`, `first`, `last`
 (`first`/`last` use the TimescaleDB ordered aggregates and require the time
-column). Bucket widths support `<count> <unit>` — seconds, minutes, hours,
-days, weeks. `month`/`year` are rejected (variable-length intervals cannot
-be bound as a fixed parameter).
+column). Bucket widths support `<count> <unit>` — microseconds, milliseconds,
+seconds, minutes, hours, days, weeks (plural forms are accepted).
+`month`/`year` are rejected (variable-length intervals cannot be bound as a
+fixed parameter).
 
 ### Pure-ORM range
 

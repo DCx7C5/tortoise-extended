@@ -82,6 +82,9 @@ operations = [
 | `query` | `str` | Required | Aggregate SELECT (must group by a `time_bucket(...)` column). Parsed with PostgreSQL's grammar and validated as exactly one bare `SELECT`/`WITH ... SELECT` statement before execution (a trailing `;` is stripped) — same shape contract as `ContinuousAggregateManager.create()`. |
 | `time_column` | `str` | `"time_bucket"` | Bucket column name |
 | `refresh_interval` | `str` | `"1 hour"` | Refresh policy interval |
+| `start_offset` | `str` | `"1 hour"` | Refresh-policy start offset |
+| `end_offset` | `str` | `"0"` | Refresh-policy end offset |
+| `source_table` | `str \| None` | `None` | Optional source hypertable; when given, the query is cross-checked to reference it |
 
 **Generated SQL:**
 ```sql
@@ -89,10 +92,14 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS "daily_event_stats"
 WITH (timescaledb.continuous) AS <query>;
 SELECT add_continuous_aggregate_policy(
     'daily_event_stats',
+    if_not_exists => TRUE,
     start_offset => INTERVAL '1 hour',
     end_offset => INTERVAL '0',
     schedule_interval => INTERVAL '1 hour');
 ```
+
+`if_not_exists => TRUE` makes the policy call idempotent, so replaying the migration does not
+raise when the policy already exists.
 
 **Rollback:** `DROP MATERIALIZED VIEW IF EXISTS "daily_event_stats"`
 

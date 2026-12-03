@@ -145,22 +145,30 @@ read-side only (see [Input Formats](#input-formats)).
 ### Query with Vector
 
 ```python
-from tortoise_extended import L2Distance, CosineDistance
+from pypika_tortoise import ValueWrapper
+from tortoise_extended import CosineDistance, L2Distance
 
 # Find similar chunks
 query_vec = [0.1, 0.2, 0.3, ...]
 
-# Cosine similarity
+# Cosine similarity. The distance must be annotated before it can be ordered:
+# ``embedding__cosine_distance`` is a filter name, not a model field.
 chunks = (
-    await Chunk.filter(embedding__cosine_distance=[query_vec, 0.5])
-    .order_by("embedding__cosine_distance")
+    await Chunk.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 
 # L2 distance
 chunks = (
-    await Chunk.filter(embedding__l2_distance=[query_vec, 0.3])
-    .order_by("embedding__l2_distance")
+    await Chunk.annotate(
+        distance=L2Distance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=0.3)
+    .order_by("distance")
     .limit(10)
 )
 ```

@@ -34,11 +34,7 @@ query = (
 **Example:**
 ```python
 # Find entities within L2 distance 0.5
-entities = (
-    await Entity.filter(embedding__l2_distance=[query_vec, 0.5])
-    .order_by("embedding__l2_distance")
-    .limit(10)
-)
+entities = await Entity.filter(embedding__l2_distance=[query_vec, 0.5])
 ```
 
 ---
@@ -68,11 +64,7 @@ query = (
 **Example:**
 ```python
 # Find entities within cosine distance 0.3
-entities = (
-    await Entity.filter(embedding__cosine_distance=[query_vec, 0.3])
-    .order_by("embedding__cosine_distance")
-    .limit(10)
-)
+entities = await Entity.filter(embedding__cosine_distance=[query_vec, 0.3])
 ```
 
 ---
@@ -95,20 +87,19 @@ query = (
 
 **SQL:** `<#>` operator (negated)
 
-**Range:** -∞ (least similar) to 0 (identical direction). `<#>` returns the **negated** inner
-product, so **lower = more similar**; filter with `.lte(-threshold)` — the `__inner_product`
-QuerySet filter applies exactly that negation for you.
+**Range:** `<#>` is the **negated** inner product. For unit-normalised vectors the raw
+operator runs from `-1` (identical direction) through `0` (orthogonal) to `+1` (opposite);
+for arbitrary vectors it is unbounded. **Lower = more similar**, so order ascending. When you
+need the positive inner product, negate once: `InnerProduct(...).lte(-threshold)` keeps rows
+whose inner product is `>= threshold`, and the `__inner_product` QuerySet filter applies exactly
+that negation for you.
 
 **Use case:** When vectors are normalized, faster than cosine
 
 **Example:**
 ```python
 # Find entities with inner product >= 0.8
-entities = (
-    await Entity.filter(embedding__inner_product=[query_vec, 0.8])
-    .order_by("embedding__inner_product")
-    .limit(10)
-)
+entities = await Entity.filter(embedding__inner_product=[query_vec, 0.8])
 ```
 
 ---
@@ -172,42 +163,62 @@ entities = await Entity.filter(embedding__inner_product=[query_vec, 0.8])
 
 ### Ordering
 
+A distance term must be **annotated** before it can be ordered: the filter name
+(`embedding__cosine_distance`) is not a model field, so `order_by` raises
+`FieldError: Unknown field embedding__cosine_distance for model …`.
+
 ```python
-# Order by distance (ascending = closest first)
+from pypika_tortoise import ValueWrapper
+from tortoise_extended import CosineDistance, InnerProduct
+
+# Cosine distance: ascending = closest first
 entities = (
-    await Entity.filter(embedding__cosine_distance=[query_vec, 0.5])
-    .order_by("embedding__cosine_distance")
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
+    )
+    .order_by("distance")
     .limit(10)
 )
 
-# Order by inner product (descending = most similar first)
+# Inner product: ``InnerProduct`` renders the raw ``<#>`` (negated) operator,
+# so ascending is still most similar first
 entities = (
-    await Entity.filter(embedding__inner_product=[query_vec, 0.8])
-    .order_by("-embedding__inner_product")
+    await Entity.annotate(
+        distance=InnerProduct("embedding", ValueWrapper(query_vec))
+    )
+    .order_by("distance")
     .limit(10)
 )
 ```
+
+To apply a threshold and an order together, filter the annotation rather than the
+field: `.filter(distance__lte=0.5)`. For `inner_product`, `distance__lte=-0.8`
+means "inner product `>= 0.8`" because the annotated term is already negated.
 
 ### Combined Filters
 
 ```python
 # Filter by type + vector distance
 entities = (
-    await Entity.filter(
-        type="TECHNOLOGY", embedding__cosine_distance=[query_vec, 0.5]
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
     )
-    .order_by("embedding__cosine_distance")
+    .filter(type="TECHNOLOGY", distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 
 # Filter by multiple conditions
 entities = (
-    await Entity.filter(
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(
         type__in=["TECHNOLOGY", "CONCEPT"],
         metadata__contains={"source": "arxiv"},
-        embedding__cosine_distance=[query_vec, 0.5],
+        distance__lte=0.5,
     )
-    .order_by("embedding__cosine_distance")
+    .order_by("distance")
     .limit(10)
 )
 ```
@@ -235,6 +246,8 @@ entities = (
 ## Notes
 
 - Threshold is inclusive (`le` for distance, `ge` for inner product)
-- Empty vectors return distance = ∞
+- Empty vectors (`[]`) are rejected by pgvector and cannot be stored, so they never reach a
+  distance operator; a **zero** vector is storable but pgvector does not index it for cosine
+  distance, so it never appears in an index-backed cosine scan
 - NULL vectors are excluded from results
 - Distance metrics must match index type (cosine query → cosine index)

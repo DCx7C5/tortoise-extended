@@ -16,7 +16,7 @@ Only one monkey-patch can win per function. Using `tortoise-embeddings` would br
 
 ### Our Solution
 
-Implement VectorField ourselves (~50 lines) plus pgvector codec (~30 lines). This gives us:
+Implement VectorField ourselves (~230 lines) plus pgvector codec (~30 lines). This gives us:
 
 - Full control over monkey-patches
 - No dependency conflicts
@@ -111,13 +111,14 @@ inconsistent indexes and wrong query patterns.
 Provide small, well-indexed abstract base models:
 
 - `BaseNode` (+ `NodeMixin`) — pk-free adjacency-list mixin plus a UUID7 identity
-  base: `id`, `name`, `type`, `description`, `embedding`, `metadata`, `parent_id`,
-  `depth`, `is_root`, `child_count`
+  base: `id`, `parent_id`, `name`, `depth`, `is_root`, `child_count`, `namespace`,
+  `metadata_json`, plus the `TimestampMixin` timestamps
 - `BaseGraphNodeModel` — deprecated compatibility alias of `BaseNode` pinned to
   UUID4 identity; do not build new models on it
 - `BaseGraphEdgeModel` — `source_id`/`target_id` (plain columns, no FK — one edge
-  table can link nodes of different types), `type`, `weight`, `metadata`,
-  plus `outgoing(...)` / `incoming(...)` queryset helpers
+  table can link nodes of different types), `edge_type`, `weight`, `properties`,
+  `namespace`, `is_bidirectional`, plus timestamps and `outgoing(...)` /
+  `incoming(...)` queryset helpers
 - `BaseHierarchyModel` — `path` `LTreeField`, `parent_id`, `depth`, `namespace`
   with a `GiSTIndex` on `path`
 - `BaseSample` (+ `SampleMixin`) — TimescaleDB multi-stream base with a BigInt
@@ -207,8 +208,9 @@ commitments.
    - `bit` + HNSW: ~150x faster build, 5–10% recall loss unless you
      **re-rank the top-100 hits against the full vector** (store both the
      `bit` index column and the original `vector`).
-   - IVFFlat: `lists` ≈ `sqrt(rows)` is the documented default; HNSW knobs
-     are `m`, `ef_construction` (build) and `ef_search` (query).
+   - IVFFlat: `lists` ≈ `rows / 1000` up to 1M rows and `sqrt(rows)` above it (pgvector's
+     documented starting points); HNSW knobs are `m`, `ef_construction` (build) and
+     `ef_search` (query).
    - **Anti-pattern:** quantizing only at write time with no re-rank path,
      or running a full-vector index at 50M+ rows "because accuracy".
      `VectorField` is storage-only today; a quantization-aware index would

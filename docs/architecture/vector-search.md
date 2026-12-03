@@ -115,10 +115,16 @@ class Entity(models.Model):
 ### L2 Distance (Euclidean)
 
 ```python
-# Query
+from pypika_tortoise import ValueWrapper
+from tortoise_extended import CosineDistance, InnerProduct, L2Distance
+
+# Query — annotate the distance, then order by the annotation
 entities = (
-    await Entity.filter(embedding__l2_distance=[query_vec, 0.5])
-    .order_by("embedding__l2_distance")
+    await Entity.annotate(
+        distance=L2Distance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 ```
@@ -132,8 +138,11 @@ entities = (
 ```python
 # Query
 entities = (
-    await Entity.filter(embedding__cosine_distance=[query_vec, 0.3])
-    .order_by("embedding__cosine_distance")
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=0.3)
+    .order_by("distance")
     .limit(10)
 )
 ```
@@ -145,16 +154,22 @@ entities = (
 ### Inner Product
 
 ```python
-# Query
+# Query — ``InnerProduct`` renders the raw ``<#>`` (negated) operator, so the
+# annotation is ``<=`` the negated threshold; ascending order is most similar first.
 entities = (
-    await Entity.filter(embedding__inner_product=[query_vec, 0.8])
-    .order_by("embedding__inner_product")
+    await Entity.annotate(
+        distance=InnerProduct("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=-0.8)
+    .order_by("distance")
     .limit(10)
 )
 ```
 
 **SQL:** `<#>` operator (negated)
-**Range:** -∞ to √(dimensions) (higher = more similar)
+**Range:** `-1` (identical direction) through `0` (orthogonal) to `+1` (opposite) for
+unit-normalised vectors; unbounded for arbitrary vectors. **Lower = more similar**, so order
+ascending — negate the value when you need the positive inner product.
 **Use case:** When vectors are normalized, faster than cosine
 
 ## Query Patterns
@@ -167,8 +182,11 @@ from myapp.models import Entity  # define in your project
 # Find similar entities
 query_embedding = await get_embedding("machine learning")
 similar = (
-    await Entity.filter(embedding__cosine_distance=[query_embedding, 0.5])
-    .order_by("embedding__cosine_distance")
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_embedding))
+    )
+    .filter(distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 ```
@@ -178,21 +196,25 @@ similar = (
 ```python
 # Search within entity type
 similar = (
-    await Entity.filter(
-        type="TECHNOLOGY", embedding__cosine_distance=[query_embedding, 0.5]
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_embedding))
     )
-    .order_by("embedding__cosine_distance")
+    .filter(type="TECHNOLOGY", distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 
 # Search with multiple filters
 similar = (
-    await Entity.filter(
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_embedding))
+    )
+    .filter(
         type__in=["TECHNOLOGY", "CONCEPT"],
         metadata__contains={"source": "arxiv"},
-        embedding__cosine_distance=[query_embedding, 0.5],
+        distance__lte=0.5,
     )
-    .order_by("embedding__cosine_distance")
+    .order_by("distance")
     .limit(10)
 )
 ```
@@ -227,8 +249,11 @@ async def batch_search(query_embeddings: list[list[float]], limit: int = 10):
     results = []
     for embedding in query_embeddings:
         similar = (
-            await Entity.filter(embedding__cosine_distance=[embedding, 0.5])
-            .order_by("embedding__cosine_distance")
+            await Entity.annotate(
+                distance=CosineDistance("embedding", ValueWrapper(embedding))
+            )
+            .filter(distance__lte=0.5)
+            .order_by("distance")
             .limit(limit)
         )
         results.append(similar)
@@ -252,7 +277,8 @@ await connections.get("default").execute_query("""
 
 1. **Use `LIMIT` early** — Always limit results to reduce memory
 2. **Filter before vector search** — Reduce candidate set with WHERE clauses
-3. **Use `ef` parameter** — Tune recall/speed trade-off per query
+3. **Tune `hnsw.ef_search` / `ivfflat.probes`** — the recall/speed trade-off is a per-query
+   setting, not a constructor argument
 4. **Batch inserts** — Use `bulk_create` for large datasets
 
 ### Memory Management

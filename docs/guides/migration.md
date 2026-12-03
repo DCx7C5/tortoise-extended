@@ -7,7 +7,7 @@
 There is no PyPI release yet, so install from git and pin a release tag:
 
 ```bash
-uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.2.0"
+uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.3.0"
 ```
 
 ### Step 2: Import Before Tortoise
@@ -64,9 +64,15 @@ chunks = await Chunk.all()
 similar = sorted(chunks, key=lambda c: cosine_similarity(query_vec, c.embedding))
 
 # After (pgvector queries)
+from pypika_tortoise import ValueWrapper
+from tortoise_extended import CosineDistance
+
 chunks = (
-    await Chunk.filter(embedding__cosine_distance=[query_vec, 0.5])
-    .order_by("embedding__cosine_distance")
+    await Chunk.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 ```
@@ -78,7 +84,7 @@ chunks = (
 db_url = "postgres://user:pass@localhost:5432/mydb"
 
 # After (dev database from docker-compose.dev.yml)
-db_url = "postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended"
+db_url = "postgres://postgres:postgres@127.0.0.1:5434/tortoise_test"
 ```
 
 ## From tortoise-embeddings
@@ -133,7 +139,8 @@ sql = """
 results = await connection.fetch(sql)
 
 # After
-from pypika_tortoise import PostgreSQLQuery, Table, RawSQL
+from pypika_tortoise import PostgreSQLQuery, Table
+from tortoise.expressions import RawSQL
 from tortoise_extended import RecursiveCTE
 
 entities = Table("entities")
@@ -437,7 +444,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 ```python
 # Error: Connection refused on port 5434
 # The dev database listens on 127.0.0.1:5434
-db_url = "postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended"
+db_url = "postgres://postgres:postgres@127.0.0.1:5434/tortoise_test"
 ```
 
 ### Dimension Mismatch

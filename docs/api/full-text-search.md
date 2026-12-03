@@ -57,7 +57,7 @@ CREATE INDEX IF NOT EXISTS "idx_docs_search_..." ON "docs" USING GIN ("search");
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `source_fields` | `Sequence[str] \| str \| None` | `None` | Columns fed into the vector. With `stored=True` these are required |
+| `source_fields` | `Sequence[str] \| str \| None` | `None` | Columns fed into the vector. A generated column needs them; without them `stored=True` is silently downgraded to a plain `tsvector` |
 | `config` | `str \| None` | `None` | PostgreSQL text-search configuration. **Required for a generated column** (see the traps) |
 | `weights` | `Sequence[str] \| None` | `None` | One `'A'`–`'D'` per source field; emits `SETWEIGHT(..., 'A')` |
 | `stored` | `bool` | `True` | `False` turns off `GENERATED` and stores a plain `tsvector` you maintain yourself |

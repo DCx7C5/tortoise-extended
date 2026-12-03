@@ -6,7 +6,7 @@ API documentation for the public modules.
 
 - **[VectorField](vector-field.md)** — pgvector column type for vector similarity search
 - **[LTreeField](ltree-field.md)** — PostgreSQL ltree type for hierarchical paths
-- **[Fields](fields.md)** — InetField, IPv4Field, MacAddrField, MacAddr8Field, CitextField, PathField, URLField, UUID4Field, UUID7Field, CharField, PGPEncryptedField
+- **[Fields](fields.md)** — CharField, IPv4Field, InetField, MacAddrField, MacAddr8Field, CitextField, PathField, URLField, UUID4Field, UUID7Field, PGPEncryptedField, CachedField, RedisPrimaryField
 - **[Indexes](indexes.md)** — HNSW, IVFFlat, and GiST index types
 - **[Graph Filters](graph-filters.md)** — pgvector distance operators (L2, cosine, inner product)
 - **[Recursive CTE](recursive-cte.md)** — Recursive Common Table Expressions

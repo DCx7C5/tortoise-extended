@@ -21,22 +21,32 @@ This guide covers optimization strategies for tortoise-extended in production en
 # Bad: No LIMIT, no filtering
 entities = await Entity.all()
 
-# Good: LIMIT + vector filter
+from pypika_tortoise import ValueWrapper
+from tortoise_extended import CosineDistance
+
+# Good: LIMIT + annotated distance
 entities = (
-    await Entity.filter(embedding__cosine_distance=[query_vec, 0.5])
-    .order_by("embedding__cosine_distance")
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 
-# Better: Type filter + vector filter
+# Better: Type filter + annotated distance
 entities = (
-    await Entity.filter(
-        type="TECHNOLOGY", embedding__cosine_distance=[query_vec, 0.5]
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
     )
-    .order_by("embedding__cosine_distance")
+    .filter(type="TECHNOLOGY", distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 ```
+
+(The distance has to be annotated because a filter name is not an orderable field; the later
+snippets on this page assume those two imports.)
 
 ### Batch Operations
 
@@ -135,20 +145,25 @@ nodes = await Entity.all().prefetch_related(
 
 ### Pool Sizes
 
-| Environment | min_size | max_size | Timeout |
-|-------------|----------|----------|---------|
+| Environment | `minsize` | `maxsize` | Connect timeout |
+|-------------|-----------|-----------|-----------------|
 | Development | 1 | 5 | 30s |
 | Production | 5 | 20 | 60s |
 | High Traffic | 10 | 50 | 30s |
 | Batch Processing | 20 | 100 | 120s |
 
+The query parameters are `minsize` / `maxsize` — **no underscore**. `min_size` / `max_size` are
+silently ignored and the pool stays at Tortoise's default `1` / `5` (measured, Tortoise 1.1.9).
+`timeout` is asyncpg's connect timeout, not an acquire timeout: once every pooled connection is
+checked out, `acquire()` waits indefinitely.
+
 ### Configuration
 
 ```python
 await Tortoise.init(
-    db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended"
-    "?min_size=5"
-    "&max_size=20"
+    db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_test"
+    "?minsize=5"
+    "&maxsize=20"
     "&timeout=60"
     "&max_inactive_connection_lifetime=300",
     modules={"models": ["myapp.models"]},
@@ -158,10 +173,10 @@ await Tortoise.init(
 ### Monitoring
 
 ```python
-# Check pool status
-pool = connections.get("default").pool
+# Tortoise's asyncpg client keeps the pool private — there is no `.pool` attribute
+pool = connections.get("default")._pool
 print(f"Size: {pool.get_size()}")
-print(f"Free: {pool.get_idle_size()}")
+print(f"Idle: {pool.get_idle_size()}")
 ```
 
 ## Query Optimization
@@ -251,8 +266,11 @@ import asyncio
 async def parallel_search(query_embeddings: list[list[float]]):
     async def search_single(embedding):
         return (
-            await Entity.filter(embedding__cosine_distance=[embedding, 0.5])
-            .order_by("embedding__cosine_distance")
+            await Entity.annotate(
+                distance=CosineDistance("embedding", ValueWrapper(embedding))
+            )
+            .filter(distance__lte=0.5)
+            .order_by("distance")
             .limit(10)
         )
 
@@ -296,8 +314,11 @@ async def profile_search():
 
     # Execute search
     results = (
-        await Entity.filter(embedding__cosine_distance=[query_vec, 0.5])
-        .order_by("embedding__cosine_distance")
+        await Entity.annotate(
+            distance=CosineDistance("embedding", ValueWrapper(query_vec))
+        )
+        .filter(distance__lte=0.5)
+        .order_by("distance")
         .limit(10)
     )
 
@@ -349,9 +370,9 @@ class Chunk(models.Model):
 ### Connection Pool Exhaustion
 
 ```python
-# Increase pool size
+# Increase pool size (minsize / maxsize, not min_size / max_size)
 await Tortoise.init(
-    db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended?min_size=10&max_size=50",
+    db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_test?minsize=10&maxsize=50",
     modules={"models": ["myapp.models"]},
 )
 ```
@@ -359,10 +380,10 @@ await Tortoise.init(
 ### Index Build Timeout
 
 ```python
-# Build IVFFlat index in batches
+# Build the index without blocking writes
 await connections.get("default").execute_query("""
-    CREATE INDEX CONCURRENTLY ivfflat_entities_embedding 
-    ON entities USING ivfflat (embedding vector_cosine_ops) 
+    CREATE INDEX CONCURRENTLY ivfflat_entities_embedding
+    ON entities USING ivfflat (embedding vector_cosine_ops)
     WITH (lists = 100);
 """)
 ```

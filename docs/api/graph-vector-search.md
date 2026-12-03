@@ -45,9 +45,9 @@ GraphVectorSearch(
 )
 ```
 
-Raises `HybridSearchError` for unsupported `distance_metric` (`"l2"`,
+Raises `GraphTraversalError` for unsupported `distance_metric` (`"l2"`,
 `"cosine"`, `"inner_product"`) or `direction` (`"outgoing"`, `"incoming"`,
-`"both"`).
+`"both"`), and for a `vector_field` that does not exist on the node model.
 
 ## Methods
 

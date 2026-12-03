@@ -24,9 +24,10 @@ POSTGRES_DB=tortoise_test
 unset or empty value fails the stack instead of falling back to a committed
 `postgres/postgres` login. The same applies to `REDIS_PASSWORD`.
 
-`REDIS_*` variables are used if you override the Redis service settings.
-`REDIS_PASSWORD` is **mandatory**: `redis-ext` refuses to start without it and
-`docker-compose.dev.yml` fails configuration when it is empty. An
+`REDIS_PASSWORD` is the only Redis variable compose consumes; `REDIS_HOST` and
+`REDIS_PORT` (documented in `.env.example`) are read by the live cache tests, not by
+the service definition. `REDIS_PASSWORD` is **mandatory**: `redis-ext` refuses to start
+without it and `docker-compose.dev.yml` fails configuration when it is empty. An
 unauthenticated Redis accepts `CONFIG SET dir` + `SAVE`, i.e. it is a
 file-write pivot; the loopback bind narrows who can reach it, not what an
 unauthenticated client can do once it has. Use a throwaway dev value.
@@ -50,11 +51,15 @@ alphabetical order:
 - `00-extensions.sql` — creates `pgcrypto`, `vector`, `ltree`, `timescaledb`,
   `pg_trgm`, `citext`, `uuid-ossp`.
 
+`00-extensions.sql` is the only baked-in script. The entrypoint also generates
+`01-create-roles.sql` and `02-create-databases.sql` into the init directory when
+`DB_USER_N` / `DB_NAME_N` groups are set (see `docker/postgres-ext/entrypoint.sh`).
+
 ## Connecting
 
 ```python
 # Tortoise ORM
-db_url = "postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended"
+db_url = "postgres://postgres:postgres@127.0.0.1:5434/tortoise_test"
 
 # psql
 psql -h 127.0.0.1 -p 5434 -U postgres tortoise_extended

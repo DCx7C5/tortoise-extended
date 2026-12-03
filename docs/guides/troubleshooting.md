@@ -30,7 +30,7 @@ from tortoise import Tortoise
 
 **Error:**
 ```
-psycopg2.errors.UndefinedObject: type "vector" does not exist
+asyncpg.exceptions.UndefinedObjectError: type "vector" does not exist
 ```
 
 **Cause:** pgvector extension not installed.
@@ -59,7 +59,7 @@ ConnectionRefusedError: [Errno 111] Connection refused
 **Fix:**
 ```python
 # The dev database listens on 127.0.0.1:5434
-db_url = "postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended"
+db_url = "postgres://postgres:postgres@127.0.0.1:5434/tortoise_test"
 
 # Start it with
 # docker compose -f docker-compose.dev.yml up -d
@@ -71,7 +71,7 @@ db_url = "postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended"
 
 **Error:**
 ```
-DataError: vector dimension mismatch
+asyncpg.exceptions.DataError: expected 3 dimensions, not 2
 ```
 
 **Cause:** Embedding dimensions don't match VectorField specification.
@@ -91,18 +91,20 @@ await Chunk.create(embedding=[0.1] * 1536)  # 1536 dimensions
 
 ---
 
-### IVFFlat Index Error
+### IVFFlat Index Created With Little Data
 
-**Error:**
+**Notice:**
 ```
-psycopg2.errors.InvalidParameterValue: tablesample method "ivfflat" is not yet supported
+NOTICE:  ivfflat index created with little data
+DETAIL:  This will cause low recall.
+HINT:  Drop the index until the table has more data.
 ```
 
-**Cause:** An `IVFFlatIndex` was declared on a table before any rows existed.
-pgvector's IVFFlat index has no support for empty tables — the underlying
-`CREATE INDEX` is rejected.
+**Cause:** an `IVFFlatIndex` was created before the table had rows. IVFFlat trains its lists with
+k-means, so an empty table produces lists that do not represent the data. The statement
+**succeeds** — this is a notice, not an error — but queries against the index return poor results.
 
-**Fix:** create the table, load data, then create the index in a later step:
+**Fix:** load data first, then create the index:
 
 ```python
 # Insert data first
@@ -111,14 +113,17 @@ await Entity.bulk_create([...])
 # Then create index
 await connections.get("default").execute_query("""
     CREATE INDEX ivfflat_entities_embedding
-    ON entities USING ivfflat (embedding vector_cosine_ops)
+    ON entities USING ivfflat (embedding vector_l2_ops)
     WITH (lists = 100);
 """)
 ```
 
-If the index already exists and you still see this error, drop it first
-(`DROP INDEX IF EXISTS ivfflat_entities_embedding`), load the data, then
-re-create the index.
+If the index already exists, drop it first (`DROP INDEX IF EXISTS ivfflat_entities_embedding`),
+load the data, then re-create it.
+
+`vector_l2_ops` or `vector_ip_ops` — `IVFFlatIndex` deliberately rejects `vector_cosine_ops`; use
+`HNSWIndex` for cosine. Given the row count, pick `lists` per
+[Indexes](../api/indexes.md#lists-and-probes).
 
 **Search-time note:** IVFFlat recall improves by raising `ivfflat.probes`
 (analogous to `hnsw.ef_search`):
@@ -127,22 +132,42 @@ re-create the index.
 SET ivfflat.probes = 10;
 ```
 
+### IVFFlat Access Method Missing
+
+**Error:**
+```
+ERROR:  access method "ivfflat" does not exist
+```
+
+**Cause:** the `vector` extension is not installed in that database. With a `vector`-typed column
+you see `type "vector" does not exist` instead.
+
+**Fix:** `CREATE EXTENSION IF NOT EXISTS vector;` in the database, or run
+`await ensure_extensions()` (or `setup()`) from
+[API index](../api/index.md); the repository's docker image creates it on first start.
+
 ---
 
 ### Connection Pool Exhaustion
 
-**Error:**
+**Symptom:**
 ```
-asyncpg.exceptions.ConnectionPoolTimeoutError: Timed out while acquiring connection
+TimeoutError
 ```
+An empty-message `asyncio.TimeoutError` if you passed your own timeout to `acquire()`; with
+Tortoise's default the call simply **hangs** instead. There is no `ConnectionPoolTimeoutError` in `asyncpg.exceptions` — that name does not
+exist.
 
-**Cause:** Too many concurrent queries.
+**Cause:** every pooled connection is checked out. Tortoise's asyncpg backend defaults to
+`minsize=1`, `maxsize=5`.
 
-**Fix:**
+**Fix:** raise the pool size with the URL query parameters Tortoise actually reads — `minsize` /
+`maxsize` (no underscore; `min_size` / `max_size` are silently ignored):
+
 ```python
 # Increase pool size
 await Tortoise.init(
-    db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended?min_size=10&max_size=50",
+    db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_test?minsize=10&maxsize=50",
     modules={"models": ["myapp.models"]},
 )
 
@@ -163,17 +188,24 @@ async def limited_query():
 
 **Error:**
 ```
-asyncpg.exceptions.QueryCanceledError: query canceled due to user request
+asyncpg.exceptions.QueryCanceledError: canceling statement due to statement timeout
 ```
+(a manual `pg_cancel_backend` instead reports `canceling statement due to user request`)
 
-**Cause:** Query taking too long.
+**Cause:** the statement exceeded `statement_timeout` (or another timeout/cancel fired).
 
 **Fix:**
 ```python
-# Add LIMIT
+from pypika_tortoise import ValueWrapper
+from tortoise_extended import CosineDistance
+
+# Add LIMIT. A filter name is not an orderable field: annotate the distance first.
 entities = (
-    await Entity.filter(embedding__cosine_distance=[query_vec, 0.5])
-    .order_by("embedding__cosine_distance")
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 
@@ -205,8 +237,11 @@ MemoryError: Unable to allocate array
 async def paginated_search(query_vec, page: int = 1, page_size: int = 10):
     offset = (page - 1) * page_size
     return (
-        await Entity.filter(embedding__cosine_distance=[query_vec, 0.5])
-        .order_by("embedding__cosine_distance")
+        await Entity.annotate(
+            distance=CosineDistance("embedding", ValueWrapper(query_vec))
+        )
+        .filter(distance__lte=0.5)
+        .order_by("distance")
         .offset(offset)
         .limit(page_size)
     )
@@ -214,9 +249,13 @@ async def paginated_search(query_vec, page: int = 1, page_size: int = 10):
 
 # Or use streaming
 async def streaming_search(query_vec):
-    async for entity in Entity.filter(
-        embedding__cosine_distance=[query_vec, 0.5]
-    ).order_by("embedding__cosine_distance"):
+    async for entity in (
+        Entity.annotate(
+            distance=CosineDistance("embedding", ValueWrapper(query_vec))
+        )
+        .filter(distance__lte=0.5)
+        .order_by("distance")
+    ):
         yield entity
 ```
 
@@ -254,7 +293,6 @@ metadata = json.dumps({"id": uuid_obj}, cls=UUIDEncoder)
 
 **Error:**
 ```
-ModuleNotFoundError: No module named 'tortoise_extended.models'
 ModuleNotFoundError: No module named 'tortoise_extended.backends.client'
 ModuleNotFoundError: No module named 'tortoise_extended.expressions.graph_functions'
 ```
@@ -285,21 +323,19 @@ from tortoise_extended import VectorField, HNSWIndex, HybridSearch, shortest_pat
 
 **Error:**
 ```
-ValueError: Table 'entities' already exists
+tortoise.exceptions.OperationalError: relation "entities" already exists
 ```
 
-**Cause:** Table already exists.
+**Cause:** a migration or a raw `CREATE TABLE` ran against a database that already has the table.
+`Tortoise.generate_schemas()` is idempotent — its `safe=True` default emits
+`CREATE TABLE IF NOT EXISTS` (Tortoise 1.1.9, measured) — so this comes from a migration step, not
+from startup.
 
-**Fix:**
+**Fix:** apply only the migrations the database is missing, or drop the stale table when it really
+is disposable:
+
 ```python
-# Skip schema generation
-await Tortoise.init(
-    db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended",
-    modules={"models": ["myapp.models"]},
-    generate_schemas=False,  # Don't create tables
-)
-
-# Or drop and recreate
+# Drop and recreate
 await connections.get("default").execute_query("DROP TABLE IF EXISTS entities CASCADE")
 await Tortoise.generate_schemas()
 ```
@@ -335,8 +371,11 @@ profiler.enable()
 
 # Your code here
 results = (
-    await Entity.filter(embedding__cosine_distance=[query_vec, 0.5])
-    .order_by("embedding__cosine_distance")
+    await Entity.annotate(
+        distance=CosineDistance("embedding", ValueWrapper(query_vec))
+    )
+    .filter(distance__lte=0.5)
+    .order_by("distance")
     .limit(10)
 )
 
@@ -401,17 +440,17 @@ print(f"Free connections: {pool.get_idle_size()}")
 
 ### Connection Pool Issues
 
-1. **Check pool status:**
+1. **Check pool status** (the pool is private on Tortoise's asyncpg client — there is no `.pool`):
    ```python
-   pool = connections.get("default").pool
+   pool = connections.get("default")._pool
    print(f"Size: {pool.get_size()}")
-   print(f"Free: {pool.get_idle_size()}")
+   print(f"Idle: {pool.get_idle_size()}")
    ```
 
-2. **Increase pool size:**
+2. **Increase pool size** (`minsize` / `maxsize`, not `min_size` / `max_size`):
    ```python
    await Tortoise.init(
-       db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended?min_size=10&max_size=50",
+       db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_test?minsize=10&maxsize=50",
        modules={"models": ["myapp.models"]},
    )
    ```
@@ -419,7 +458,7 @@ print(f"Free connections: {pool.get_idle_size()}")
 3. **Add connection timeout:**
    ```python
    await Tortoise.init(
-       db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended?timeout=30",
+       db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_test?timeout=30",
        modules={"models": ["myapp.models"]},
    )
    ```

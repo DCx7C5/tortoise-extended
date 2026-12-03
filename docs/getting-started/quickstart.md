@@ -28,7 +28,7 @@ from myapp.models import Entity, Relationship, TextUnit
 
 async def main():
     await Tortoise.init(
-        db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended",
+        db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_test",
         modules={"models": ["myapp.models"]},
     )
     report = await setup(generate_schemas=True)
@@ -61,20 +61,31 @@ async def insert_entity():
 ## 4. Vector Search
 
 ```python
+from pypika_tortoise import ValueWrapper
+from tortoise_extended import CosineDistance, L2Distance
+
+
 async def vector_search():
     query_embedding = [0.1, 0.2, 0.3, ...]
 
-    # Cosine similarity
+    # Cosine similarity. Annotate the distance to sort by it — the
+    # ``embedding__cosine_distance`` filter name is not an orderable field.
     entities = (
-        await Entity.filter(embedding__cosine_distance=[query_embedding, 0.5])
-        .order_by("embedding__cosine_distance")
+        await Entity.annotate(
+            distance=CosineDistance("embedding", ValueWrapper(query_embedding))
+        )
+        .filter(distance__lte=0.5)
+        .order_by("distance")
         .limit(10)
     )
 
     # L2 distance
     entities = (
-        await Entity.filter(embedding__l2_distance=[query_embedding, 0.3])
-        .order_by("embedding__l2_distance")
+        await Entity.annotate(
+            distance=L2Distance("embedding", ValueWrapper(query_embedding))
+        )
+        .filter(distance__lte=0.3)
+        .order_by("distance")
         .limit(10)
     )
 
@@ -159,7 +170,8 @@ async def graph_queries():
 ## 7. Recursive CTEs
 
 ```python
-from pypika_tortoise import PostgreSQLQuery, Table, RawSQL
+from pypika_tortoise import PostgreSQLQuery, Table
+from tortoise.expressions import RawSQL
 from tortoise_extended import RecursiveCTE
 
 

@@ -57,9 +57,14 @@ await Tortoise.init(
 
 ## Init Scripts
 
-A single script runs from `docker/postgres-ext/scripts/` on first start:
+`00-extensions.sql` is the only baked-in script; it runs first from
+`docker/postgres-ext/scripts/` on first start:
 
 1. `00-extensions.sql` — Install PostgreSQL extensions (`pgcrypto`, `vector`, `ltree`, `timescaledb`, `pg_trgm`, `citext`, `uuid-ossp`)
+
+When `DB_USER_N` / `DB_NAME_N` groups are set, the entrypoint also generates
+`01-create-roles.sql` and `02-create-databases.sql` into the init directory before
+PostgreSQL starts.
 
 ## Base Image Pinning
 

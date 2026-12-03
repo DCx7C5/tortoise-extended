@@ -15,8 +15,10 @@ docker compose -f docker-compose.dev.yml up -d
 
 The compose file builds the Postgres image from `docker/postgres-ext/Dockerfile`, which compiles
 pgvector and TimescaleDB from pinned commits, so the first `up` takes several minutes. It reads
-`.env`; copy `.env.example` and set `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (and the
-`REDIS_*` values if you use caching).
+`.env`; copy `.env.example` and set `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` and
+`REDIS_PASSWORD`. All four are mandatory: the compose stack always starts `redis-ext`, and
+`REDIS_PASSWORD` is interpolated with `${…:?}`, so `docker compose up` fails when it is unset or
+empty — regardless of whether your application uses the cache.
 
 ## Import order
 

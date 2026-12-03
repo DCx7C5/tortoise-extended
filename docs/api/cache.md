@@ -19,7 +19,7 @@ The cache module provides:
 There is no PyPI release yet, so install from git with the `redis` extra:
 
 ```bash
-uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.2.0"
+uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.3.0"
 ```
 
 Or manually:
@@ -41,7 +41,7 @@ await RedisCache.init(url="redis://localhost:6379/0")
 
 # Initialize Tortoise
 await Tortoise.init(
-    db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended",
+    db_url="postgres://postgres:postgres@127.0.0.1:5434/tortoise_test",
     modules={"models": ["myapp.models"]},
 )
 
@@ -125,7 +125,7 @@ and add your own columns.
 
 ```python
 from tortoise import fields
-from tortoise_extended import BaseCacheableModel
+from tortoise_extended import BaseCacheableModel, VectorField
 
 
 class Entity(BaseCacheableModel):
@@ -153,7 +153,7 @@ Get instance by primary key, using cache.
 #### filter_cached()
 
 ```python
-entities = await Entity.filter_cached(type="TECHNOLOGY")
+entities = await Entity.filter_cached(entity_type="TECHNOLOGY")
 ```
 
 Filter instances, using cache.
@@ -183,12 +183,12 @@ QuerySet with automatic caching.
 from tortoise_extended.cache import CachedQuerySet
 
 # Basic caching
-entities = await CachedQuerySet(Entity).filter(type="TECHNOLOGY").cache(ttl=300)
+entities = await CachedQuerySet(Entity).filter(entity_type="TECHNOLOGY").cache(ttl=300)
 
 # Custom key
 entities = (
     await CachedQuerySet(Entity)
-    .filter(type="TECHNOLOGY")
+    .filter(entity_type="TECHNOLOGY")
     .cache(
         key="tech_entities",
         ttl=600,
@@ -196,7 +196,7 @@ entities = (
 )
 
 # Invalidate specific query
-await CachedQuerySet(Entity).filter(type="TECHNOLOGY").cache().invalidate_cache()
+await CachedQuerySet(Entity).filter(entity_type="TECHNOLOGY").cache().invalidate_cache()
 ```
 
 `CachedQuerySet(Model)` is a drop-in `QuerySet` subclass — construct it
@@ -285,11 +285,15 @@ Invalidate cache entries on function call.
 from tortoise_extended.cache import invalidate
 
 
-@invalidate("entity:*", namespace="entity")
+@invalidate("*", namespace="entity")
 async def update_entity(entity_id: str, data: dict):
     await Entity.filter(id=entity_id).update(**data)
     # Cache invalidated after function completes
 ```
+
+Patterns are **namespace-relative**: the backend prefixes them with `namespace:` before scanning,
+so repeating the namespace inside the pattern (`"entity:*"` with `namespace="entity"`) scans
+`entity:entity:*` and matches nothing. Pass `"*"` to clear the namespace.
 
 ### Parameters
 
@@ -332,10 +336,10 @@ from tortoise_extended.cache.base import CacheKey, CacheNamespace
 
 # Build secrets
 key = CacheKey("entity").add("get", "123").build()
-# => "entity:get:123"
+# => "6:entity:3:get:3:123"
 
 key = CacheKey.from_dict("entity", {"id": "123", "type": "TECHNOLOGY"}).build()
-# => "entity:id:123:type:TECHNOLOGY"
+# => "6:entity:2:id:3:123:4:type:10:TECHNOLOGY"
 
 # Namespaces
 ns = CacheNamespace("entity")
