@@ -8,23 +8,30 @@
 
 ### How It Works
 
-The `VectorField` stores vectors in PostgreSQL using the pgvector extension. It handles three incoming formats from asyncpg:
+The `VectorField` stores vectors in PostgreSQL using the pgvector extension. The registered
+asyncpg codec is **text** — `set_type_codec` is called without `format=`, so values round-trip as
+`"[0.1,0.2,0.3]"`. `to_python_value` accepts:
 
-1. **`list[float]`** — Standard Python list (direct pass-through)
-2. **`str`** — String format from pgvector console (`"[0.1,0.2,0.3]"`)
-3. **`memoryview`** — Binary format from pgvector protocol (4-byte header + N × 4-byte floats)
+1. **`list[float]`** — Python list (direct pass-through, e.g. from `QuerySet.values()`)
+2. **`str`** — The live text form (`"[0.1,0.2,0.3]"`)
+3. **`bytes` / `memoryview`** — pgvector's binary layout, accepted defensively because
+   `_decode_binary` is a tested field-level helper; it is only produced by a binary codec, and
+   none is registered
 
 ### Binary Format
 
 ```
-Bytes 0-3:   Dimension count (uint32 little-endian)
-Bytes 4-7:   Float32 dimension 0
-Bytes 8-11:  Float32 dimension 1
+Bytes 0-1:   Dimension count (uint16 big-endian)
+Bytes 2-3:   Unused (uint16, zero)
+Bytes 4-7:   Element 0 — float32 (`vector`) or float16 (`halfvec`)
+Bytes 8-11:  Element 1
 ...
-Bytes N-4-N: Float32 dimension N-1
+Last element ends at byte 4 + (dimensions × element size) - 1
 ```
 
-Total size: 4 + (dimensions × 4) bytes
+Total size: 4 + (dimensions × 4) bytes for `vector`, 4 + (dimensions × 2) for `halfvec`.
+This is the layout `_encode_binary` / `_decode_binary` implement and test; the live codec is
+text, so a query never sees these bytes
 
 ### Memory Considerations
 

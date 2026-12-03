@@ -47,8 +47,8 @@ exposed publicly.
 On first start, scripts from `docker/postgres-ext/scripts/` run in
 alphabetical order:
 
-- `00-extensions.sql` — creates `vector`, `ltree`, `timescaledb`,
-  `pg_trgm`, `uuid-ossp`.
+- `00-extensions.sql` — creates `pgcrypto`, `vector`, `ltree`, `timescaledb`,
+  `pg_trgm`, `citext`, `uuid-ossp`.
 
 ## Connecting
 

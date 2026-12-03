@@ -122,7 +122,7 @@ src/tortoise_extended/
 │   ├── sample.py              # SampleMixin + BaseSample (TimescaleDB streams)
 │   └── event_stream.py        # BaseEventStreamModel (deprecated alias of BaseSample)
 ├── fields/
-│   ├── char.py            # CharField (validated varchar column)
+│   ├── char.py            # CharField (TEXT column, Python-side length validation)
 │   ├── cached.py          # CachedField / RedisPrimaryField + cached_get/set/invalidate
 │   ├── vector.py          # VectorField (pgvector vector type)
 │   ├── ltree.py           # LTreeField (PostgreSQL ltree type)
@@ -149,10 +149,10 @@ src/tortoise_extended/
 │   ├── hybrid_search.py     # HybridSearch (vector + FTS weighted scoring)
 │   ├── ltree_filters.py     # ltree query operators
 │   ├── windows.py           # row_number / rank / dense_rank / ntile + windowed aggregates
-│   └── pgcrypto.py          # pgcrypto helpers (Digest, DigestHex, HMACDigest)
+│   └── pgcrypto.py          # pgcrypto helpers (Digest, DigestHex, HMACDigest, PGPSymEncrypt, PGPSymDecrypt)
 ├── migrations/
 │   └── operations.py        # CreateHypertable, CreateContinuousAggregate
-├── cache/                   # RedisCache, BaseCacheableModel, CachedQuerySet, decorators
+├── cache/                   # RedisCache, CachedQuerySet, cached, cached_method, invalidate
 ├── timescale/               # HypertableManager, CompressionManager, RetentionPolicy,
 │                            #   ContinuousAggregateManager, stream helpers
 └── stubs/tortoise-stubs/    # local typing overlay for tortoise-orm
@@ -457,7 +457,7 @@ docker compose -f docker-compose.dev.yml down
 **`postgres-ext` image contents:**
 - PostgreSQL 18 (digest-pinned base image)
 - pgvector 0.8.6 + TimescaleDB 2.29.2 (commit-pinned via ARG, tag-verified at build)
-- Init script runs from `docker/postgres-ext/scripts/`: `00-extensions.sql` (creates `vector`, `ltree`, `timescaledb`, `pg_trgm`, `uuid-ossp`)
+- Init script runs from `docker/postgres-ext/scripts/`: `00-extensions.sql` (creates `pgcrypto`, `vector`, `ltree`, `timescaledb`, `pg_trgm`, `citext`, `uuid-ossp`)
 
 ## Dependencies
 

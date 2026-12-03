@@ -7,8 +7,21 @@ Additional field types for PostgreSQL and common Python value domains.
 Drop-in replacement for `tortoise.fields.CharField` that stores the column as
 PostgreSQL `TEXT` instead of `VARCHAR(n)`. `max_length` is still required and
 still enforced in Python by `MaxLengthValidator`, but it is not emitted as a
-SQL type constraint — which removes the PostgreSQL 18 `character varying`
+SQL type constraint — which removes TimescaleDB's hypertable `character varying`
 warning and makes length changes migration-free.
+
+The warning is emitted by `create_hypertable()`, not by PostgreSQL itself, and
+only describes the types already in the table: `generate_schemas(safe=True)` is
+`CREATE TABLE IF NOT EXISTS` and never alters, so a pre-existing `VARCHAR(n)`
+column keeps warning until it is widened:
+
+```sql
+ALTER TABLE your_table ALTER COLUMN your_column TYPE text;
+```
+
+The cast is binary-coercible (metadata-only, no rewrite). On an existing
+hypertable, TimescaleDB refuses the change if the column feeds a continuous
+aggregate — recreate that aggregate afterwards.
 
 ### Import
 

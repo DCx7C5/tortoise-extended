@@ -70,6 +70,6 @@ cp .env.example .env   # set POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-This starts `postgres-ext` on `127.0.0.1:5434` (with `vector`, `ltree`,
-`timescaledb`, `pg_trgm`, `uuid-ossp` extensions) and `redis-ext` on
+This starts `postgres-ext` on `127.0.0.1:5434` (with `pgcrypto`, `vector`, `ltree`,
+`timescaledb`, `pg_trgm`, `citext`, `uuid-ossp` extensions) and `redis-ext` on
 `127.0.0.1:6381`. See [Docker setup](../docker/setup.md).

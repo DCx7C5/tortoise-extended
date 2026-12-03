@@ -7,7 +7,8 @@ Advanced Redis caching for Tortoise ORM models, queries, and functions.
 The cache module provides:
 
 - **RedisCache** — Singleton connection manager with connection pooling
-- **BaseCacheableModel** — Abstract base for model-level caching
+- **BaseCacheableModel** — Abstract base for model-level caching; defined in
+  `tortoise_extended.models` and re-exported from the package root
 - **CachedQuerySet** — QuerySet with automatic caching
 - **@cached** — Function-level caching decorator
 - **@cached_method** — Method-level caching decorator

@@ -183,7 +183,9 @@ Entity.filter(embedding__l2_distance=[query_vec, 0.3])
 Entity.filter(embedding__inner_product=[query_vec, 0.8])
 ```
 
-> Note the double brackets: the value is a **list containing** `[vector, threshold]`.
+> The value **is** `[vector, threshold]` — one list holding the query vector and the cutoff
+> number. Brackets inside it belong to the vector literal itself: `[[0.1, 0.2], 0.5]` is a
+> literal, while `[[query_vec], 0.5]` makes the vector `[[…]]` and PostgreSQL rejects it.
 
 ### ltree Queries
 

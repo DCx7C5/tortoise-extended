@@ -42,7 +42,7 @@ tortoise-extended (VectorField serialization)
     ↓
 tortoise-orm (QuerySet → SQL generation)
     ↓
-asyncpg (pgvector codec → binary encoding)
+asyncpg (pgvector codec → text encoding, "[0.1,0.2]")
     ↓
 PostgreSQL (INSERT + index update)
 ```
@@ -56,7 +56,7 @@ tortoise-extended (pgvector filter syntax)
     ↓
 tortoise-orm (QuerySet → SQL generation)
     ↓
-asyncpg (pgvector codec → binary decoding)
+asyncpg (pgvector codec → text decoding)
     ↓
 PostgreSQL (IVFFlat/HNSW index scan)
     ↓
@@ -90,7 +90,7 @@ Results (list[dict])
 | `fields/char.py` | `TEXT`-backed character column | Python-side `MaxLengthValidator` |
 | `indexes/hnsw_index.py` | ANN index creation | HNSW, IVFFlat DDL |
 | `indexes/ltree_index.py` | GiST index creation | ltree GiST DDL |
-| `expressions/graph_filters.py` | Distance operators | L2, cosine, inner product |
+| `expressions/graph_filters.py` | Distance operators | L2, cosine, inner product, Hamming, Jaccard |
 | `expressions/recursive_cte.py` | CTE construction | Anchor + union pattern |
 | `expressions/graph_traversal.py` | Graph traversal | Ancestors, descendants, neighbors |
 | `expressions/graph_vector_search.py` | Graph + vector compositor | `GraphVectorSearch` hybrid traversal |
@@ -125,7 +125,8 @@ The package applies monkey-patches at import time:
 1. **`VectorField` / `LTreeField` registration** — Adds both field types to `tortoise.fields`
 2. **`HNSWIndex` / `IVFFlatIndex` / `GiSTIndex` registration** — Adds the index types to `tortoise.indexes`
 3. **`get_filters_for_field`** — Adds the pgvector (`__l2_distance`, `__cosine_distance`, `__inner_product`) and ltree (`__ancestor_of`, `__descendant_of`, `__match`, ...) filters (patches both `tortoise.filters` and `tortoise.models`)
-4. **pgvector codec** — Injects `set_type_codec("vector", ...)` into every asyncpg connection via the pool init callback
+4. **pgvector codec** — Injects the **text** codec (`set_type_codec` without `format=`) for both
+   `vector` and `halfvec` into every asyncpg connection via the pool init callback
 5. **Migration serialization** — Patches `MigrationWriter._format_operation` so `CreateHypertable` / `CreateContinuousAggregate` round-trip through the built-in `tortoise.migrations` writer (generic deconstruct-based fallback for custom operations)
 
 These patches are applied once when `import tortoise_extended` executes, and can also be applied explicitly via the public `tortoise_extended.patch()` function (idempotent, safe to call repeatedly). They are safe because they extend existing functions without modifying core behavior.

@@ -2,8 +2,9 @@
 
 In PostgreSQL, ``TEXT`` and ``VARCHAR(n)`` have identical storage and
 performance. The only difference is that ``VARCHAR(n)`` enforces a max
-length at the database level — a constraint that PostgreSQL 18 now warns
-about as a non-best-practice.
+length at the database level — a constraint that TimescaleDB's
+``create_hypertable()`` warns about with ``HINT: Use datatype TEXT instead.``
+(PostgreSQL itself does not warn; the check runs at hypertable creation).
 
 This ``CharField`` maps ``VARCHAR(N)`` to ``TEXT``
 while keeping Tortoise's ``MaxLengthValidator`` for Python-side safety.
@@ -45,8 +46,14 @@ class CharField(Field[T_STR]):
     Drop-in replacement for ``tortoise.fields.CharField``. Accepts the same
     ``max_length`` parameter (used for Python-side validation via
     ``MaxLengthValidator``) but stores the column as ``TEXT`` on every
-    backend. This eliminates the PostgreSQL 18 ``character varying`` warning
-    and removes future migration risk when length limits need to change.
+    backend. This eliminates TimescaleDB's hypertable ``character varying``
+    warning for columns created through this field and removes future
+    migration risk when length limits need to change.
+
+    It cannot change a column that already exists:
+    ``generate_schemas(safe=True)`` is ``CREATE TABLE IF NOT EXISTS`` and never
+    alters, so a pre-existing ``VARCHAR(n)`` column keeps the warning until it
+    is widened with ``ALTER TABLE <table> ALTER COLUMN <column> TYPE text;``.
 
     Supports ``unique=True``, ``db_index=True``, and ``primary_key=True``
     (unlike ``TextField``, which blocks all three).

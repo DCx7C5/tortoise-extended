@@ -53,19 +53,17 @@ db_url = "postgres://user:pass@host:5432/mydb?min_size=5&max_size=20"
 
 ## Environment Variables
 
+The library reads **no** connection environment variables — pass the DSN to
+`Tortoise.init()` and the URL to `RedisCache.init()` explicitly. Only the test
+suite reads the environment (`TORTOISE_TEST_DB`, `REDIS_PASSWORD`). The
+variables below belong to the dev stack's `env_file`, not to the library:
+
 ```bash
-# Database connection
-export POSTGRES_USER="postgres"
-export POSTGRES_PASSWORD="postgres"
-export POSTGRES_DB="tortoise_extended"
-# Optional: full Tortoise DB URL (overrides the three vars above)
-export DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5434/tortoise_extended"
-
-# Redis cache
-export REDIS_URL="redis://localhost:6379/0"
-
-# Default vector dimension for quickstart models
-export PGVECTOR_SEARCH_DIM=1536
+# docker-compose.dev.yml — read from .env, all required
+POSTGRES_USER="postgres"
+POSTGRES_PASSWORD="postgres"
+POSTGRES_DB="tortoise_extended"
+REDIS_PASSWORD="..."   # mandatory; redis-ext refuses to start without it
 ```
 
 ## Schema Generation

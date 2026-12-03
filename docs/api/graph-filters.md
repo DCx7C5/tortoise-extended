@@ -4,7 +4,8 @@ pgvector distance operators for Tortoise ORM query filters.
 
 ## Overview
 
-The graph filters module provides three distance operators as `Comparator` subclasses that integrate with pypika-tortoise's query builder.
+The graph filters module provides five distance operators as `Comparator` subclasses that
+integrate with pypika-tortoise's query builder.
 
 ## Operators
 
@@ -88,13 +89,15 @@ t = Table("entities")
 query = (
     PostgreSQLQuery.from_(t)
     .select(t.id, t.title)
-    .where(InnerProduct(t.embedding, ValueWrapper("[0.1,0.2,0.3]")).ge(0.8))
+    .where(InnerProduct(t.embedding, ValueWrapper("[0.1,0.2,0.3]")).lte(-0.8))
 )
 ```
 
 **SQL:** `<#>` operator (negated)
 
-**Range:** -∞ to √(dimensions) (higher = more similar)
+**Range:** -∞ (least similar) to 0 (identical direction). `<#>` returns the **negated** inner
+product, so **lower = more similar**; filter with `.lte(-threshold)` — the `__inner_product`
+QuerySet filter applies exactly that negation for you.
 
 **Use case:** When vectors are normalized, faster than cosine
 

@@ -33,6 +33,18 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
   `exceptions.md` omitted `PgCryptoError`, `TortoiseVersionError` and `PatchConflictError`;
   `pgcrypto.md` documented neither the six accepted algorithms nor the error they raise; README
   carried stale pgvector/TimescaleDB versions and a contributor-only Quick Start.
+- A read-back of that pass found more inaccuracies, corrected here: `llm-reference.md` still
+  described the compound filter as a list *containing* `[vector, threshold]`; `graph-filters.md`
+  showed `InnerProduct(...).ge(0.8)`, which `<#>`'s negation turns into "inner product ≤ −0.8";
+  the architecture pages claimed a binary pgvector codec (the shipped codec is text) and a uint32
+  little-endian vector header (pgvector sends two big-endian uint16s); `troubleshooting.md`,
+  `cache.md` and the README tree still placed `BaseCacheableModel` in `tortoise_extended.cache`.
+  The extension lists in the README, `installation.md` and the docker pages now name `pgcrypto`
+  and `citext`, which the bundled init script has always created; `configuration.md` no longer
+  documents `DATABASE_URL` / `PGVECTOR_SEARCH_DIM`, which nothing in the repository reads.
+- `fields/char.py` and `docs/api/fields.md` attributed the `character varying` warning to
+  PostgreSQL 18; it comes from TimescaleDB's `create_hypertable()`. Both now say so and document
+  the `ALTER TABLE … ALTER COLUMN … TYPE text` path for columns that predate the switch.
 
 
 ## [0.2.0] - 2026-11-26

@@ -59,7 +59,7 @@ await Tortoise.init(
 
 A single script runs from `docker/postgres-ext/scripts/` on first start:
 
-1. `00-extensions.sql` — Install PostgreSQL extensions (`vector`, `ltree`, `timescaledb`, `pg_trgm`, `uuid-ossp`)
+1. `00-extensions.sql` — Install PostgreSQL extensions (`pgcrypto`, `vector`, `ltree`, `timescaledb`, `pg_trgm`, `citext`, `uuid-ossp`)
 
 ## Base Image Pinning
 
