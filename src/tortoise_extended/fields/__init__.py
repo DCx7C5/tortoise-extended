@@ -9,6 +9,7 @@ from tortoise_extended.fields.cached import (
     prefetch_cached,
 )
 from tortoise_extended.fields.char import CharField
+from tortoise_extended.fields.char_enum import CharEnumField, CharEnumFieldInstance
 from tortoise_extended.fields.citext import CitextField
 from tortoise_extended.fields.inet import InetField
 from tortoise_extended.fields.ipv4 import IPv4Field
@@ -22,6 +23,8 @@ from tortoise_extended.fields.vector import VectorField
 
 __all__ = [
     "CachedField",
+    "CharEnumField",
+    "CharEnumFieldInstance",
     "CharField",
     "CitextField",
     "IPv4Field",
