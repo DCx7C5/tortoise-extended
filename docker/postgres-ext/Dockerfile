@@ -1,4 +1,4 @@
-FROM postgres:18.7@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a AS builder
+FROM postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35 AS builder
 
 # Both dependencies are pinned to a full 40-character commit sha — the source
 # tree's equivalent of the digest pin on the base image.  The build fails on
@@ -8,8 +8,8 @@ FROM postgres:18.7@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d0
 # version pin and is not one.
 # pgvector 0.8.6 (tag v0.8.6)
 ARG PGVECTOR_COMMIT=8ee86c96f0fd72390f890aa8a336fda6d3ab4c6c
-# TimescaleDB 2.29.2 (tag 2.29.2)
-ARG TIMESCALEDB_COMMIT=165b77b9670b8f13103f9d3da733559d27ca4293
+# TimescaleDB 2.32.2 (tag 2.32.2)
+ARG TIMESCALEDB_COMMIT=7cd6caa4ba4916c2d22cade9c55fbef3035ee770
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config \
         rustc \
         cargo \
-        postgresql-server-dev-18=18.7-1.pgdg13+5 \
+        postgresql-server-dev-18 \
     && rm -rf /var/lib/apt/lists/*
 
 # -- pgvector ----------------------------------------------------------------
@@ -47,12 +47,12 @@ WORKDIR /build/timescaledb
 RUN git clone https://github.com/timescale/timescaledb.git . \
     && git checkout "${TIMESCALEDB_COMMIT}" \
     && test "$(git rev-parse HEAD)" = "${TIMESCALEDB_COMMIT}" \
-    && test "$(git describe --tags --exact-match HEAD)" = "2.29.2"
+    && test "$(git describe --tags --exact-match HEAD)" = "2.32.2"
 
 RUN ./bootstrap -DAPPLY_LIBRARY_TWEAKS=ON -DREGRESS_CHECKS=OFF -DCMAKE_BUILD_TYPE=Release \
     && cd build && make -j$(nproc) && make install
 
-FROM postgres:18.7@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+FROM postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
 
 
 # Copy compiled extension artifacts from builder
