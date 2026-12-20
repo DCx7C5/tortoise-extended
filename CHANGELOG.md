@@ -6,6 +6,15 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ## [Unreleased]
 
+### Added
+
+- `CharEnumField` (and its `CharEnumFieldInstance` class) emits a PostgreSQL
+  `TEXT` column instead of `VARCHAR(n)`, avoiding TimescaleDB's
+  `create_hypertable()` `character varying` warning. It keeps Tortoise's enum
+  conversion, auto-detects `max_length`/`description`, and merges caller
+  validators after the built-in `MaxLengthValidator`. Exported from
+  `tortoise_extended` and `tortoise_extended.fields`.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added

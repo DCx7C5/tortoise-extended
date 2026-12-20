@@ -67,6 +67,82 @@ class Article(models.Model):
 
 ---
 
+## CharEnumField
+
+Drop-in replacement for `tortoise.fields.CharEnumField` that stores the enum's
+string value in a PostgreSQL `TEXT` column instead of `VARCHAR(n)`. The column
+type removes TimescaleDB's hypertable `character varying` warning and makes
+enum-length changes migration-free; `max_length` is still enforced in Python
+by `MaxLengthValidator`.
+
+The warning is emitted by `create_hypertable()`, not by PostgreSQL itself, and
+only describes the types already in the table: `generate_schemas(safe=True)` is
+`CREATE TABLE IF NOT EXISTS` and never alters, so a pre-existing `VARCHAR(n)`
+column keeps warning until it is widened:
+
+```sql
+ALTER TABLE your_table ALTER COLUMN your_column TYPE text;
+```
+
+The cast is binary-coercible (metadata-only, no rewrite). On an existing
+hypertable, TimescaleDB refuses the change if the column feeds a continuous
+aggregate — recreate that aggregate afterwards.
+
+### Import
+
+```python
+from tortoise_extended import CharEnumField
+```
+
+### Constructor
+
+```python
+CharEnumField(enum_type: type[Enum], description: str | None = None,
+              max_length: int = 0, *, null: bool = False, default=None,
+              validators=None, **kwargs)
+```
+
+### Python Type
+
+`Enum` (or `Enum | None` with `null=True`)
+
+### SQL Type
+
+`TEXT`.
+
+### Usage
+
+```python
+from enum import Enum
+
+from tortoise import models
+from tortoise_extended import CharEnumField
+
+
+class Role(Enum):
+    ADMIN = "admin"
+    USER = "user"
+
+
+class Account(models.Model):
+    role = CharEnumField(Role)
+
+    class Meta:
+        table = "accounts"
+```
+
+### Notes
+
+- `max_length=0` (the default) auto-detects the longest `str(value)` in the
+  enum; an explicit value is still enforced by `MaxLengthValidator`, not the
+  DDL.
+- `description` defaults to a multiline `name: value` list of the enum members.
+- Supports `unique=True`, `db_index=True`, and `primary_key=True`.
+- `CharEnumFieldInstance` is the underlying field class, exported for
+  `isinstance` checks.
+
+---
+
 ## IPv4Field
 
 PostgreSQL `inet` column for IPv4 addresses.

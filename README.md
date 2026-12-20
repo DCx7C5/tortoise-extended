@@ -65,6 +65,7 @@ and Tortoise reads those registrations when it initializes. Importing after `Tor
 
 - **`VectorField`** — pgvector `vector` column type (self-contained, no `tortoise-embeddings` dependency)
 - **`CharField`** — validated `varchar` column (`tortoise_extended.fields.char`)
+- **`CharEnumField`** — `TEXT`-backed enum column (`tortoise_extended.fields.char_enum`)
 - **`HNSWIndex` / `IVFFlatIndex` / `GiSTIndex`** — pgvector and GiST index types
 - **pgvector filters** — `__l2_distance`, `__cosine_distance`, `__inner_product` query filters
 - **`RecursiveCTE`** — builder for recursive Common Table Expressions
@@ -128,6 +129,7 @@ src/tortoise_extended/
 │   └── event_stream.py        # BaseEventStreamModel (deprecated alias of BaseSample)
 ├── fields/
 │   ├── char.py            # CharField (TEXT column, Python-side length validation)
+│   ├── char_enum.py       # CharEnumField (TEXT enum column, Python-side length validation)
 │   ├── cached.py          # CachedField / RedisPrimaryField + cached_get/set/invalidate
 │   ├── _cached_base.py    # _CachedFieldBase (wraps an inner field, mirrors its column contract)
 │   ├── _cache_codec.py    # CacheCodec (tagged JSON envelope for cached values)

@@ -24,6 +24,7 @@ What the package provides:
   aliases of `BaseNode` / `BaseSample` (all opt-in abstract bases under `tortoise_extended.models`)
 - **`LTreeField` + ltree filters** — PostgreSQL `ltree` hierarchical column type
 - **`CharField`** — validated `varchar` column (`tortoise_extended.fields.char`)
+- **`CharEnumField`** — `TEXT`-backed enum column (`tortoise_extended.fields.char_enum`)
 - **pgcrypto** — `Digest` / `DigestHex` / `HMACDigest` and `PGPSymEncrypt` / `PGPSymDecrypt`
   (`expressions/pgcrypto.py`), plus `PGPEncryptedField` — a `bytea` column for ciphertext
   (`fields/pgcrypto.py`)
@@ -202,6 +203,7 @@ src/tortoise_extended/
 │   └── event_stream.py        # BaseEventStreamModel (deprecated alias of BaseSample)
 ├── fields/
 │   ├── char.py            # CharField (validated varchar column)
+│   ├── char_enum.py       # CharEnumField (TEXT-backed enum column)
 │   ├── cached.py          # CachedField / RedisPrimaryField + cached_get/set/invalidate, prefetch
 │   ├── _cached_base.py    # _CachedFieldBase (wraps an inner field, mirrors its column contract)
 │   ├── _cache_codec.py    # CacheCodec (tagged JSON envelope for cached values)
