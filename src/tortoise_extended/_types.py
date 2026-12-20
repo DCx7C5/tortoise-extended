@@ -130,6 +130,8 @@ class FieldInitKwargs(TypedDict, total=False):
     db_default: str | int | float | bool | None
     unique: bool
     db_index: bool
+    # Tortoise 1.1.9 ignores blank; declared so callers can pass it without an error.
+    blank: bool
     model: type[Model] | None
 
 

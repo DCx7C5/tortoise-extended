@@ -238,3 +238,8 @@ class TestCharEnumFieldKwargs:
     def test_default(self) -> None:
         field = CharEnumField(Colour, default=Colour.RED)
         assert field.default is Colour.RED
+
+    def test_blank_accepted(self) -> None:
+        """Tortoise 1.1.9 ignores blank; the field must still build."""
+        field = CharEnumField(Colour, blank=True)
+        assert isinstance(field, CharEnumFieldInstance)
