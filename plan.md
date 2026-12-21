@@ -2306,12 +2306,21 @@ on a hypertable) until asked.
 
 ### Q.5 Status & gate
 
-All six slices are planned above; **none is filed in the shared todo list and no `src/`/`tests/`
-file has been touched** (planning-mode, 2026-12-21). `CITEXT-EXTENSIONS` (Q.4.1) is a one-file
-mechanical source change plus its test pin — fast-path candidate once the readiness gate opens;
-the other five are multi-file feature slices → one TODO per slice (or a PHASE > TASK > TODO batch)
-after the user confirms **ready** (rule 8), followed by a `css-reviewer` plan-review pass before
-implementation. Tests in every slice are authored by `css-tester`, not the planner.
+Six slices **filed** in the shared todo list 2026-12-21 (owner `ses_e4e11e921ffeHHKpKSTeYCMOKW`):
+umbrella position 4219 (`EXT-COVERAGE-Q`) + 12 slice rows 4220–4231 (code/tests/docs per slice:
+4220 CITEXT-EXTENSIONS, 4221 CITEXT-TESTS, 4222 PGVEC-CODE, 4223 PGVEC-TESTS, 4224 TRIGRAM-CODE,
+4225 TRIGRAM-TESTS, 4226 LTREE-CODE, 4227 LTREE-TESTS, 4228 TIMESCALE-CODE, 4229 TIMESCALE-TESTS,
+4230 STREAM-HYBRID-DOCS, 4231 STREAM-HYBRID-TESTS). User readiness confirmed 2026-12-21 ("Ready —
+execute all six"). A `css-reviewer-sub` Track 2 + Track 3 plan/todo review runs before any
+implementation dispatch (rule 4). Worker-disjointness: PGVEC-CODE, TRIGRAM-CODE, LTREE-CODE and
+TIMESCALE-CODE all edit `src/tortoise_extended/__init__.py` — serialize those slices.
+
+Earlier planning-mode note (retained for the record): all six slices were planned before filing;
+no `src/`/`tests/` file has been touched. `CITEXT-EXTENSIONS` (Q.4.1) is a one-file mechanical
+source change plus docs — planner-direct; the other five are multi-file feature slices — one code
+TODO + one css-tester TODO each. Tests in every slice are authored by `css-tester`, not the
+planner. Defect Q.3.3's fix choice (remove the invalid ltree `?@>`/`?<@` filters) is a recorded
+assumption: the batched question could not be delivered (question tool aborted on server restarts).
 
 ---
 
