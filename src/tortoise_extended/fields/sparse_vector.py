@@ -273,7 +273,7 @@ class SparseVectorField(Field[SparseVectorValue]):
 
     @override
     def to_python_value(
-        self, value: SparseVectorValue | str | bytes | memoryview | None
+        self, value: SparseVectorInput | bytes | memoryview | None
     ) -> SparseVectorValue | None:
         """Convert a database value to a 1-based ``dict[int, float]``.
 
@@ -293,6 +293,11 @@ class SparseVectorField(Field[SparseVectorValue]):
             return value
         if isinstance(value, str):
             return parse_sparsevec(value)
+        if not isinstance(value, bytes | bytearray | memoryview):
+            raise VectorFieldError(
+                f"{self._field_label()}: expected a sparse vector mapping, "
+                f"sparsevec literal or bytes, got {type(value).__name__}"
+            )
         try:
             text = bytes(value).decode()
         except UnicodeDecodeError as exc:
