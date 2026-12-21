@@ -19,14 +19,17 @@ from tortoise_extended.expressions.graph_filters import (
     HammingDistance,
     InnerProduct,
     JaccardDistance,
+    L1Distance,
     L2Distance,
     _cosine_distance_lte,
     _hamming_distance_lte,
     _inner_product_gte,
     _jaccard_distance_lte,
+    _l1_distance_lte,
     _l2_distance_lte,
     _parse_vector_threshold,
     _vector_eq_guard,
+    get_bit_vector_filters,
     get_vector_filters,
     vector_encoder,
 )
@@ -70,13 +73,21 @@ class TestGetVectorFilters:
         filters = get_vector_filters("embedding", "embedding")
         assert "embedding__inner_product" in filters
 
-    def test_has_hamming_distance(self) -> None:
+    def test_has_l1_distance(self) -> None:
         filters = get_vector_filters("embedding", "embedding")
-        assert "embedding__hamming_distance" in filters
+        assert "embedding__l1_distance" in filters
 
-    def test_has_jaccard_distance(self) -> None:
-        filters = get_vector_filters("embedding", "embedding")
-        assert "embedding__jaccard_distance" in filters
+    def test_hamming_distance_lives_on_bit_vector_filters(self) -> None:
+        vector_filters = get_vector_filters("embedding", "embedding")
+        bit_filters = get_bit_vector_filters("embedding", "embedding")
+        assert "embedding__hamming_distance" not in vector_filters
+        assert "embedding__hamming_distance" in bit_filters
+
+    def test_jaccard_distance_lives_on_bit_vector_filters(self) -> None:
+        vector_filters = get_vector_filters("embedding", "embedding")
+        bit_filters = get_bit_vector_filters("embedding", "embedding")
+        assert "embedding__jaccard_distance" not in vector_filters
+        assert "embedding__jaccard_distance" in bit_filters
 
     def test_has_isnull(self) -> None:
         filters = get_vector_filters("embedding", "embedding")
@@ -84,10 +95,10 @@ class TestGetVectorFilters:
 
     def test_field_name_prefix(self) -> None:
         filters = get_vector_filters("vec", "vec")
+        assert "vec__l1_distance" in filters
         assert "vec__l2_distance" in filters
         assert "vec__cosine_distance" in filters
-        assert "vec__hamming_distance" in filters
-        assert "vec__jaccard_distance" in filters
+        assert "vec__inner_product" in filters
 
 
 class TestDistanceOperators:
@@ -100,6 +111,26 @@ class TestDistanceOperators:
         op = L2Distance(t.embedding, ValueWrapper("[0.1,0.2]"))
         sql = op.get_sql(DEFAULT_SQL_CONTEXT)
         assert "<->" in sql
+
+    def test_l1_distance(self) -> None:
+        from pypika_tortoise import Table
+        from pypika_tortoise.context import DEFAULT_SQL_CONTEXT
+        from pypika_tortoise.terms import ValueWrapper
+
+        t = Table("test")
+        op = L1Distance(t.embedding, ValueWrapper("[0.1,0.2]"))
+        sql = op.get_sql(DEFAULT_SQL_CONTEXT)
+        assert "<+>" in sql
+
+    def test_l1_distance_lte_with_threshold(self) -> None:
+        from pypika_tortoise import Table
+        from pypika_tortoise.context import DEFAULT_SQL_CONTEXT
+
+        t = Table("test")
+        op = _l1_distance_lte(t.embedding, [[0.1, 0.2], 0.5])
+        sql = op.get_sql(DEFAULT_SQL_CONTEXT)
+        assert "<+>" in sql
+        assert "0.5" in sql
 
     def test_cosine_distance(self) -> None:
         from pypika_tortoise import Table
@@ -227,6 +258,8 @@ class TestParseVectorThreshold:
 
         with pytest.raises(VectorFieldError):
             _l2_distance_lte(Field("embedding"), [[0.1], [0.2]])
+        with pytest.raises(VectorFieldError):
+            _l1_distance_lte(Field("embedding"), [[0.1], [0.2]])
         with pytest.raises(VectorFieldError):
             _cosine_distance_lte(Field("embedding"), [[0.1], [0.2]])
         with pytest.raises(VectorFieldError):

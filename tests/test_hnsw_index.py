@@ -62,14 +62,30 @@ class TestHNSWIndex:
         with pytest.raises(IndexDefinitionError, match="Invalid dist_metric"):
             HNSWIndex(fields=("embedding",), dist_metric="euclidean")
 
+    @pytest.mark.parametrize(
+        "metric",
+        ["vector_unknown_ops", "bit_cosine_ops", "sparsevec_ip_l2_ops"],
+    )
+    def test_unknown_dist_metric_rejected(self, metric: str) -> None:
+        with pytest.raises(IndexDefinitionError, match="Invalid dist_metric"):
+            HNSWIndex(fields=("embedding",), dist_metric=metric)
+
     def test_dist_metric_valid_options(self) -> None:
         for metric in (
             "vector_l2_ops",
             "vector_ip_ops",
             "vector_cosine_ops",
+            "vector_l1_ops",
             "halfvec_l2_ops",
             "halfvec_ip_ops",
             "halfvec_cosine_ops",
+            "halfvec_l1_ops",
+            "sparsevec_l2_ops",
+            "sparsevec_ip_ops",
+            "sparsevec_cosine_ops",
+            "sparsevec_l1_ops",
+            "bit_hamming_ops",
+            "bit_jaccard_ops",
         ):
             idx = HNSWIndex(fields=("embedding",), dist_metric=metric)
             assert idx.dist_metric == metric
@@ -118,9 +134,26 @@ class TestIVFFlatIndex:
             "vector_ip_ops",
             "halfvec_l2_ops",
             "halfvec_ip_ops",
+            "bit_hamming_ops",
         ):
             idx = IVFFlatIndex(fields=("embedding",), dist_metric=metric)
             assert idx.dist_metric == metric
+
+    @pytest.mark.parametrize(
+        "metric",
+        [
+            "bit_jaccard_ops",
+            "sparsevec_l2_ops",
+            "sparsevec_ip_ops",
+            "sparsevec_cosine_ops",
+            "sparsevec_l1_ops",
+            "vector_l1_ops",
+            "halfvec_l1_ops",
+        ],
+    )
+    def test_dist_metric_rejected(self, metric: str) -> None:
+        with pytest.raises(IndexDefinitionError, match="Invalid dist_metric"):
+            IVFFlatIndex(fields=("bits",), dist_metric=metric)
 
     def test_describe(self) -> None:
         idx = IVFFlatIndex(fields=("embedding",), lists=200)
