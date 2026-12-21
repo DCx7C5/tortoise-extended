@@ -2420,10 +2420,38 @@ pytest tests/ -q` with the Docker PostgreSQL stack `postgres-ext` up on 127.0.0.
   `overview.md`), README, AGENTS, CHANGELOG. Verified: ruff format/check clean, basedpyright
   0/0/0, `test_exports.py` + `test_hnsw_index.py` 301 passed, live probe of both fields + all
   filters. (The worker hit the account free-usage limit mid-slice; planner finished docs and
-  verified.) `PGVEC-TESTS` (4223) dispatched to `css-tester-sub`
-  (`ses_d675d8a7dffe96963gKJL2aH4g`).
-- Open queued work: TRIGRAM-CODE/TESTS, LTREE-CODE/TESTS (with the Q.3.3 remove-pair
-  assumption), TIMESCALE-CODE/TESTS.
+  verified.) `PGVEC-TESTS` (4223) **done** — commits `f405f6f` + `2355c37`:
+  `tests/test_sparse_vector_field.py`, `tests/test_bit_vector_field.py`,
+  `tests/test_graph_filters.py` (Hamming/Jaccard on bit map, L1 cases), `tests/test_hnsw_index.py`
+  (new metrics, ivfflat `bit_hamming_ops`). The tests exposed a real bug — `SparseVectorField.to_python_value`
+  raised `TypeError` for a non-bytes value from `Model.__init__`; fixed with a bytes-like guard
+  and widened input annotation. Verified: ruff format/check clean, basedpyright 0/0/0, 489 passed
+  (4 test modules + `test_exports.py`) against `postgres-ext`.
+- Q.4.3 `TRIGRAM-CODE` (4224) **done** — commit `e86a7a5`: `expressions/trigram_filters.py`
+  (9 filters: `%`/`<%`/`%>`/`<<%` + five distance ops with plain pattern or `[pattern, threshold]`,
+  identity value encoder), `expressions/trigram.py` (`similarity`/`word_similarity`/
+  `strict_word_similarity`/`show_trgm` builders), `indexes/trigram_index.py`
+  (`TrigramIndex(method="gin"|"gist")`), stubs/indexes.pyi, root + expressions exports (sorted
+  `__all__`), `docs/api/trigram.md` + indexes/graph-filters/index + README/AGENTS/CHANGELOG.
+  Filter merge is gated on the exact five-class tuple (tortoise `TextField`/`CharField`, extended
+  `CharField`, `CitextField`, `URLField`; `CharEnumFieldInstance` matches via `CharField`;
+  `PathField`/`LTreeField`/vector excluded). Verified: ruff format/check clean (166 files),
+  basedpyright 0/0/0, `test_exports.py` 307 passed, live probe: all 9 filters, `similarity`/
+  `show_trgm` annotate, `gin_trgm_ops` DDL, exclusions.
+- Q.4.5 `TIMESCALE-CODE` (4228) code **committed** by the sibling planner session —
+  `0f1f543` (`timescale/jobs.py` with `JobsManager`/`JobInfo`, `timescale/hypertable.py` chunk
+  ops + settings, `timescale/__init__.py`, `docs/api/timescale.md`) plus this session's follow-up
+  `a3eb117` (root `__init__` `JobInfo`/`JobsManager` exports, README, AGENTS, `docs/api/index.md`,
+  CHANGELOG). `TIMESCALE-TESTS` (4229) claimed by the sibling session (in_progress).
+- In flight 2026-12-21: `TRIGRAM-TESTS` (4225) dispatched to `css-tester-sub`
+  (`ses_d675089afffe8lxYtKgd2NS5Q5`); `LTREE-CODE` (4226) dispatched to `css-developer-sub`
+  (`ses_d675089aeffex5B28VlbCUU610`). Queued: `LTREE-TESTS` (4227).
+- **Assumption standing (Q.3.3):** the invalid ltree `?@>` / `?<@` filters (`__ancestor_match`,
+  `__descendant_match`) are removed in LTREE-CODE (recorded assumption; the batched question was
+  never deliverable — question tool aborted). User may override before LTREE-CODE lands.
+- Note: another primary planner session works the same §Q list (shared `todo` owner session); it
+  landed the TIMESCALE-CODE slice while this session landed PGVEC/TRIGRAM. Stage explicit paths
+  and re-check `git status` before every commit.
 
 Earlier planning-mode note (retained for the record): `CITEXT-EXTENSIONS` (Q.4.1) is a one-file
 mechanical source change plus docs — planner-direct; the other five are multi-file feature slices
