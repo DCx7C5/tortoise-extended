@@ -2413,8 +2413,17 @@ pytest tests/ -q` with the Docker PostgreSQL stack `postgres-ext` up on 127.0.0.
   `## Stream + vector hybrid` section + README pointer. `STREAM-HYBRID-TESTS` (4231) **done** —
   commit `66b2258`: `tests/test_stream_hybrid.py` (11 passed against `postgres-ext`, format/check
   clean). §R docs landed (`7cc3617`), so the Q.4.6 dependency gate cleared.
-- Open queued work: `PGVEC-TESTS` (4223) after 4222 reports; then TRIGRAM-CODE/TESTS (serialized),
-  LTREE-CODE/TESTS (with the Q.3.3 remove-pair assumption), TIMESCALE-CODE/TESTS.
+- Q.4.2 `PGVEC-CODE` (4222) **done** — commit `68efc8e`: `fields/sparse_vector.py`,
+  `fields/bit_vector.py`, `L1Distance`/`__l1_distance`, bit + sparse filter maps (Hamming /
+  Jaccard moved off `VectorField`), HNSW/IVFFlat metric allowlists, separate sparsevec text
+  codec, docs (`fields.md`, `graph-filters.md`, `indexes.md`, `index.md`, `vector-field.md`,
+  `overview.md`), README, AGENTS, CHANGELOG. Verified: ruff format/check clean, basedpyright
+  0/0/0, `test_exports.py` + `test_hnsw_index.py` 301 passed, live probe of both fields + all
+  filters. (The worker hit the account free-usage limit mid-slice; planner finished docs and
+  verified.) `PGVEC-TESTS` (4223) dispatched to `css-tester-sub`
+  (`ses_d675d8a7dffe96963gKJL2aH4g`).
+- Open queued work: TRIGRAM-CODE/TESTS, LTREE-CODE/TESTS (with the Q.3.3 remove-pair
+  assumption), TIMESCALE-CODE/TESTS.
 
 Earlier planning-mode note (retained for the record): `CITEXT-EXTENSIONS` (Q.4.1) is a one-file
 mechanical source change plus docs — planner-direct; the other five are multi-file feature slices
