@@ -35,6 +35,24 @@ from tortoise_extended.expressions.pgcrypto import (
     PGPSymEncrypt,
 )
 from tortoise_extended.expressions.recursive_cte import RecursiveCTE
+from tortoise_extended.expressions.trigram import (
+    show_trgm,
+    similarity,
+    strict_word_similarity,
+    word_similarity,
+)
+from tortoise_extended.expressions.trigram_filters import (
+    SimilarityDistance,
+    StrictWordSimilarity,
+    StrictWordSimilarityDistance,
+    StrictWordSimilarityDistanceCommutator,
+    TrigramSimilarity,
+    WordSimilarity,
+    WordSimilarityCommutator,
+    WordSimilarityDistance,
+    WordSimilarityDistanceCommutator,
+    get_trigram_filters,
+)
 from tortoise_extended.expressions.windows import (
     avg_over,
     count_over,
@@ -66,12 +84,22 @@ __all__ = [
     "PGPSymDecrypt",
     "PGPSymEncrypt",
     "RecursiveCTE",
+    "SimilarityDistance",
+    "StrictWordSimilarity",
+    "StrictWordSimilarityDistance",
+    "StrictWordSimilarityDistanceCommutator",
     "TraversalNode",
+    "TrigramSimilarity",
+    "WordSimilarity",
+    "WordSimilarityCommutator",
+    "WordSimilarityDistance",
+    "WordSimilarityDistanceCommutator",
     "avg_over",
     "count_over",
     "dense_rank",
     "distinct_on",
     "diversity_rerank",
+    "get_trigram_filters",
     "max_over",
     "min_over",
     "ntile",
@@ -80,6 +108,10 @@ __all__ = [
     "reciprocal_rank_fusion",
     "row_number",
     "scores_from_hybrid_rows",
+    "show_trgm",
+    "similarity",
+    "strict_word_similarity",
     "sum_over",
     "weighted_score_fusion",
+    "word_similarity",
 ]

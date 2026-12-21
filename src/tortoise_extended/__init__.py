@@ -2,13 +2,15 @@
 
 Monkey-patches tortoise-orm to add:
 - VectorField / SparseVectorField / BitVectorField (pgvector & bit type codecs)
-- HNSWIndex / IVFFlatIndex / GiSTIndex (index types)
-- Custom filters for vector similarity search
+- HNSWIndex / IVFFlatIndex / GiSTIndex / TrigramIndex (index types)
+- Custom filters for vector similarity search and pg_trgm trigram similarity
+  (plus pg_trgm annotate builders)
 - RecursiveCTE, GraphTraversal, pathfinding helpers
 - GraphVectorSearch (single-query vector + graph compositor with typed results)
 - HybridSearch (vector + FTS weighted scoring)
 - BaseGraphNodeModel / BaseGraphEdgeModel / BaseHierarchyModel (graph base models in tortoise_extended.models)
 - LTreeField + ltree filters (hierarchical data)
+- pg_trgm trigram similarity filters, annotate builders and TrigramIndex
 - TimescaleDB hypertable migration operations
 - Redis caching (optional)
 
@@ -45,6 +47,8 @@ from typing import cast
 
 from asyncpg import Pool
 from tortoise.fields import Field
+from tortoise.fields.data import CharField as _TortoiseCharField
+from tortoise.fields.data import TextField as _TortoiseTextField
 from tortoise.filters import FilterInfoDict
 from tortoise.models import Model as _Model
 from tortoise.queryset import QuerySet as _QuerySet
@@ -129,6 +133,24 @@ from tortoise_extended.expressions.pgcrypto import (
     PGPSymEncrypt,
 )
 from tortoise_extended.expressions.recursive_cte import RecursiveCTE
+from tortoise_extended.expressions.trigram import (
+    show_trgm,
+    similarity,
+    strict_word_similarity,
+    word_similarity,
+)
+from tortoise_extended.expressions.trigram_filters import (
+    SimilarityDistance,
+    StrictWordSimilarity,
+    StrictWordSimilarityDistance,
+    StrictWordSimilarityDistanceCommutator,
+    TrigramSimilarity,
+    WordSimilarity,
+    WordSimilarityCommutator,
+    WordSimilarityDistance,
+    WordSimilarityDistanceCommutator,
+    get_trigram_filters,
+)
 from tortoise_extended.expressions.windows import (
     avg_over,
     count_over,
@@ -164,6 +186,7 @@ from tortoise_extended.fields.uuid import UUID4Field, UUID7Field
 from tortoise_extended.fields.vector import VectorField
 from tortoise_extended.indexes.hnsw_index import HNSWIndex, IVFFlatIndex
 from tortoise_extended.indexes.ltree_index import GiSTIndex
+from tortoise_extended.indexes.trigram_index import TrigramIndex
 from tortoise_extended.lifecycle import SetupReport, ensure_extensions, setup
 from tortoise_extended.migrations.operations import (
     CreateContinuousAggregate,
@@ -490,6 +513,21 @@ def _install_patched_attribute(
     )
 
 
+#: Text-backed field classes that receive the pg_trgm filters. The tuple is
+#: exactly (tortoise TextField, tortoise CharField, extended CharField,
+#: CitextField, URLField). ``CharEnumFieldInstance`` is included by inheriting
+#: tortoise's ``CharField`` (text column; the identity trigram value_encoder
+#: keeps a pattern string out of the enum coercion); ``PathField``,
+#: ``LTreeField`` and the vector fields are deliberately excluded.
+_TRIGRAM_TEXT_FIELDS = (
+    _TortoiseTextField,
+    _TortoiseCharField,
+    CharField,
+    CitextField,
+    URLField,
+)
+
+
 # ---------------------------------------------------------------------------
 # Apply monkey-patches
 # ---------------------------------------------------------------------------
@@ -544,7 +582,7 @@ def _apply_patches() -> None:
     1. **VectorField registration** (``tortoise.fields.VectorField``) —
        identity: absent installs, ``VectorField`` is a no-op, anything else
        raises :class:`PatchConflictError`.
-    2. **Index types** (``tortoise.indexes.{HNSWIndex,IVFFlatIndex,GiSTIndex}``) —
+    2. **Index types** (``tortoise.indexes.{HNSWIndex,IVFFlatIndex,GiSTIndex,TrigramIndex}``) —
        the same identity contract, per type.
     3. **Filter extension** (``tortoise.filters.get_filters_for_field``) —
        ``_tortoise_extended_patched`` flag on the module. A foreign wrapper
@@ -600,8 +638,8 @@ def _apply_patches() -> None:
     if "VectorField" not in _fields_mod.__all__:
         _fields_mod.__all__.append("VectorField")
 
-    # 2. Register HNSWIndex, IVFFlatIndex and GiSTIndex in the indexes module
-    for _index_type in (HNSWIndex, IVFFlatIndex, GiSTIndex):
+    # 2. Register HNSWIndex, IVFFlatIndex, GiSTIndex and TrigramIndex in the indexes module
+    for _index_type in (HNSWIndex, IVFFlatIndex, GiSTIndex, TrigramIndex):
         _install_patched_attribute(_indexes_mod, _index_type.__name__, _index_type)
 
     # 3. Patch get_filters_for_field to handle VectorField (idempotent)
@@ -619,6 +657,10 @@ def _apply_patches() -> None:
             field: Field[RowValue] | None,
             source_field: str,
         ) -> dict[str, FilterInfoDict]:
+            # Resolve the standard filter map before the isinstance narrowing
+            # below: the trigram tuple matches generic field classes, whose
+            # narrowed type arguments are unknown and would taint the call.
+            _base_filters = _original_get_filters(field_name, field, source_field)
             if field is not None and isinstance(field, VectorField):
                 return get_vector_filters(field_name, source_field)
             if field is not None and isinstance(field, SparseVectorField):
@@ -627,7 +669,19 @@ def _apply_patches() -> None:
                 return get_bit_vector_filters(field_name, source_field)
             if field is not None and isinstance(field, LTreeField):
                 return get_ltree_filters(field_name, source_field)
-            return _original_get_filters(field_name, field, source_field)
+            if field is not None and isinstance(field, _TRIGRAM_TEXT_FIELDS):
+                # Text-backed columns keep the standard filter map and gain the
+                # pg_trgm filters. The isinstance tuple is exactly
+                # (tortoise TextField, tortoise CharField, extended CharField,
+                # CitextField, URLField): CharEnumFieldInstance inherits
+                # tortoise CharField so it matches (text column; the identity
+                # value_encoder keeps patterns out of its enum coercion),
+                # while PathField, LTreeField and the vector fields do not.
+                return {
+                    **_base_filters,
+                    **get_trigram_filters(field_name, source_field),
+                }
+            return _base_filters
 
         _filters_mod.get_filters_for_field = _patched_get_filters_for_field
         setattr(_filters_mod, "_tortoise_extended_patched", True)
@@ -796,9 +850,13 @@ __all__ = [
     "SampleMixin",
     "SetupError",
     "SetupReport",
+    "SimilarityDistance",
     "SoftDeleteNodeQuerySet",
     "SoftDeleteQuerySet",
     "SparseVectorField",
+    "StrictWordSimilarity",
+    "StrictWordSimilarityDistance",
+    "StrictWordSimilarityDistanceCommutator",
     "TimeBucketRow",
     "TimescaleError",
     "TimestampEndMixin",
@@ -806,6 +864,8 @@ __all__ = [
     "TortoiseExtendedError",
     "TortoiseVersionError",
     "TraversalNode",
+    "TrigramIndex",
+    "TrigramSimilarity",
     "URLField",
     "UUID4Field",
     "UUID7Field",
@@ -814,6 +874,10 @@ __all__ = [
     "VectorFieldError",
     "VersionMismatchError",
     "VersionMixin",
+    "WordSimilarity",
+    "WordSimilarityCommutator",
+    "WordSimilarityDistance",
+    "WordSimilarityDistanceCommutator",
     "all_paths",
     "avg_over",
     "bulk_insert",
@@ -831,6 +895,7 @@ __all__ = [
     "get_bit_vector_filters",
     "get_ltree_filters",
     "get_sparse_vector_filters",
+    "get_trigram_filters",
     "get_vector_filters",
     "invalidate",
     "max_over",
@@ -847,9 +912,13 @@ __all__ = [
     "scores_from_hybrid_rows",
     "setup",
     "shortest_path",
+    "show_trgm",
+    "similarity",
+    "strict_word_similarity",
     "sum_over",
     "vector_encoder",
     "weighted_score_fusion",
+    "word_similarity",
 ]
 
 # Apply patches at import time (idempotent; `patch()` re-applies safely)

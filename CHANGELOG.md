@@ -18,6 +18,14 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
   `BitVectorField`.
 - `HNSWIndex` metrics `vector_l1_ops`, `halfvec_l1_ops`, `sparsevec_{l2,ip,cosine,l1}_ops`,
   `bit_hamming_ops`, `bit_jaccard_ops`; `IVFFlatIndex` metric `bit_hamming_ops`.
+- `pg_trgm` slice — trigram similarity filters `__trigram_similarity` (`%`),
+  `__word_similarity` (`<%`), `__word_similarity_commutator` (`%>`),
+  `__strict_word_similarity` (`<<%`) and five distance filters (`<->`, `<<->`, `<->>`, `<<<->`,
+  `<->>>`) merged over the standard filter map for text-backed columns (tortoise
+  `TextField`/`CharField`, extended `CharField`, `CitextField`, `URLField`;
+  `CharEnumFieldInstance` matches via `CharField`, `PathField`/`LTreeField`/vector excluded);
+  annotate builders `similarity`, `word_similarity`, `strict_word_similarity`, `show_trgm`;
+  `TrigramIndex(method="gin"|"gist")` emitting `gin_trgm_ops` / `gist_trgm_ops` DDL.
 - `CharEnumField` (and its `CharEnumFieldInstance` class) emits a PostgreSQL
   `TEXT` column instead of `VARCHAR(n)`, avoiding TimescaleDB's
   `create_hypertable()` `character varying` warning. It keeps Tortoise's enum

@@ -298,6 +298,8 @@ entities = (
 
 ## Notes
 
+- For text similarity use the `pg_trgm` filters (`__trigram_similarity`, `__word_similarity`, …)
+  and annotate builders — see [pg_trgm](trigram.md)
 - Threshold is inclusive (`le` for distance, `ge` for inner product)
 - Empty vectors (`[]`) are rejected by pgvector and cannot be stored, so they never reach a
   distance operator; a **zero** vector is storable but pgvector does not index it for cosine

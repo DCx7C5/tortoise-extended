@@ -11,7 +11,7 @@ backend, `src/` layout).
 What the package provides:
 
 - **`VectorField`** — self-contained pgvector `vector` column (no `tortoise-embeddings` dependency); **`SparseVectorField`** (`sparsevec(N)`, 1-based `dict[int, float]`) and **`BitVectorField`** (`bit(N)`, `'0'`/`'1'` string)
-- **`HNSWIndex` / `IVFFlatIndex` / `GiSTIndex`** — pgvector and GiST index types
+- **`HNSWIndex` / `IVFFlatIndex` / `GiSTIndex` / `TrigramIndex`** — pgvector, ltree and pg_trgm index types
 - **pgvector filters** — `__l1_distance`, `__l2_distance`, `__cosine_distance`, `__inner_product`; bit-only `__hamming_distance` / `__jaccard_distance` on `BitVectorField`
 - **`RecursiveCTE` / `GraphTraversal` / pathfinding** — recursive CTE builders and graph helpers
 - **`HybridSearch`** — weighted vector + full-text search
@@ -24,6 +24,8 @@ What the package provides:
   `BaseTimeSeriesModel` is the time-series base subclassing `BaseSample` (all opt-in
   abstract bases under `tortoise_extended.models`)
 - **`LTreeField` + ltree filters** — PostgreSQL `ltree` hierarchical column type
+- **`pg_trgm`** — trigram similarity filters + annotate builders (`expressions/trigram_filters.py`,
+  `expressions/trigram.py`) and `TrigramIndex` (`indexes/trigram_index.py`)
 - **`CharField`** — validated `varchar` column (`tortoise_extended.fields.char`)
 - **`CharEnumField`** — `TEXT`-backed enum column (`tortoise_extended.fields.char_enum`)
 - **pgcrypto** — `Digest` / `DigestHex` / `HMACDigest` and `PGPSymEncrypt` / `PGPSymDecrypt`
@@ -223,6 +225,7 @@ src/tortoise_extended/
 ├── indexes/
 │   ├── hnsw_index.py        # HNSWIndex, IVFFlatIndex (pgvector index DDL)
 │   ├── ltree_index.py       # GiSTIndex
+│   ├── trigram_index.py     # TrigramIndex (pg_trgm gin/gist index DDL)
 │   └── _dialect.py          # shared PostgreSQL-dialect guard for index DDL
 ├── expressions/
 │   ├── recursive_cte.py     # RecursiveCTE builder
@@ -236,6 +239,8 @@ src/tortoise_extended/
 │   ├── distinct_on.py       # PostgreSQL DISTINCT ON as hydrated models
 │   ├── ltree_filters.py     # ltree query operators
 │   ├── pgcrypto.py          # digest/hmac + pgp_sym_* SQL wrappers
+│   ├── trigram.py           # similarity/word_similarity/strict_word_similarity/show_trgm builders
+│   ├── trigram_filters.py   # pg_trgm similarity operators + filter map for text columns
 │   ├── windows.py           # row_number / rank / dense_rank / ntile + windowed aggregates
 │   ├── _soft_delete.py      # soft-delete column detection (soft_delete_column)
 │   └── _edge_filter.py      # shared edge-type filter (et_clause) + live-row predicate

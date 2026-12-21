@@ -2,10 +2,10 @@
 """Type stubs for ``tortoise.indexes`` (local overlay).
 
 Mirrors the runtime module layout (``tortoise/indexes.py``, not a package).
-Declares the upstream ``Index`` base class plus the pgvector/ltree index
+Declares the upstream ``Index`` base class plus the pgvector/ltree/trigram index
 types that ``tortoise_extended`` registers at import time (``HNSWIndex``,
-``IVFFlatIndex``, ``GiSTIndex``) so the monkey-patch attribute access in
-``tortoise_extended`` type-checks against the runtime module.
+``IVFFlatIndex``, ``GiSTIndex``, ``TrigramIndex``) so the monkey-patch attribute
+access in ``tortoise_extended`` type-checks against the runtime module.
 """
 
 from typing import Any, override
@@ -101,6 +101,30 @@ class GiSTIndex(Index):
         fields: tuple[str, ...] | list[str] | None = None,
         name: str | None = None,
     ) -> None: ...
+    @override
+    def get_sql(
+        self, schema_generator: BaseSchemaGenerator, model: type[Model], safe: bool
+    ) -> str: ...
+
+class TrigramIndex(Index):
+    """PostgreSQL GIN/GiST trigram index (registered by ``tortoise_extended``)."""
+
+    INDEX_TYPE: str
+    method: str
+
+    def __init__(
+        self,
+        *expressions: Any,
+        fields: tuple[str, ...] | list[str] | None = None,
+        name: str | None = None,
+        method: str = "gin",
+    ) -> None: ...
+    @property
+    def opclass(self) -> str: ...
+    @override
+    def describe(self) -> dict[str, Any]: ...
+    @override
+    def deconstruct(self) -> tuple[str, list[Any], dict[str, Any]]: ...
     @override
     def get_sql(
         self, schema_generator: BaseSchemaGenerator, model: type[Model], safe: bool

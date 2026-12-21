@@ -21,6 +21,7 @@ monkey-patches tortoise-orm at import time.
 - **`GraphVectorSearch` / `Graph` facade** — single-query graph + vector compositor; model-class API over traversal, pathfinding and graph-scoped vector search
 - **`BaseNode` (+ `NodeMixin`), `BaseGraphEdgeModel`, `BaseHierarchyModel`** — reusable graph bases
 - **`LTreeField` + ltree filters** — PostgreSQL `ltree` hierarchy column and operators
+- **`pg_trgm`** — trigram similarity filters (`%`, `<%`, `%>`, `<<%`, distance operators), annotate builders (`similarity`, `word_similarity`, `strict_word_similarity`, `show_trgm`) and `TrigramIndex` (GIN/GiST) — see [pg_trgm](docs/api/trigram.md)
 
 **Time-series (TimescaleDB)**
 - **`SampleMixin` / `BaseSample` / `BaseTimeSeriesModel`** — BigInt-identity time-series bases (hypertable + optional stream dimension, COPY ingestion, rollups)
@@ -42,6 +43,7 @@ monkey-patches tortoise-orm at import time.
 | Vector column | `VectorField` | [VectorField](docs/api/vector-field.md) |
 | ANN index | `HNSWIndex` / `IVFFlatIndex` | [Indexes](docs/api/indexes.md) |
 | ltree column / GiST index | `LTreeField`, `GiSTIndex` | [LTreeField](docs/api/ltree-field.md), [Indexes](docs/api/indexes.md) |
+| Trigram similarity search | pg_trgm filters, `similarity`/`word_similarity` builders, `TrigramIndex` | [pg_trgm](docs/api/trigram.md), [Indexes](docs/api/indexes.md) |
 | Other fields | `CharField`, `CitextField`, `InetField`, `PathField`, `URLField`, `UUID7Field`, `PGPEncryptedField`, `CachedField`, … | [Fields](docs/api/fields.md), [Caching](docs/guides/caching.md) |
 | Vector distance operators / filters | `L2Distance`, `CosineDistance`, `InnerProduct`, … | [Graph Filters](docs/api/graph-filters.md) |
 | Recursive CTE | `RecursiveCTE` | [Recursive CTE](docs/api/recursive-cte.md) |

@@ -301,10 +301,65 @@ abstract `Meta` — subclass it instead of re-declaring the index.
 
 ---
 
+## TrigramIndex
+
+GIN or GiST trigram index for PostgreSQL text columns (pg_trgm) — the index behind the
+`pg_trgm` similarity filters (`%`, `<%`, `%>`, `<<%`) and KNN distance ordering.
+
+### Import
+
+```python
+from tortoise_extended import TrigramIndex
+```
+
+### Constructor
+
+```python
+TrigramIndex(
+    fields: tuple[str, ...] | list[str] | None = None,
+    name: str | None = None,
+    method: str = "gin",  # "gin" -> gin_trgm_ops, "gist" -> gist_trgm_ops
+)
+```
+
+### Usage
+
+```python
+from tortoise import fields, models
+from tortoise_extended import TrigramIndex
+
+
+class Document(models.Model):
+    title = fields.CharField(max_length=255)
+
+    class Meta:
+        table = "documents"
+        indexes = [
+            TrigramIndex(fields=("title",), method="gin"),
+            TrigramIndex(fields=("body",), method="gist", name="docs_body_trgm"),
+        ]
+```
+
+### Generated DDL
+
+```sql
+CREATE INDEX "gin_documents_title_…" ON "documents" USING gin ("title" gin_trgm_ops);
+```
+
+`method="gin"` serves the boolean similarity filters and builds slower/larger; `method="gist"`
+is smaller and cheaper to build and supports KNN distance ordering (`<->`).
+
+### Requirements
+
+- PostgreSQL + `CREATE EXTENSION IF NOT EXISTS pg_trgm;`
+- See [pg_trgm](trigram.md) for the matching filter operators and annotate builders.
+
+---
+
 ## Partial and expression indexes (upstream)
 
 Neither needs anything from this package — tortoise-orm 1.1.x ships both, and `Meta.indexes`
-accepts them next to `HNSWIndex` / `IVFFlatIndex` / `GiSTIndex`.
+accepts them next to `HNSWIndex` / `IVFFlatIndex` / `GiSTIndex` / `TrigramIndex`.
 
 ```python
 from pypika_tortoise import functions
