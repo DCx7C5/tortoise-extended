@@ -90,7 +90,7 @@ and Tortoise reads those registrations when it initializes. Importing after `Tor
   `BaseSoftDeleteNode` (subtree soft delete), `BaseTimeSeriesModel` (time-series base subclassing
   `BaseSample`); `BaseGraphNodeModel` is a deprecated alias of `BaseNode`
 - **`LTreeField` + ltree filters** — PostgreSQL `ltree` hierarchical column type
-- **TimescaleDB** — hypertable/compression/retention/continuous-aggregate managers, `BaseSample`, migration operations
+- **TimescaleDB** — hypertable/compression/retention/continuous-aggregate managers, `BaseSample`, migration operations; see [stream + vector hybrid](docs/api/time-series.md#stream--vector-hybrid) for `VectorField` + `HNSWIndex` on a hypertable
 - **pgcrypto query helpers** — `Digest`/`DigestHex`/`HMACDigest` (hash and HMAC expressions)
 - **`PGPEncryptedField`** — `bytea` column for pgcrypto ciphertext, plus `PGPSymEncrypt` /
   `PGPSymDecrypt` expression helpers (deliberately not indexable)

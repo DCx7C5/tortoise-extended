@@ -129,3 +129,89 @@ rows = await Event.in_range(start, end, stream_ids=[1]).all()
 
 A plain Tortoise QuerySet (`time >= start AND time < end`, newest first)
 for cases that do not need raw SQL.
+
+## Stream + vector hybrid
+
+`BaseTimeSeriesModel`, `VectorField` and `HNSWIndex` compose directly: a time-series table can
+carry a pgvector embedding column and be queried for the nearest neighbours inside a time (and
+stream) window. No separate base class exists — add the `VectorField` to the subclass and the
+index to the table.
+
+```python
+import tortoise_extended  # noqa: F401 — apply patches (before Tortoise.init())
+from tortoise import fields
+from pypika_tortoise import ValueWrapper
+from tortoise_extended import BaseTimeSeriesModel, CosineDistance, VectorField
+
+
+class EventEmbedding(BaseTimeSeriesModel):
+    created_at = fields.DatetimeField(use_tz=True)
+    stream_id = fields.IntField()
+    value = fields.FloatField(default=0.0)
+    embedding = VectorField(dimensions=3)
+
+    class Meta:
+        table = "event_embeddings"
+```
+
+`ensure_extensions()` (or `setup()`) installs `vector` and `timescaledb`; the same composite-PK
+rule applies — **every primary key / unique index must include both partitioning columns**
+(`created_at` and `stream_id`). Tortoise emits single-column primary keys, so create the table and
+the HNSW index with raw DDL (or a migration), then convert it into a hypertable with `setup()`:
+
+```sql
+CREATE TABLE event_embeddings (
+    id BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    stream_id INT NOT NULL,
+    value DOUBLE PRECISION NOT NULL,
+    embedding vector(3) NOT NULL,
+    PRIMARY KEY (id, created_at, stream_id)
+);
+
+CREATE INDEX event_embeddings_embedding_hnsw
+    ON event_embeddings USING hnsw (embedding vector_cosine_ops);
+```
+
+```python
+await EventEmbedding.setup()  # idempotent; makes the table a hypertable
+```
+
+The same index can also be declared as `HNSWIndex(fields=("embedding",), dist_metric=
+"vector_cosine_ops")` in `Meta.indexes` when the table is created by `generate_schemas()` (for
+example with `number_partitions = None` and a time-only key). On a large existing table, creating
+the HNSW index after the initial `bulk_insert` is faster.
+
+### Time-filtered nearest neighbour
+
+Annotate the distance with `CosineDistance` (from
+[graph filters](graph-filters.md)), constrain the time/stream window and order by the
+annotation:
+
+```python
+from datetime import UTC, datetime, timedelta
+
+cutoff = datetime.now(UTC) - timedelta(hours=1)
+nearest = (
+    await EventEmbedding.filter(created_at__gte=cutoff, stream_id=1)
+    .annotate(distance=CosineDistance("embedding", ValueWrapper(query_vec)))
+    .order_by("distance")
+    .limit(10)
+)
+```
+
+The time predicate narrows the scan to a few chunks and the `ORDER BY <-> LIMIT k` shape lets
+pgvector use the HNSW index for the remaining rows. The distance must be an annotation — the
+`embedding__cosine_distance` filter name is not a model field and cannot be ordered.
+
+**`hnsw.ef_search` is per-query, not a constructor argument.** pgvector's default is 40; raise it
+for recall and lower it for latency:
+
+```python
+from tortoise import connections
+
+await connections.get("default").execute_query("SET LOCAL hnsw.ef_search = 64")
+```
+
+(`SET LOCAL` applies inside the current transaction; a plain `SET` applies to the connection for
+the rest of its lifetime.) See [Indexes](indexes.md) for the `HNSWIndex` constructor options.
