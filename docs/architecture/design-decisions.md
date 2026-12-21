@@ -152,6 +152,16 @@ parameterized SQL for you and expose async Python APIs. Application code
 never hand-writes SQL for these patterns; raw SQL remains reserved for
 operations the library doesn't cover.
 
+| Capability | QuerySet support | tortoise-extended |
+|---|---|---|
+| Recursive CTEs (`WITH RECURSIVE`) | none | `RecursiveCTE` builder + `GraphTraversal`/`pathfinding` |
+| `DISTINCT ON` | none | `BaseTimeSeriesModel.latest_per_stream` (and `QuerySet.distinct_on()`) |
+| `UNION` subqueries | none | recursive steps in `RecursiveCTE` + traversal queries |
+| `ts_rank_cd` ranking | none | `HybridSearch` weighted scoring |
+| `ARRAY[]` literals | none | `pathfinding` path aggregation |
+
+Everything else goes through the Tortoise QuerySet API.
+
 ### Trade-offs
 
 - SQL generation is internal, not a public query-builder language

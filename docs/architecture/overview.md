@@ -82,14 +82,23 @@ Results (list[dict])
 | Module | Responsibility | Key Functions |
 |--------|---------------|---------------|
 | `fields/vector.py` | pgvector column type | Binary decoding, string parsing |
+| `fields/char_enum.py` | `TEXT`-backed enum column | `CharEnumField` |
 | `fields/ltree.py` | ltree column type | Materialized path storage |
 | `fields/ipv4.py` | inet column type | IPv4 validation, dotted-quad conversion |
+| `fields/inet.py` | inet column type | IPv4 + IPv6 host addresses |
+| `fields/macaddr.py` | macaddr columns | `MacAddrField` / `MacAddr8Field` |
+| `fields/citext.py` | case-insensitive text column | `CitextField` |
+| `fields/pgcrypto.py` | encrypted `bytea` column | `PGPEncryptedField` (not indexable) |
+| `fields/cached.py` | Redis-cached fields | `CachedField` / `RedisPrimaryField`, `cached_get`/`cached_set`/`cached_invalidate`, `prefetch_cached` |
+| `fields/_cached_base.py` | cached-field base | wraps an inner field, mirrors its column contract |
+| `fields/_cache_codec.py` | cache value codec | tagged JSON envelope |
 | `fields/path.py` | text path column | `pathlib.Path` normalization |
 | `fields/url.py` | validated URL column | Scheme/netloc validation |
 | `fields/uuid.py` | UUID4/UUID7 columns | Auto-generation defaults |
 | `fields/char.py` | `TEXT`-backed character column | Python-side `MaxLengthValidator` |
 | `indexes/hnsw_index.py` | ANN index creation | HNSW, IVFFlat DDL |
 | `indexes/ltree_index.py` | GiST index creation | ltree GiST DDL |
+| `indexes/_dialect.py` | Index dialect guard | Shared PostgreSQL-dialect check for index DDL |
 | `expressions/graph_filters.py` | Distance operators | L2, cosine, inner product, Hamming, Jaccard |
 | `expressions/recursive_cte.py` | CTE construction | Anchor + union pattern |
 | `expressions/graph_traversal.py` | Graph traversal | Ancestors, descendants, neighbors |
@@ -98,11 +107,21 @@ Results (list[dict])
 | `expressions/hybrid_search.py` | Hybrid search | Vector + FTS weighted scoring |
 | `expressions/ltree_filters.py` | ltree operators | Ancestor/descendant/match filters |
 | `expressions/pgcrypto.py` | pgcrypto helpers | `Digest`, `DigestHex`, `HMACDigest`, `PGPSymEncrypt`, `PGPSymDecrypt` |
+| `expressions/graph.py` | Graph facade | `Graph` over traversal, pathfinding, vector search |
+| `expressions/fusion.py` | Rank/score fusion | `reciprocal_rank_fusion`, `weighted_score_fusion`, `diversity_rerank` |
+| `expressions/distinct_on.py` | `DISTINCT ON` | PostgreSQL `DISTINCT ON` as hydrated models |
+| `expressions/windows.py` | Window functions | `row_number` / `rank` / `dense_rank` / `ntile` + aggregates |
+| `expressions/_soft_delete.py` | Soft-delete detection | `soft_delete_column` |
+| `expressions/_edge_filter.py` | Edge filter helper | shared edge-type clause + live-row predicate |
 | `models/base.py` | Model base | `BaseModel` (BigInt pk) |
 | `models/unified.py` | Unified-id base | `UnifiedIdModel` (BigInt pk + UUID7 `uid`) |
 | `models/user.py` | User base model | `BaseUserModel` (email/password auth) |
 | `models/mixins.py` | Timestamp mixins | `TimestampMixin` / `TimestampEndMixin` |
 | `models/soft_delete.py` | Soft delete | `BaseSoftDeleteModel` + `SoftDeleteQuerySet` |
+| `models/soft_delete_node.py` | Soft-deleting tree | `BaseSoftDeleteNode` + `SoftDeleteNodeQuerySet` (subtree soft delete) |
+| `models/unified_node.py` | Integer-keyed tree | `BaseUnifiedNode` (`UnifiedIdModel` + `NodeMixin`) |
+| `models/versioned.py` | Optimistic locking | `VersionMixin` (`version` + guarded save) |
+| `models/cached_mixin.py` | Cached-field sync | `CachedFieldsMixin` (write-through/delete) |
 | `models/node.py` | Graph nodes | `NodeMixin` + `BaseNode` (UUID7 identity) |
 | `models/graph_node.py` | Graph nodes (legacy) | `BaseGraphNodeModel`, deprecated alias of `BaseNode` |
 | `models/graph_edge.py` | Graph edges | Typed/weighted edge base class |
@@ -115,6 +134,14 @@ Results (list[dict])
 | `timescale/retention.py` | Retention policies | Auto-delete old chunks |
 | `timescale/continuous_aggregate.py` | Continuous aggregates | Auto-refresh materialized views |
 | `timescale/stream.py` | Stream helpers | `TimeBucketRow`, COPY/rollup SQL helpers |
+| `bulk.py` | COPY ingestion | `Model.bulk_insert` (asyncpg COPY for any model) |
+| `lifecycle.py` | Startup helpers | `ensure_extensions`, `setup` |
+| `pagination.py` | Offset pagination | `QuerySet.paginate`, `PageInfo` |
+| `queryset.py` | QuerySet helpers | `QuerySet.random`, `random_ordering` |
+| `exceptions.py` | Error hierarchy | `TortoiseExtendedError` and domain errors |
+| `_quote.py` | SQL quoting | shared identifier/literal quoting |
+| `_types.py` | Type aliases | concrete type aliases + duck-typed protocols |
+| `stubs/tortoise-stubs/` | Typing overlay | local tortoise-orm stubs for the strict type gate |
 | `cache/` | Redis caching | RedisCache, CachedQuerySet, decorators |
 | `migrations/operations.py` | Migration ops | TimescaleDB operations |
 

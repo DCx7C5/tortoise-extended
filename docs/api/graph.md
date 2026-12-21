@@ -421,6 +421,10 @@ errors = await root.validate_hierarchy()
   (`BaseGraphNodeModel` is the deprecated alias of `BaseNode`)
 - QuerySet-returning methods on `BaseGraphEdgeModel` are sync (not async) — they return lazy QuerySets
 - `BaseHierarchyModel.move_to()` updates all descendant paths atomically; `save()` refuses a persisted `parent_id` change
+- `Meta.indexes` is not inherited from an abstract base. Tortoise does not propagate it, so every
+  concrete subclass must redeclare it — and the three graph bases enforce that at class-creation
+  time: `NodeMixin`, `BaseGraphEdgeModel`, and `BaseHierarchyModel` raise `NotImplementedError`
+  when a concrete subclass omits `Meta.indexes`. Opt out deliberately with `indexes = ()`.
 - Use `namespace` field for multi-tenant graph isolation
 
 ---
