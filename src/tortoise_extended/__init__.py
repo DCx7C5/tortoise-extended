@@ -218,7 +218,7 @@ from tortoise_extended.models import (
 )
 from tortoise_extended.pagination import PageInfo, paginate
 from tortoise_extended.queryset import random_ordering
-from tortoise_extended.timescale import TimeBucketRow
+from tortoise_extended.timescale import JobInfo, JobsManager, TimeBucketRow
 
 # ---------------------------------------------------------------------------
 # pgvector codec helpers (module-level so every branch is unit-testable)
@@ -824,6 +824,8 @@ __all__ = [
     "InetField",
     "InnerProduct",
     "JaccardDistance",
+    "JobInfo",
+    "JobsManager",
     "L1Distance",
     "L2Distance",
     "LTreeField",

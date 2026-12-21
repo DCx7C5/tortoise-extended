@@ -32,6 +32,15 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
   conversion, auto-detects `max_length`/`description`, and merges caller
   validators after the built-in `MaxLengthValidator`. Exported from
   `tortoise_extended` and `tortoise_extended.fields`.
+- `JobsManager` + `JobInfo` (`tortoise_extended.timescale.jobs`, re-exported from
+  `tortoise_extended.timescale` and the package root): `add_job`, `alter_job`, `delete_job`,
+  `run_job`, `list_jobs` over TimescaleDB scheduler jobs (`SELECT` for the add/alter/delete
+  functions, `CALL run_job`), plus `delete_jobs_for_hypertable` (delegated to by
+  `HypertableManager.drop_hypertable`).
+- `HypertableManager` chunk operations and settings — `move_chunk`, `reorder_chunk`,
+  `merge_chunks`, `split_chunk`, `attach_chunk`, `detach_chunk`, `set_chunk_time_interval`,
+  `set_number_partitions`, `set_integer_now_func` (function `SELECT` / procedure `CALL` forms
+  per TimescaleDB 2.32.2).
 
 ### Changed
 

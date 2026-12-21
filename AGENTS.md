@@ -34,7 +34,8 @@ What the package provides:
 - **COPY ingestion** — `Model.bulk_insert` (patch site 7): one asyncpg `COPY` per batch for any
   model, refusing relation-bearing models (a flat record would drop the value) and requiring
   explicit primary keys
-- **TimescaleDB integration** — `HypertableManager`, `CompressionManager`, `RetentionPolicy`,
+- **TimescaleDB integration** — `HypertableManager` (hypertables, chunk ops, settings),
+  `CompressionManager`, `RetentionPolicy`, `JobsManager` (background jobs),
   `ContinuousAggregateManager`, and migration operations (`CreateHypertable`,
   `CreateContinuousAggregate`)
 - **Redis caching** (optional `redis` extra) — `RedisCache`, `BaseCacheableModel`, `CachedQuerySet`,
@@ -257,6 +258,7 @@ src/tortoise_extended/
 │   ├── stream.py            # TimeBucketRow + stream helpers (COPY ingestion, rollups)
 │   ├── continuous_aggregate.py  # ContinuousAggregateManager
 │   ├── compression.py       # CompressionManager
+│   ├── jobs.py              # JobsManager + JobInfo (scheduler jobs)
 │   └── retention.py         # RetentionPolicy
 └── stubs/tortoise-stubs/     # local typing overlay for tortoise-orm (see Type Checking)
 

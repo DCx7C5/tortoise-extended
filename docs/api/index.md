@@ -23,7 +23,7 @@ API documentation for the public modules.
 - **[pgcrypto](pgcrypto.md)** — pgcrypto query helpers (Digest, DigestHex, HMACDigest, PGPSymEncrypt, PGPSymDecrypt)
 - **[Graph (Node/Edge/Hierarchy)](graph.md)** — BaseNode, BaseGraphEdgeModel, BaseHierarchyModel base classes (BaseGraphNodeModel is the deprecated alias)
 - **[Model Bases](models.md)** — BaseModel, UnifiedIdModel, BaseUserModel, BaseSoftDeleteModel + SoftDeleteQuerySet, TimestampMixin
-- **[TimescaleDB](timescale.md)** — HypertableManager, CompressionManager, RetentionPolicy, ContinuousAggregateManager
+- **[TimescaleDB](timescale.md)** — HypertableManager (hypertables, chunks, settings), CompressionManager, RetentionPolicy, JobsManager, ContinuousAggregateManager
 - **[Time-Series Models](time-series.md)** — BaseSample + BaseTimeSeriesModel (time-series subclass): hypertables, COPY ingestion, typed rollups
 - **[Cache (Redis)](cache.md)** — RedisCache, BaseCacheableModel, CachedQuerySet, decorators
 - **[Exceptions](exceptions.md)** — domain error hierarchy (all derive from `TortoiseExtendedError`)
@@ -95,8 +95,9 @@ from tortoise_extended.timescale import (
     CompressionManager,
     RetentionPolicy,
     ContinuousAggregateManager,
+    JobsManager,
 )
-from tortoise_extended import BaseSample, BaseTimeSeriesModel, TimeBucketRow  # BaseTimeSeriesModel is a time-series subclass of BaseSample
+from tortoise_extended import BaseSample, BaseTimeSeriesModel, TimeBucketRow, JobInfo, JobsManager  # BaseTimeSeriesModel is a time-series subclass of BaseSample
 ```
 
 ### Lifecycle

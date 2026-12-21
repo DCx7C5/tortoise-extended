@@ -25,7 +25,7 @@ monkey-patches tortoise-orm at import time.
 
 **Time-series (TimescaleDB)**
 - **`SampleMixin` / `BaseSample` / `BaseTimeSeriesModel`** — BigInt-identity time-series bases (hypertable + optional stream dimension, COPY ingestion, rollups)
-- **Managers** — `HypertableManager`, `CompressionManager`, `RetentionPolicy`, `ContinuousAggregateManager`
+- **Managers** — `HypertableManager` (hypertables, chunk ops, settings), `CompressionManager`, `RetentionPolicy`, `ContinuousAggregateManager`, `JobsManager`
 - **Migration operations** — `CreateHypertable`, `CreateContinuousAggregate`
 - **Stream + vector hybrid** — `VectorField` + `HNSWIndex` compose on a `BaseTimeSeriesModel` hypertable (see [time-series](docs/api/time-series.md#stream--vector-hybrid))
 
@@ -56,7 +56,7 @@ monkey-patches tortoise-orm at import time.
 | Result fusion / diversity | `reciprocal_rank_fusion`, `weighted_score_fusion`, `diversity_rerank` | [Fusion](docs/api/fusion.md) |
 | Plain model bases | `BaseModel`, `UnifiedIdModel`, `BaseUserModel`, `TimestampMixin`, `BaseSoftDeleteModel`, `BaseSoftDeleteNode`, `BaseUnifiedNode`, `VersionMixin` | [Model Bases](docs/api/models.md) |
 | Time-series tables | `BaseSample`, `BaseTimeSeriesModel` | [Time-Series Models](docs/api/time-series.md) |
-| Hypertables, compression, retention, aggregates | `HypertableManager`, `CompressionManager`, `RetentionPolicy`, `ContinuousAggregateManager` | [TimescaleDB](docs/api/timescale.md) |
+| Hypertables, chunks, settings, compression, retention, aggregates, jobs | `HypertableManager`, `CompressionManager`, `RetentionPolicy`, `ContinuousAggregateManager`, `JobsManager` | [TimescaleDB](docs/api/timescale.md) |
 | TimescaleDB migrations | `CreateHypertable`, `CreateContinuousAggregate` | [Migrations](docs/api/migrations.md) |
 | Row caching (Redis) | `RedisCache`, `BaseCacheableModel`, `CachedQuerySet`, `@cached` | [Cache](docs/api/cache.md) |
 | pgcrypto hash / encrypt | `Digest`, `HMACDigest`, `PGPSymEncrypt` | [pgcrypto](docs/api/pgcrypto.md) |
