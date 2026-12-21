@@ -81,12 +81,12 @@ class TestModelsAllCoversReexports:
             "BaseGraphEdgeModel",
             "BaseGraphNodeModel",
             "BaseHierarchyModel",
-            "BaseLiveStreamModel",
             "BaseModel",
             "BaseNode",
             "BaseSample",
             "BaseSoftDeleteModel",
             "BaseSoftDeleteNode",
+            "BaseTimeSeriesModel",
             "BaseUnifiedNode",
             "BaseUserModel",
             "CachedFieldsMixin",
@@ -113,6 +113,31 @@ class TestRemovedAlias:
         assert "BaseEventStreamModel" not in _top_level_all
         assert not hasattr(models_pkg, "BaseEventStreamModel")
         assert "BaseEventStreamModel" not in getattr(models_pkg, "__all__", [])
+
+
+class TestTimeSeriesRename:
+    """``BaseLiveStreamModel`` was renamed to ``BaseTimeSeriesModel`` — no alias remains."""
+
+    def test_removed_identifier_is_gone(self) -> None:
+        """The removed name is absent from both packages and their __all__ lists."""
+        models_pkg = importlib.import_module("tortoise_extended.models")
+        assert not hasattr(tortoise_extended, "BaseLiveStreamModel")
+        assert "BaseLiveStreamModel" not in _top_level_all
+        assert not hasattr(models_pkg, "BaseLiveStreamModel")
+        assert "BaseLiveStreamModel" not in getattr(models_pkg, "__all__", [])
+
+    def test_time_series_name_is_reexported(self) -> None:
+        """The new name is present in both packages, both __all__ lists and its module."""
+        models_pkg = importlib.import_module("tortoise_extended.models")
+        time_series_mod = importlib.import_module(
+            "tortoise_extended.models.time_series"
+        )
+        assert "BaseTimeSeriesModel" in getattr(models_pkg, "__all__", [])
+        assert "BaseTimeSeriesModel" in _top_level_all
+        assert tortoise_extended.BaseTimeSeriesModel is models_pkg.BaseTimeSeriesModel
+        assert (
+            tortoise_extended.BaseTimeSeriesModel is time_series_mod.BaseTimeSeriesModel
+        )
 
 
 class TestFieldsAllSubsetOfTopLevel:
