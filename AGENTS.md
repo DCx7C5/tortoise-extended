@@ -20,8 +20,9 @@ What the package provides:
   identity), `BaseGraphEdgeModel` / `BaseHierarchyModel`, `BaseCacheableModel`,
   `SampleMixin` / `BaseSample` (pk-free TimescaleDB stream mixin + BigInt identity),
   `UnifiedIdModel` (BigInt pk + UUID7 `uid` for cross-table refs), `TimestampMixin`;
-  `BaseGraphNodeModel` and `BaseEventStreamModel` remain as deprecated
-  aliases of `BaseNode` / `BaseSample` (all opt-in abstract bases under `tortoise_extended.models`)
+  `BaseGraphNodeModel` remains as a deprecated alias of `BaseNode`, and
+  `BaseLiveStreamModel` is the live stream base subclassing `BaseSample` (all opt-in
+  abstract bases under `tortoise_extended.models`)
 - **`LTreeField` + ltree filters** — PostgreSQL `ltree` hierarchical column type
 - **`CharField`** — validated `varchar` column (`tortoise_extended.fields.char`)
 - **`CharEnumField`** — `TEXT`-backed enum column (`tortoise_extended.fields.char_enum`)
@@ -200,7 +201,7 @@ src/tortoise_extended/
 │   ├── unified.py             # UnifiedIdModel (BigInt pk + UUID7 uid)
 │   ├── versioned.py           # VersionMixin (optimistic locking: version + guarded save)
 │   ├── unified_node.py        # BaseUnifiedNode (UnifiedIdModel + NodeMixin, integer parent_id)
-│   └── event_stream.py        # BaseEventStreamModel (deprecated alias of BaseSample)
+│   └── live_stream.py         # BaseLiveStreamModel (live stream base, subclass of BaseSample)
 ├── fields/
 │   ├── char.py            # CharField (validated varchar column)
 │   ├── char_enum.py       # CharEnumField (TEXT-backed enum column)

@@ -3,8 +3,9 @@
 Base classes for graph traversal with adjacency list pattern and ltree hierarchies.
 
 > **Naming:** `BaseNode` (+ `NodeMixin`) and `BaseSample` (+ `SampleMixin`) are the primary
-> bases. `BaseGraphNodeModel` / `BaseEventStreamModel` below are deprecated aliases kept for
-> compatibility — build new models on `BaseNode`.
+> bases. `BaseGraphNodeModel` below is a deprecated alias of `BaseNode` kept for
+> compatibility — build new models on `BaseNode`. The stream base `BaseLiveStreamModel` is
+> live (see [Live Streams](live-streams.md)).
 
 ## Imports
 

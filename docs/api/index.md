@@ -23,7 +23,7 @@ API documentation for the public modules.
 - **[Graph (Node/Edge/Hierarchy)](graph.md)** — BaseNode, BaseGraphEdgeModel, BaseHierarchyModel base classes (BaseGraphNodeModel is the deprecated alias)
 - **[Model Bases](models.md)** — BaseModel, UnifiedIdModel, BaseUserModel, BaseSoftDeleteModel + SoftDeleteQuerySet, TimestampMixin
 - **[TimescaleDB](timescale.md)** — HypertableManager, CompressionManager, RetentionPolicy, ContinuousAggregateManager
-- **[Event Streams](event-streams.md)** — BaseSample (BaseEventStreamModel is the deprecated alias): multi-stream hypertables, COPY ingestion, typed rollups
+- **[Live Streams](live-streams.md)** — BaseSample + BaseLiveStreamModel (live subclass): multi-stream hypertables, COPY ingestion, typed rollups
 - **[Cache (Redis)](cache.md)** — RedisCache, BaseCacheableModel, CachedQuerySet, decorators
 - **[Exceptions](exceptions.md)** — domain error hierarchy (all derive from `TortoiseExtendedError`)
 - **[Migrations](migrations.md)** — CreateHypertable, CreateContinuousAggregate migration operations
@@ -94,7 +94,7 @@ from tortoise_extended.timescale import (
     RetentionPolicy,
     ContinuousAggregateManager,
 )
-from tortoise_extended import BaseSample, BaseEventStreamModel, TimeBucketRow  # BaseEventStreamModel is the deprecated alias
+from tortoise_extended import BaseSample, BaseLiveStreamModel, TimeBucketRow  # BaseLiveStreamModel is a live subclass of BaseSample
 ```
 
 ### Lifecycle

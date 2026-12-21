@@ -1,6 +1,6 @@
-# Event Streams (TimescaleDB)
+# Live Streams (TimescaleDB)
 
-`BaseEventStreamModel` (deprecated alias of `BaseSample`) turns any Tortoise model into a multi-stream
+`BaseLiveStreamModel` (a live subclass of `BaseSample`) turns any Tortoise model into a multi-stream
 time-series table: hypertable + optional stream dimension, a composite
 `(stream, time DESC)` index, compression/retention policies, COPY-based
 bulk ingestion, and typed ORM-style query helpers that wrap the raw SQL
@@ -11,8 +11,8 @@ Requires PostgreSQL + TimescaleDB.
 ## Quick Reference
 
 ```python
-from tortoise_extended import BaseSample, BaseEventStreamModel, TimeBucketRow
-# BaseEventStreamModel is the deprecated alias of BaseSample
+from tortoise_extended import BaseLiveStreamModel, BaseSample, TimeBucketRow
+# BaseLiveStreamModel is a live subclass of BaseSample (same behaviour)
 ```
 
 ## Model
@@ -20,11 +20,10 @@ from tortoise_extended import BaseSample, BaseEventStreamModel, TimeBucketRow
 ```python
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise import fields
-from tortoise_extended import BaseSample
+from tortoise_extended import BaseLiveStreamModel
 
 
-class Event(BaseSample):
-    id = fields.BigIntField(primary_key=True)
+class Event(BaseLiveStreamModel):
     created_at = fields.DatetimeField(use_tz=True)
     stream_id = fields.IntField()
     value = fields.FloatField()
@@ -34,8 +33,10 @@ class Event(BaseSample):
         table = "events"
 ```
 
-`BaseSample` extends `BaseModel` (BigInt `id`); subclass it and add
-your own columns. `BaseEventStreamModel` is the deprecated alias. Configuration is class-level:
+`BaseLiveStreamModel` subclasses `BaseSample`, which extends `BaseModel` (the
+BigInt `id` is inherited); subclass it and add your own columns. `BaseSample`
+remains the identity base and `SampleMixin` the pk-free alternative.
+Configuration is class-level:
 
 | Attribute | Default | Meaning |
 |-----------|---------|---------|

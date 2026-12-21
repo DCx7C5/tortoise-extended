@@ -15,6 +15,15 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
   validators after the built-in `MaxLengthValidator`. Exported from
   `tortoise_extended` and `tortoise_extended.fields`.
 
+### Changed
+
+- **Breaking:** `BaseEventStreamModel` is removed and replaced by
+  `BaseLiveStreamModel`, a live (non-deprecated) subclass of `BaseSample` with
+  identical behaviour — subclassing no longer emits a `DeprecationWarning`. The
+  module moves `models/event_stream.py` → `models/live_stream.py`, and the docs
+  page `docs/api/event-streams.md` → `docs/api/live-streams.md`. Import
+  `BaseLiveStreamModel` (or `BaseSample`) instead of `BaseEventStreamModel`.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added

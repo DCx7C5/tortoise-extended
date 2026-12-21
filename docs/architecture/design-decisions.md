@@ -122,7 +122,7 @@ Provide small, well-indexed abstract base models:
 - `BaseHierarchyModel` — `path` `LTreeField`, `parent_id`, `depth`, `namespace`
   with a `GiSTIndex` on `path`
 - `BaseSample` (+ `SampleMixin`) — TimescaleDB multi-stream base with a BigInt
-  identity; `BaseEventStreamModel` is its deprecated alias
+  identity; `BaseLiveStreamModel` is its live named subclass
 
 ### Trade-offs
 
@@ -234,7 +234,7 @@ commitments.
    Practice: the safest production pattern is **both** — a streaming path
    for real-time events and COPY for staged backfill, with a
    validate → stage → cast/dedupe/business-rules → final-table pipeline.
-   `BaseEventStreamModel.bulk_insert` already covers the COPY side.
+   `BaseLiveStreamModel.bulk_insert` already covers the COPY side.
 
 4. **Multi-tenancy** — shared-pooled models need **DB-level RLS
    enforcement**, centralized in Postgres (9.5+; supported on RDS/Aurora),
