@@ -145,8 +145,8 @@
   **`UUID7Field`** (`fields/`) — additional PostgreSQL-friendly column types.
   *`done`.*
 - **`BaseCacheableModel`**, **`BaseEventStreamModel`** — already mentioned in
-  the plan; confirmed shipped. *`done`.* (§P renames the stream base to
-  `BaseLiveStreamModel` — planned, not yet implemented.)
+  the plan; confirmed shipped. *`done`.* (§P renamed the stream base to
+  `BaseLiveStreamModel`, §R to `BaseTimeSeriesModel` — §R pending, rows 4203–4208.)
 
 ### Tier 5 — pgcrypto (encrypted storage + query helpers) — `done`
 > **Landing (2026-09-02):** the pgcrypto query-expression helpers shipped.
@@ -478,9 +478,9 @@ pk) and `FileNode` (§B) at it in one repo-internal change.
   = cross-table/external references.
 - ~~`BaseEventStreamModel` keeps its composite pk (`stream_id`, `time_field`);
   no `uid` on the stream hot path.~~ **Corrected 2026-12-21 (§P):** false as
-  written — `BaseSample` (and its `BaseLiveStreamModel` subclass) carries a
+  written — `BaseSample` (and its `BaseTimeSeriesModel` subclass) carries a
   BigInt `id` pk, not a composite pk; the composite pk is a raw-DDL requirement
-  of the TimescaleDB hypertable (`docs/api/live-streams.md`). "No `uid` on the
+  of the TimescaleDB hypertable (`docs/api/time-series.md`). "No `uid` on the
   stream hot path" still holds.
 - **PostgreSQL-only (ruling 2026-11-23):** the SQLite fallback that once kept
   non-PG tests green is gone — `UUID7Field` is a native `uuid` column and the
@@ -1056,8 +1056,8 @@ until the scope question is answered.
   documented deprecated (`models/graph_node.py:32`, `models/event_stream.py:78`). The genuine
   gap is narrower: they carry a `.. deprecated::` docstring but emit **no `DeprecationWarning`**,
   so nothing fails or warns at runtime. That is a small, real follow-up — see I.4.
-  (Stream side superseded by §P, 2026-12-21: the stream alias is renamed
-  `BaseLiveStreamModel` and un-deprecated; `BaseGraphNodeModel` keeps its warning.)
+  (Stream side superseded by §P and §R, 2026-12-21: the stream alias is renamed
+  `BaseTimeSeriesModel`, un-deprecated, old names removed; `BaseGraphNodeModel` keeps its warning.)
 - **"contribute VectorField/filters upstream so the extension shrinks"** — not a code task in
   this repo; it is a relationship/roadmap matter and cannot be scheduled as a TODO here.
 - **"more comprehensive test suite against real Postgres + pgvector + Timescale"** — the suite
@@ -1147,10 +1147,11 @@ contradicts the repo were settled by measurement and an explicit ruling:
 User confirmed proceeding anyway (the documented "emits no runtime warning" decision is
 deliberately reversed).
 
-> **Superseded in part, 2026-12-21 (§P):** the stream alias `BaseEventStreamModel` is
-> renamed `BaseLiveStreamModel`, un-deprecated, and the old name removed — the
-> `__init_subclass__` warning no longer applies to the stream side. `BaseGraphNodeModel`
-> keeps its `DeprecationWarning`. Historical rows above keep the old name as history.
+> **Superseded in part, 2026-12-21 (§P, §R):** the stream alias `BaseEventStreamModel` is
+> renamed `BaseTimeSeriesModel` (§P named it `BaseLiveStreamModel`, §R corrected the name to
+> time-series), un-deprecated, and the old names removed — the `__init_subclass__` warning no
+> longer applies to the stream side. `BaseGraphNodeModel` keeps its `DeprecationWarning`.
+> Historical rows above keep the old name as history.
 
 **Shipped 2026-11-23** — items 1 and 3 of §I.4 are done, item 2 in flight:
 
@@ -2336,29 +2337,37 @@ space partition column is named `stream_field`. The deterministic name is time-s
 
 | # | Decision | Answer |
 |---|---|---|
-| RD1 | name + paths | **rename** `BaseLiveStreamModel` → `BaseTimeSeriesModel`: `src/tortoise_extended/models/live_stream.py` → `models/time_series.py`; `docs/api/live-streams.md` → `docs/api/time-series.md`; every relative link updated |
+| RD1 | name + paths | **rename** `BaseLiveStreamModel` → `BaseTimeSeriesModel`: `src/tortoise_extended/models/live_stream.py` → `src/tortoise_extended/models/time_series.py`; `docs/api/live-streams.md` → `docs/api/time-series.md`; every relative link updated |
 | RD2 | role | unchanged — live, non-deprecated abstract subclass of `BaseSample`, identical behaviour |
 | RD3 | old name | removed outright, no alias; the `[Unreleased]` CHANGELOG entry is rewritten to the final name (the intermediate name never shipped) |
 | RD4 | timing | land **before** the §Q slice TODOs are filed, so Q.4.6 names the final class and docs page |
 | RD5 | `.opencode/**` | factory-owned (rule 11), not edited here. `.opencode/skills/devel-lib/libraries/tortoise/references/event-streams.md` currently still carries pre-§P text (`BaseEventStreamModel` deprecated alias) — factory follow-up after the in-flight skill restructure (row `4201`) settles |
 
-**Scope:** full repo (src, tests, docs/, README, AGENTS.md, CHANGELOG.md, plan.md §Q forward refs).
-Prose rewrite, not find-replace: the docs page presents `BaseTimeSeriesModel` as the time-series
-base subclass of `BaseSample`, with no "live stream" wording.
+**Scope:** full repo (src, tests, docs/, README, AGENTS.md, CHANGELOG.md, plan.md §A/§F/§I
+forward-ref notes). Prose rewrite, not find-replace: the docs page presents `BaseTimeSeriesModel`
+as the time-series base subclass of `BaseSample`, with no "live stream" wording.
 
-**Part map:**
+**Part map** (`Depends on` is the row-level dependency; rows with the same dependency may run in
+parallel only where their file cells are disjoint):
 
-| Part | TODO | Files |
-|---|---|---|
-| code | `RENAMETS-CODE` | `models/live_stream.py` (git mv → `time_series.py`), `models/__init__.py`, `models/sample.py`, `__init__.py`, `timescale/__init__.py`, `timescale/stream.py` |
-| tests | `RENAMETS-TESTS` | `tests/test_exports.py`, `tests/test_sample_mixin.py` |
-| docs | `RENAMETS-DOCS` | `docs/api/time-series.md` (git mv), `docs/api/{index,models,graph}.md`, `docs/architecture/{overview,design-decisions}.md`, `docs/guides/llm-reference.md`, `docs/index.md`, `README.md`, `AGENTS.md`, `CHANGELOG.md` |
-| skill | `RENAMETS-SKILL` | `.opencode/skills/**` — factory dispatch after `4201` settles (RD5) |
-| plan | `RENAMETS-PLAN` | this §R status + §Q forward refs — planner-direct |
+| Part | TODO | Depends on | Files |
+|---|---|---|---|
+| code | `RENAMETS-CODE` | — | `src/tortoise_extended/models/live_stream.py` (git mv → `src/tortoise_extended/models/time_series.py`), `src/tortoise_extended/models/__init__.py`, `src/tortoise_extended/models/sample.py`, `src/tortoise_extended/__init__.py`, `src/tortoise_extended/timescale/__init__.py`, `src/tortoise_extended/timescale/stream.py` |
+| tests | `RENAMETS-TESTS` | RENAMETS-CODE | `tests/test_exports.py`, `tests/test_sample_mixin.py` |
+| docs | `RENAMETS-DOCS` | RENAMETS-CODE | `docs/api/live-streams.md` (git mv → `docs/api/time-series.md`), `docs/api/{index,models,graph}.md`, `docs/architecture/{overview,design-decisions}.md`, `docs/guides/llm-reference.md`, `docs/index.md`, `README.md`, `AGENTS.md`, `CHANGELOG.md` (planner-direct mechanical pass; `models.md:107` anchor `#ingestion--copy` keeps its heading) |
+| skill | `RENAMETS-SKILL` | out-of-batch row `4201` settles | dispatch-only to `css-factory-sub` (rule 11): `.opencode/skills/devel-lib/libraries/tortoise/references/event-streams.md` (confirm/rename target file), `references/model-bases-and-fields.md:30–31`, `references/timescaledb-hypertables.md`, `SKILL.md`, `.opencode/skills/devel-lib/references/tortoise.md:191,255`. Note: §P's row path `.opencode/skills/devel-lib-tortoise/**` no longer exists — the live path is `devel-lib/libraries/tortoise/...` |
+| plan | `RENAMETS-PLAN` | RENAMETS-CODE, RENAMETS-TESTS, RENAMETS-DOCS | this §R status + the forward-ref notes `plan.md:149` (§A), `:481–483` (§F), `:1060` (§I), `:1151` (§I) — planner-direct |
 
-**Acceptance:** `grep -rn "BaseLiveStreamModel\|live_stream\|live-streams"` over
-`src/ tests/ docs/ README.md AGENTS.md CHANGELOG.md` = 0; plan.md matches only in §P/§R history;
-CLI gate clean.
+**Acceptance:**
+- `grep -rn "BaseLiveStreamModel\|live_stream\|live-streams"` over
+  `src/ tests/ docs/ README.md AGENTS.md CHANGELOG.md` = 0.
+- prose check: `grep -rni "live[ -]stream"` over the same paths = 0 (catches "live stream base" /
+  "Live streams" wording the identifier grep misses).
+- positive check: `BaseTimeSeriesModel` in both `src/tortoise_extended/models/__init__.py:__all__`
+  and `src/tortoise_extended/__init__.py:__all__`; `BaseLiveStreamModel` absent from both and
+  `hasattr(tortoise_extended, "BaseLiveStreamModel") is False`.
+- plan.md matches the old name only in rename-narration notes: `plan.md:149`, `:1151`, §P, §R.
+- CLI gate clean (ruff format/check, basedpyright, pytest).
 
 ---
 
@@ -2373,20 +2382,22 @@ its unique (README.md). migrate then to other doc file or create new".
 
 | # | Decision | Answer |
 |---|---|---|
-| SD1 | README shape | (1) title + one-paragraph what; (2) **big grouped feature list**; (3) **"When to use what"** pointer table — every field, model base, index, and feature → its docs page; (4) short quickstart (install + one vector example); (5) import-order warning (3 lines); (6) testing/dev pointer; (7) docs pointer; (8) license. Target ≤ ~160 lines. |
-| SD2 | docs index | `git mv docs/index.md docs/README.md` — GitHub renders `docs/README.md` as the directory index; update the page title and keep the full TOC. No inbound repo links point at `docs/index.md` (checked); CHANGELOG/plan history stays as written. |
-| SD3 | no information loss | Every README section is mapped before trimming: module reference examples → matching `docs/api/*.md` (add the example there if missing); architecture tree → pointer to `AGENTS.md` §Repository Layout + `docs/architecture/overview.md` (authoritative tree already there); graph-base `Meta.indexes` note → `docs/api/graph.md`; design decisions → `docs/architecture/design-decisions.md` (already covers all three); Docker → `docs/docker/setup.md`; dependencies → `docs/getting-started/installation.md`; testing/dev commands → **new** `docs/guides/development.md`. |
+| SD1 | README shape | (1) title + one-paragraph what; (2) **big grouped feature list**; (3) **"When to use what"** pointer table — every field, model base, index, and feature → its docs page; (4) short quickstart (install + one vector example); (5) import-order warning (3 lines); (6) testing/dev pointer; (7) docs pointer; (8) license. Hard budget: `wc -l README.md` ≤ 160. |
+| SD2 | docs index | `git mv docs/index.md docs/README.md` — GitHub renders `docs/README.md` as the directory index; update the page title and keep the full TOC (add `api/time-series.md` and the new `guides/development.md`). No inbound repo links point at `docs/index.md` (verified by review 2026-12-21); CHANGELOG/plan history stays as written. |
+| SD3 | no information loss | Every README section is mapped before trimming: module reference examples → matching `docs/api/*.md` (add the example there if missing); architecture tree → pointer to `AGENTS.md` §Repository Layout alone (`docs/architecture/overview.md` is the component/module map, not a file tree); graph-base note → **add** the `NotImplementedError` + `indexes = ()` opt-out paragraph to `docs/api/graph.md` (it exists only at `docs/api/models.md:470` today); design decisions → `docs/architecture/design-decisions.md` (covers all three, but **add** the `DISTINCT ON → latest_per_stream` row to its raw-SQL section); Docker → `docs/docker/setup.md` + `docs/docker/configuration.md` (the version pins live in configuration.md:108); dependencies → `docs/getting-started/installation.md`; testing/dev commands → **new** `docs/guides/development.md`. |
 | SD4 | timing | after RENAMETS-DOCS so the README rewrite uses `BaseTimeSeriesModel` / `docs/api/time-series.md` from the start |
 
-**Parts:**
+**Parts** (`Depends on` column encodes the row-level order):
 
-| Part | TODO | Files |
-|---|---|---|
-| migrate unique content | `READMES-MIGRATE` | `docs/api/{vector-field,indexes,graph-filters,recursive-cte,graph-traversal,pathfinding,hybrid-search,migrations,graph}.md`, `docs/architecture/overview.md`, **new** `docs/guides/development.md` |
-| docs index | `READMES-DOCS-INDEX` | `git mv docs/index.md docs/README.md` + TOC refresh |
-| README rewrite | `READMES-README` | `README.md` (feature list first, "When to use what" table, trimmed sections) |
-| verify + plan | `READMES-PLAN` | relative-link check, line budget, §S Status line |
+| Part | TODO | Depends on | Files |
+|---|---|---|---|
+| migrate unique content | `READMES-MIGRATE` | RENAMETS-DOCS | `docs/api/{vector-field,indexes,graph-filters,recursive-cte,graph-traversal,pathfinding,hybrid-search,migrations,graph}.md`, `docs/architecture/{overview,design-decisions}.md`, **new** `docs/guides/development.md` |
+| docs index | `READMES-DOCS-INDEX` | READMES-MIGRATE, RENAMETS-DOCS | `git mv docs/index.md docs/README.md` + TOC refresh (adds `guides/development.md`; `api/time-series.md` is already repointed by RENAMETS-DOCS) |
+| README rewrite | `READMES-README` | READMES-MIGRATE, READMES-DOCS-INDEX | `README.md` (feature list first, "When to use what" table, trimmed sections) |
+| verify + plan | `READMES-PLAN` | READMES-MIGRATE, READMES-DOCS-INDEX, READMES-README | §S Status line, link + line-budget verification — planner-direct |
 
-**Acceptance:** README ≤ ~160 lines, opens with the feature list and a "When to use what" table;
-every trimmed section has a working pointer; `docs/README.md` renders the full TOC; no unique
-README content lost (mapping in `READMES-MIGRATE` completion note); every relative link resolves.
+**Acceptance:** `wc -l README.md` ≤ 160 and it opens with the feature list and a "When to use
+what" table; every trimmed section has a working pointer; `docs/README.md` renders the full TOC;
+no unique README content lost (mapping in `READMES-MIGRATE` completion note); every relative
+markdown link resolves — checked with a shell loop: for each `f` in `README.md docs/**/*.md`, every
+`](target.md)` (strip `#anchor`) resolves relative to `dirname "$f"`.
