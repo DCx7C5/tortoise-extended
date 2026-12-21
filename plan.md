@@ -2130,7 +2130,7 @@ Measured 2026-12-21 against the Docker `postgres-ext` database (`tortoise_test`)
 |---|---|---|
 | `vector` | `VectorField` (`vector(N)` / `halfvec(N)`; text codec registered per connection in `__init__.py:_pgvector_codec_init`; binary fallback); filters `__l2_distance` `<->`, `__cosine_distance` `<=>`, `__inner_product` `<#>`; `HNSWIndex` (m, ef_construction; vector/halfvec l2/ip/cosine); `IVFFlatIndex` (lists; vector/halfvec l2/ip; cosine deliberately excluded, `docs/api/indexes.md`) | `sparsevec`/`bit` field types; L1 `<+>` filter and `*_l1_ops` HNSW metric (`vector_l1_ops`, `halfvec_l1_ops`, `sparsevec_l1_ops` exist on hnsw only — no ivfflat L1 opclass); SQL helpers (`vector_dims`, `vector_norm`, `subvector`, `binary_quantize`, distance functions, vector aggregates); session GUCs (`hnsw.ef_search`, `ivfflat.probes`, ...); **defect:** `__hamming_distance`/`__jaccard_distance` registered on `VectorField` emit `<~>`/`<%>`, which pgvector defines only for `bit` (measured — both operators: `operator does not exist: vector <~> vector`, `... vector <%> vector`; `expressions/graph_filters.py:218–231`) |
 | `ltree` | `LTreeField`; `GiSTIndex`; filters `__ancestor_of` `@>`, `__descendant_of` `<@`, `__match` `~`, `__ancestor_match` `?@>`, `__descendant_match` `?<@` (lquery encoder); `BaseHierarchyModel` path helpers | ltxtquery `@`; strict `^`-operators (`^@>`, `^<@`, `^~`, `^@`, `^?`); array/`?` variants (`?`, `?~`); functions `nlevel`, `subltree`, `subpath`, `lca`, `ltree2text`, `text2ltree` |
-| `timescaledb` | `SampleMixin`/`BaseSample`/`BaseLiveStreamModel` (`record`, `in_range`, `latest_per_stream`, `latest_for_stream`, `time_series` + `time_bucket` + `first`/`last`, `downsample`, `gapfill` + `locf`/`interpolate`, COPY `bulk_insert`); `HypertableManager` (create/drop/is/list/size/add_dimension/show_chunks); `CompressionManager` (columnstore enable/disable, policy, compress/decompress, stats); `RetentionPolicy`; `ContinuousAggregateManager`; migration operations | generic job API (`add_job`, `alter_job`, `delete_job`, `run_job`); chunk ops (`move_chunk`, `reorder_chunk` + policy, `merge_chunks`, `merge_chunks_concurrently`, `split_chunk`, `attach_chunk`, `detach_chunk`, `recompress_chunk`); settings (`set_chunk_time_interval`, `set_number_partitions`, `set_integer_now_func`); `approximate_row_count`, detailed size functions, chunk skipping, compaction policies; `time_bucket` `origin`/`timezone`; `generate_uuidv7`/`uuid_timestamp` |
+| `timescaledb` | `SampleMixin`/`BaseSample`/`BaseTimeSeriesModel` (`record`, `in_range`, `latest_per_stream`, `latest_for_stream`, `time_series` + `time_bucket` + `first`/`last`, `downsample`, `gapfill` + `locf`/`interpolate`, COPY `bulk_insert`); `HypertableManager` (create/drop/is/list/size/add_dimension/show_chunks); `CompressionManager` (columnstore enable/disable, policy, compress/decompress, stats); `RetentionPolicy`; `ContinuousAggregateManager`; migration operations | generic job API (`add_job`, `alter_job`, `delete_job`, `run_job`); chunk ops (`move_chunk`, `reorder_chunk` + policy, `merge_chunks`, `merge_chunks_concurrently`, `split_chunk`, `attach_chunk`, `detach_chunk`, `recompress_chunk`); settings (`set_chunk_time_interval`, `set_number_partitions`, `set_integer_now_func`); `approximate_row_count`, detailed size functions, chunk skipping, compaction policies; `time_bucket` `origin`/`timezone`; `generate_uuidv7`/`uuid_timestamp` |
 | `pg_trgm` | extension ensured + Docker init; mentioned in docs | **zero code**: no operators (`%`, `<->`, `%>`, `<%`, `%>>`, `<<%`, `<->>`, `<<->`, `<->>>`, `<<<->`), no `similarity`/`word_similarity`/`strict_word_similarity`/`show_trgm` wrappers, no `gin_trgm_ops`/`gist_trgm_ops` index path (upstream `GinIndex`/`GistIndex` are `PartialIndex` subclasses and emit no operator class) |
 | `citext` | `CitextField`; tests (equality, uniqueness, `icontains`) | **defect:** absent from `lifecycle.EXTENSIONS` (`lifecycle.py:45–52`, six names) though Docker `00-extensions.sql` creates it; `ensure_extensions()` on a non-Docker server will not create it |
 | `uuid-ossp` | none in code; UUIDs generated Python-side (`UUID4Field`/`UUID7Field`, `uuid.uuid4`/`uuid.uuid7`) on a native `uuid` column | no DB-side default (`db_default=uuid_generate_v4()` etc.); `ensure_extensions()` creates it anyway — low priority, Python-side default is deliberate |
@@ -2144,12 +2144,12 @@ Measured 2026-12-21 against the Docker `postgres-ext` database (`tortoise_test`)
 - **No hybrid stream fields exist or are needed** — `time_bucket`/`time_bucket_gapfill` are query
   expressions, already wrapped in `SampleMixin.time_series`/`downsample`/`gapfill` returning
   `TimeBucketRow`.
-- **Hybrid stream models need no new base class.** A `BaseLiveStreamModel` subclass can declare
+- **Hybrid stream models need no new base class.** A `BaseTimeSeriesModel` subclass can declare
   any field (`VectorField`, `LTreeField`, ...), and `HybridSearch`/`GraphVectorSearch` accept any
   model. Two real gaps: (a) zero shipped/documented/tested hybrid combinations; (b) the
   TimescaleDB rule that every PK/unique index includes every partitioning column while Tortoise
   emits only single-column PKs (composite PK via raw DDL/migration — documented in
-  `docs/api/live-streams.md` "DDL — the composite PK requirement"). Q.4.6 covers (a) with a doc
+  `docs/api/time-series.md` "DDL — the composite PK requirement"). Q.4.6 covers (a) with a doc
   section + one integration test.
 
 ### Q.3 Defects (independent of the missing feature surface)
@@ -2165,6 +2165,18 @@ Measured 2026-12-21 against the Docker `postgres-ext` database (`tortoise_test`)
    `operator does not exist: vector <~> vector` and `... vector <%> vector`. Tests only assert the
    SQL fragment (`tests/test_graph_filters.py:144–158`); `docs/api/graph-filters.md` documents
    both as usable on `embedding`. Resolved by slice Q.4.2.
+3. **`__ancestor_match` / `__descendant_match` on `LTreeField` emit invalid SQL** — found
+   2026-12-21 while writing the Q.4.4 TODO spec. `expressions/ltree_filters.py` registers both
+   (`__ancestor_match` → `?@>`, `__descendant_match` → `?<@`); the measured `pg_operator` catalog
+   (ltree 1.3) defines `?@>`, `?<@`, `?~`, `?@` only with an `ltree[]` left operand and an
+   `ltree` result (array-element extract functions `_ltree_extract_isparent` /
+   `_ltree_extract_risparent`), never on scalar `ltree`. Live probes on `postgres-ext`:
+   `SELECT 'a.b'::ltree ?@> 'a.b'::ltree` and `SELECT 'a.b.c'::ltree ?@> 'a.b'::lquery` both fail
+   with `operator does not exist: ltree ?@> …` (same for `?<@`). Tests only assert the SQL
+   substring (`tests/test_ltree_criterion.py:86–112,276–288`); `docs/api/ltree-field.md:74–75`
+   documents both as valid filters. There is no scalar ancestor/descendant-match operator in
+   ltree — the working scalar match filters are `~` (lquery) and `@` (ltxtquery), both present or
+   planned in Q.4.4. Fix approach is open — decided in the Q.4.4 question round.
 
 ### Q.4 Planned slices (user-selected 2026-12-21; candidate TODOs — NOT yet filed)
 
@@ -2240,6 +2252,15 @@ State: Q.1 row `ltree`.
 - **QD5 — answered: strict + ltxtquery names.** `__strict_ancestor_of` (`^@>`),
   `__strict_descendant_of` (`^<@`), `__strict_match` (`^~`), `__ltxtquery_match` (`@`).
   Compare operator (case-insensitive `~*` / `@*` if ltree exposes them) stays out unless measured.
+- **Defect Q.3.3 folded in (assumption, 2026-12-21):** remove the two invalid `?@>` / `?<@`
+  filters — `__ancestor_match`, `__descendant_match` — together with their criteria/comparators/
+  filter functions (`LTreeAncestorMatch`, `LTreeDescendantMatch`, `LTreeAncestorMatchOp`,
+  `LTreeDescendantMatchOp`), the docs rows (`docs/api/ltree-field.md:74–75`) and their
+  SQL-substring tests; record the breaking removal in `CHANGELOG.md` `[Unreleased]` `Removed`.
+  Working replacements: `__match` (`~`), `__ltxtquery_match` (`@`), the strict `^` family.
+  *The batched question offering remove / rework-to-scalar-SQL / guard-with-error / defer could
+  not be delivered (question tool aborted on repeated server restarts); remove-pair is the
+  recorded default and the user may override it before implementation.*
 
 Files: `expressions/ltree_filters.py` (comparators, criteria, filter map, encoders — ltxtquery
 versus lquery encoding must stay separate), `expressions/ltree_functions.py`, `__init__.py`
@@ -2276,9 +2297,9 @@ manager-helper pattern.
 
 #### Q.4.6 `STREAM-HYBRID-DOC` — stream + vector hybrid: docs + integration test
 
-Scope: document and test `BaseLiveStreamModel` + `VectorField` + `HNSWIndex` on a hypertable
+Scope: document and test `BaseTimeSeriesModel` + `VectorField` + `HNSWIndex` on a hypertable
 (time-filtered nearest-neighbour via a `CosineDistance` annotation), including the composite-PK
-requirement and the `hnsw.ef_search` note; prose section in `docs/api/live-streams.md` + README
+requirement and the `hnsw.ef_search` note; prose section in `docs/api/time-series.md` + README
 pointer; one integration test module `tests/test_stream_hybrid.py` following the
 `tests/_pg_env.py` skip pattern. No new base class. Out of scope: stream + FTS (`HybridSearch`
 on a hypertable) until asked.
@@ -2291,3 +2312,72 @@ mechanical source change plus its test pin — fast-path candidate once the read
 the other five are multi-file feature slices → one TODO per slice (or a PHASE > TASK > TODO batch)
 after the user confirms **ready** (rule 8), followed by a `css-reviewer` plan-review pass before
 implementation. Tests in every slice are authored by `css-tester`, not the planner.
+
+---
+
+## R. Rename `BaseLiveStreamModel` → `BaseTimeSeriesModel` (2026-12-21)
+
+**Trigger (user, 2026-12-21):** "is LiveStream even the correct deterministic name on that lower
+level since main focus is timeseries". `BaseLiveStreamModel` carries zero behaviour over
+`BaseSample` (`class BaseTimeSeriesModel(BaseSample)` body is only `Meta: abstract = True`) and
+has no live/realtime semantics — it is a TimescaleDB time-series hypertable base whose optional
+space partition column is named `stream_field`. The deterministic name is time-series.
+
+**Decisions (user answers, one batched question round, 2026-12-21):**
+
+| # | Decision | Answer |
+|---|---|---|
+| RD1 | name + paths | **rename** `BaseLiveStreamModel` → `BaseTimeSeriesModel`: `src/tortoise_extended/models/live_stream.py` → `models/time_series.py`; `docs/api/live-streams.md` → `docs/api/time-series.md`; every relative link updated |
+| RD2 | role | unchanged — live, non-deprecated abstract subclass of `BaseSample`, identical behaviour |
+| RD3 | old name | removed outright, no alias; the `[Unreleased]` CHANGELOG entry is rewritten to the final name (the intermediate name never shipped) |
+| RD4 | timing | land **before** the §Q slice TODOs are filed, so Q.4.6 names the final class and docs page |
+| RD5 | `.opencode/**` | factory-owned (rule 11), not edited here. `.opencode/skills/devel-lib/libraries/tortoise/references/event-streams.md` currently still carries pre-§P text (`BaseEventStreamModel` deprecated alias) — factory follow-up after the in-flight skill restructure (row `4201`) settles |
+
+**Scope:** full repo (src, tests, docs/, README, AGENTS.md, CHANGELOG.md, plan.md §Q forward refs).
+Prose rewrite, not find-replace: the docs page presents `BaseTimeSeriesModel` as the time-series
+base subclass of `BaseSample`, with no "live stream" wording.
+
+**Part map:**
+
+| Part | TODO | Files |
+|---|---|---|
+| code | `RENAMETS-CODE` | `models/live_stream.py` (git mv → `time_series.py`), `models/__init__.py`, `models/sample.py`, `__init__.py`, `timescale/__init__.py`, `timescale/stream.py` |
+| tests | `RENAMETS-TESTS` | `tests/test_exports.py`, `tests/test_sample_mixin.py` |
+| docs | `RENAMETS-DOCS` | `docs/api/time-series.md` (git mv), `docs/api/{index,models,graph}.md`, `docs/architecture/{overview,design-decisions}.md`, `docs/guides/llm-reference.md`, `docs/index.md`, `README.md`, `AGENTS.md`, `CHANGELOG.md` |
+| skill | `RENAMETS-SKILL` | `.opencode/skills/**` — factory dispatch after `4201` settles (RD5) |
+| plan | `RENAMETS-PLAN` | this §R status + §Q forward refs — planner-direct |
+
+**Acceptance:** `grep -rn "BaseLiveStreamModel\|live_stream\|live-streams"` over
+`src/ tests/ docs/ README.md AGENTS.md CHANGELOG.md` = 0; plan.md matches only in §P/§R history;
+CLI gate clean.
+
+---
+
+## S. README restructure + GitHub-rendered docs index (2026-12-21)
+
+**Trigger (user, 2026-12-21, twice):** "make the main readme more concise, add instead of index
+in docs README.md for github markdown and in main README begin with big feature list. next section
+pointer to when to use each field, model, index, feature, etc. but don't remove the information if
+its unique (README.md). migrate then to other doc file or create new".
+
+**Decisions (planner, user direction explicit):**
+
+| # | Decision | Answer |
+|---|---|---|
+| SD1 | README shape | (1) title + one-paragraph what; (2) **big grouped feature list**; (3) **"When to use what"** pointer table — every field, model base, index, and feature → its docs page; (4) short quickstart (install + one vector example); (5) import-order warning (3 lines); (6) testing/dev pointer; (7) docs pointer; (8) license. Target ≤ ~160 lines. |
+| SD2 | docs index | `git mv docs/index.md docs/README.md` — GitHub renders `docs/README.md` as the directory index; update the page title and keep the full TOC. No inbound repo links point at `docs/index.md` (checked); CHANGELOG/plan history stays as written. |
+| SD3 | no information loss | Every README section is mapped before trimming: module reference examples → matching `docs/api/*.md` (add the example there if missing); architecture tree → pointer to `AGENTS.md` §Repository Layout + `docs/architecture/overview.md` (authoritative tree already there); graph-base `Meta.indexes` note → `docs/api/graph.md`; design decisions → `docs/architecture/design-decisions.md` (already covers all three); Docker → `docs/docker/setup.md`; dependencies → `docs/getting-started/installation.md`; testing/dev commands → **new** `docs/guides/development.md`. |
+| SD4 | timing | after RENAMETS-DOCS so the README rewrite uses `BaseTimeSeriesModel` / `docs/api/time-series.md` from the start |
+
+**Parts:**
+
+| Part | TODO | Files |
+|---|---|---|
+| migrate unique content | `READMES-MIGRATE` | `docs/api/{vector-field,indexes,graph-filters,recursive-cte,graph-traversal,pathfinding,hybrid-search,migrations,graph}.md`, `docs/architecture/overview.md`, **new** `docs/guides/development.md` |
+| docs index | `READMES-DOCS-INDEX` | `git mv docs/index.md docs/README.md` + TOC refresh |
+| README rewrite | `READMES-README` | `README.md` (feature list first, "When to use what" table, trimmed sections) |
+| verify + plan | `READMES-PLAN` | relative-link check, line budget, §S Status line |
+
+**Acceptance:** README ≤ ~160 lines, opens with the feature list and a "When to use what" table;
+every trimmed section has a working pointer; `docs/README.md` renders the full TOC; no unique
+README content lost (mapping in `READMES-MIGRATE` completion note); every relative link resolves.
