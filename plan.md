@@ -2399,6 +2399,19 @@ pytest tests/ -q` with the Docker PostgreSQL stack `postgres-ext` up on 127.0.0.
 `VIRTUAL_ENV PYTHONPATH UV_PROJECT_ENVIRONMENT` first); integration tests use the
 `tests/_pg_env.py` skip pattern.
 
+**Progress (2026-12-21):**
+- Q.4.1 `CITEXT-EXTENSIONS` (4220) **done** — commit `b118b9e`: `lifecycle.EXTENSIONS` =
+  `("vector", "ltree", "timescaledb", "pgcrypto", "pg_trgm", "citext", "uuid-ossp")` (seven),
+  docstring/usage/return doc updated, `installation.md`, `llm-reference.md`,
+  `CHANGELOG.md` `[Unreleased]` `Changed`. Verified: ruff format/check clean, basedpyright
+  0/0/0 on `lifecycle.py`; live `ensure_extensions()` probe returned seven names with
+  `pg_extension` `citext` present.
+- Q.4.1 `CITEXT-TESTS` (4221) dispatched to `css-tester-sub` (`ses_d676c63cbffedOUhMMzHazieyC`);
+  Q.4.2 `PGVEC-CODE` (4222) dispatched to `css-developer-sub`
+  (`ses_d676c63c9ffeUNLwm4UNinfyaB`).
+- Other slices queued: PGVEC-TESTS (4223) after 4222; then TRIGRAM, LTREE (with the Q.3.3
+  remove-pair assumption), TIMESCALE, STREAM-HYBRID (after §R docs).
+
 Earlier planning-mode note (retained for the record): `CITEXT-EXTENSIONS` (Q.4.1) is a one-file
 mechanical source change plus docs — planner-direct; the other five are multi-file feature slices
 — one code TODO + one css-tester TODO each. Defect Q.3.3's fix choice (remove the invalid ltree
