@@ -29,8 +29,8 @@ convention and lives under ``tortoise_extended.models``:
 * :class:`~tortoise_extended.models.sample.SampleMixin` +
   :class:`~tortoise_extended.models.sample.BaseSample` — pk-free TimescaleDB
   multi-stream mixin and BigInt-identity sample base.
-* :class:`~tortoise_extended.models.event_stream.BaseEventStreamModel` —
-  deprecated compatibility alias for ``BaseSample``.
+* :class:`~tortoise_extended.models.live_stream.BaseLiveStreamModel` —
+  live stream base subclassing ``BaseSample``.
 * :class:`~tortoise_extended.models.unified.UnifiedIdModel` — BigInt pk +
   UUID7 ``uid`` for cross-table / external references.
 * :class:`~tortoise_extended.models.unified_node.BaseUnifiedNode` — the
@@ -46,10 +46,10 @@ All are opt-in abstract bases — nothing is forced on any model.
 from .base import BaseModel
 from .cacheable_model import BaseCacheableModel
 from .cached_mixin import CachedFieldsMixin
-from .event_stream import BaseEventStreamModel
 from .graph_edge import BaseGraphEdgeModel
 from .graph_node import BaseGraphNodeModel
 from .hierarchy_model import BaseHierarchyModel
+from .live_stream import BaseLiveStreamModel
 from .mixins import TimestampEndMixin, TimestampMixin
 from .node import BaseNode, NodeMixin, NodeTree
 from .sample import BaseSample, SampleMixin
@@ -62,10 +62,10 @@ from .user import BaseUserModel
 
 __all__ = [
     "BaseCacheableModel",
-    "BaseEventStreamModel",
     "BaseGraphEdgeModel",
     "BaseGraphNodeModel",
     "BaseHierarchyModel",
+    "BaseLiveStreamModel",
     "BaseModel",
     "BaseNode",
     "BaseSample",

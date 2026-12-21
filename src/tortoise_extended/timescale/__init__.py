@@ -9,7 +9,7 @@ Provides:
   ``timescale.stream``)
 
 The multi-stream hypertable model itself lives in
-``tortoise_extended.models.event_stream`` (``BaseEventStreamModel``) and
+``tortoise_extended.models.live_stream`` (``BaseLiveStreamModel``) and
 uses the helpers exported here.
 
 Usage (illustrative; needs async context + configured DB)::

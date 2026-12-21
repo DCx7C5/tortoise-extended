@@ -1,4 +1,4 @@
-"""Tests for tortoise_extended.models.event_stream.
+"""Tests for tortoise_extended.models.sample.
 
 Covers ``BaseSample`` ClassVar wiring, ``_assert_pk_present``,
 ``_copy_db_fields``, ``_omit_db_default_fields``, and ``_copy_records`` —

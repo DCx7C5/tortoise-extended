@@ -2,14 +2,16 @@
 
 Covers the BigInt :class:`BaseSample` identity base, the pk-free
 :class:`SampleMixin`, the six ClassVar defaults reaching subclasses through
-both ``BaseSample`` and the ``BaseEventStreamModel`` alias, and ``__str__``.
+both ``BaseSample`` and the live ``BaseLiveStreamModel`` base, and ``__str__``.
 No database is used.
 """
+
+import warnings
 
 import pytest
 from tortoise import fields
 
-from tortoise_extended.models import BaseEventStreamModel, BaseSample, SampleMixin
+from tortoise_extended.models import BaseLiveStreamModel, BaseSample, SampleMixin
 
 DEFAULT_CLASS_VARS = {
     "time_field": "created_at",
@@ -32,23 +34,15 @@ class UnitSample(BaseSample):
         table = "sample_mixin_unit_events"
 
 
-# The alias warns from ``__init_subclass__``, so under
-# ``filterwarnings = ["error"]`` the class body itself must handle the
-# warning — a ``pytest.warns`` around an individual test is too late.
-with pytest.warns(
-    DeprecationWarning,
-    match=r"subclass tortoise_extended\.models\.sample\.BaseSample",
-):
+class UnitLiveEvent(BaseLiveStreamModel):
+    """Same shape through the live BaseLiveStreamModel subclass."""
 
-    class UnitAliasEvent(BaseEventStreamModel):
-        """Same shape through the deprecated BaseEventStreamModel alias."""
+    created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
+    stream_id = fields.IntField()
+    value = fields.FloatField()
 
-        created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
-        stream_id = fields.IntField()
-        value = fields.FloatField()
-
-        class Meta:
-            table = "sample_mixin_unit_alias_events"
+    class Meta:
+        table = "sample_mixin_unit_live_events"
 
 
 class CustomUnitSample(BaseSample):
@@ -86,32 +80,29 @@ class TestIdentityBases:
         ] == []
         assert "id" not in SampleMixin._meta.fields_map
 
-    def test_alias_extends_base_sample(self) -> None:
-        assert issubclass(BaseEventStreamModel, BaseSample)
-        assert BaseEventStreamModel._meta.pk_attr == "id"
+    def test_live_stream_base_extends_base_sample(self) -> None:
+        assert issubclass(BaseLiveStreamModel, BaseSample)
+        assert BaseLiveStreamModel._meta.pk_attr == "id"
         assert isinstance(
-            BaseEventStreamModel._meta.fields_map["id"], fields.BigIntField
+            BaseLiveStreamModel._meta.fields_map["id"], fields.BigIntField
         )
 
-    def test_subclassing_the_alias_emits_a_deprecation_warning(self) -> None:
-        """Subclassing warns once and names BaseSample as the replacement."""
-        with pytest.warns(
-            DeprecationWarning,
-            match=r"subclass tortoise_extended\.models\.sample\.BaseSample",
-        ) as record:
+    def test_subclassing_live_base_emits_no_warning(self) -> None:
+        """Subclassing BaseLiveStreamModel is silent — no warning is raised."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
 
-            class LegacyAliasEvent(BaseEventStreamModel):
+            class LiveSubclassEvent(BaseLiveStreamModel):
                 created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
                 stream_id = fields.IntField()
                 value = fields.FloatField()
 
                 class Meta:
-                    table = "sample_mixin_unit_legacy_alias"
+                    table = "sample_mixin_unit_live_subclass"
 
-        assert len(record) == 1
-        # The warning does not stop the subclass from being created.
-        assert issubclass(LegacyAliasEvent, BaseSample)
-        assert isinstance(LegacyAliasEvent._meta.fields_map["id"], fields.BigIntField)
+        assert issubclass(LiveSubclassEvent, BaseSample)
+        assert LiveSubclassEvent._meta.pk_attr == "id"
+        assert isinstance(LiveSubclassEvent._meta.fields_map["id"], fields.BigIntField)
 
 
 class TestClassVarDefaults:
@@ -119,7 +110,7 @@ class TestClassVarDefaults:
 
     @pytest.mark.parametrize(("attr", "expected"), sorted(DEFAULT_CLASS_VARS.items()))
     def test_defaults_reach_subclasses(self, attr: str, expected: object) -> None:
-        for model in (UnitSample, UnitAliasEvent):
+        for model in (UnitSample, UnitLiveEvent):
             assert getattr(model, attr) == expected
 
     def test_overrides_are_honoured(self) -> None:
@@ -136,7 +127,5 @@ class TestStr:
 
     def test_str_carries_the_table_name(self) -> None:
         assert str(UnitSample()) == "<UnitSample sample_mixin_unit_events>"
-        assert (
-            str(UnitAliasEvent()) == "<UnitAliasEvent sample_mixin_unit_alias_events>"
-        )
+        assert str(UnitLiveEvent()) == "<UnitLiveEvent sample_mixin_unit_live_events>"
         assert str(CustomUnitSample()) == "<CustomUnitSample sample_mixin_unit_custom>"

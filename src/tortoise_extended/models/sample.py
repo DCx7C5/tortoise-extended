@@ -23,9 +23,8 @@ Turns any subclass into a multi-stream time-series table:
 
 :class:`SampleMixin` is pk-free so it combines with any identity base;
 :class:`BaseSample` pairs it with the :class:`~tortoise_extended.models.base.BaseModel`
-``BigIntField`` primary key.  ``BaseEventStreamModel``
-(``tortoise_extended.models.event_stream``) remains as a deprecated
-compatibility alias.
+``BigIntField`` primary key.  :class:`~tortoise_extended.models.live_stream.BaseLiveStreamModel`
+is the live stream base subclassing :class:`BaseSample`.
 
 Requires: TimescaleDB extension
 

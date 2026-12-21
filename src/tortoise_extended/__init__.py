@@ -166,10 +166,10 @@ from tortoise_extended.migrations.operations import (
 )
 from tortoise_extended.models import (
     BaseCacheableModel,
-    BaseEventStreamModel,
     BaseGraphEdgeModel,
     BaseGraphNodeModel,
     BaseHierarchyModel,
+    BaseLiveStreamModel,
     BaseModel,
     BaseNode,
     BaseSample,
@@ -671,10 +671,10 @@ def _apply_patches() -> None:
 
 __all__ = [
     "BaseCacheableModel",
-    "BaseEventStreamModel",
     "BaseGraphEdgeModel",
     "BaseGraphNodeModel",
     "BaseHierarchyModel",
+    "BaseLiveStreamModel",
     "BaseModel",
     "BaseNode",
     "BaseSample",

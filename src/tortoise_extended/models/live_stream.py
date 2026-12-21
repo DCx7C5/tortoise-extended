@@ -2,19 +2,19 @@
 
 Turns any subclass into a multi-stream time-series table:
 
-* **DDL** — :meth:`BaseEventStreamModel.setup` idempotently creates the
+* **DDL** — :meth:`BaseLiveStreamModel.setup` idempotently creates the
   hypertable, adds a space dimension on the stream column, installs the
   composite ``(stream, time DESC)`` index, and optionally wires compression
   and retention policies.
-* **Ingestion** — :meth:`BaseEventStreamModel.bulk_insert` loads model
+* **Ingestion** — :meth:`BaseLiveStreamModel.bulk_insert` loads model
   instances through asyncpg ``COPY`` (3-10x faster than ``bulk_create`` for
   high-rate streams).
 * **Queries** — the ORM-style helpers wrap the raw SQL that Tortoise cannot
   express (``DISTINCT ON``, ``time_bucket``, ``first``/``last``):
 
-  - :meth:`BaseEventStreamModel.latest_per_stream` — newest event per stream.
-  - :meth:`BaseEventStreamModel.time_series` — typed per-stream rollups.
-  - :meth:`BaseEventStreamModel.in_range` — pure-ORM time/stream filter.
+  - :meth:`BaseLiveStreamModel.latest_per_stream` — newest event per stream.
+  - :meth:`BaseLiveStreamModel.time_series` — typed per-stream rollups.
+  - :meth:`BaseLiveStreamModel.in_range` — pure-ORM time/stream filter.
 
 Requires: TimescaleDB extension
 
@@ -36,9 +36,9 @@ Usage::
 
     import tortoise_extended  # noqa: F401 — apply patches
     from tortoise import fields
-    from tortoise_extended.models import BaseEventStreamModel
+    from tortoise_extended.models import BaseLiveStreamModel
 
-    class Event(BaseEventStreamModel):
+    class Event(BaseLiveStreamModel):
         created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
         stream_id = fields.IntField()
         value = fields.FloatField()
@@ -69,22 +69,11 @@ Usage::
     await Event.in_range(now - timedelta(hours=1), now, stream_ids=[1]).all()
 """
 
-import warnings
-
 from tortoise_extended.models.sample import BaseSample
 
 
-class BaseEventStreamModel(BaseSample):
-    """Deprecated compatibility alias for :class:`BaseSample`.
-
-    .. deprecated::
-        Subclass :class:`~tortoise_extended.models.sample.BaseSample` (BigInt
-        identity + stream helpers) or :class:`~tortoise_extended.models.sample.SampleMixin`
-        (pk-free) instead.  This alias stays for backwards compatibility, but
-        subclassing it emits a :class:`DeprecationWarning` at class-creation
-        time.
-
-    Abstract base for multi-stream time-series tables.
+class BaseLiveStreamModel(BaseSample):
+    """Abstract base for multi-stream time-series tables.
 
     Subclasses declare their own fields and **must** set
     ``class Meta: table = "..."``. Configuration is class-level:
@@ -107,31 +96,3 @@ class BaseEventStreamModel(BaseSample):
 
     class Meta:
         abstract = True
-
-    def __init_subclass__(cls, **kwargs: str | int | float | bool | None) -> None:
-        """Warn that this compatibility alias is deprecated.
-
-        Emitted from subclass creation — never at class-definition time — so
-        importing :mod:`tortoise_extended` warns nobody who does not subclass
-        the alias.  The warning is a plain :func:`warnings.warn` call, so
-        :func:`warnings.simplefilter` applies as usual: a test suite running
-        under ``filterwarnings = ["error"]`` must handle it where the subclass
-        is declared.
-
-        Args:
-            **kwargs: Class keyword arguments forwarded to the base
-                ``__init_subclass__``.
-        """
-        super().__init_subclass__(**kwargs)
-        warnings.warn(
-            "BaseEventStreamModel is deprecated: subclass "
-            "tortoise_extended.models.sample.BaseSample (BigInt identity + "
-            "stream helpers) or compose "
-            "tortoise_extended.models.sample.SampleMixin (pk-free) instead. "
-            "This alias will be removed in a future release.",
-            DeprecationWarning,
-            # Frames: 1 = this method, 2 = tortoise's ``ModelMeta.__new__``
-            # (which calls ``super().__new__``), 3 = the module declaring the
-            # subclass — the frame the warning must point at.
-            stacklevel=3,
-        )

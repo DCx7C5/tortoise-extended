@@ -1,11 +1,11 @@
 """TimescaleDB stream-table typed helpers and result containers.
 
 Non-model utilities shared by the event-stream base model
-(:class:`tortoise_extended.models.event_stream.BaseEventStreamModel`):
+(:class:`tortoise_extended.models.live_stream.BaseLiveStreamModel`):
 typed result rows (``TimeBucketRow``), bucket-width parsing, raw row
 fetching, and model-field plumbing.
 
-The model itself lives in ``tortoise_extended.models.event_stream``; this
+The model itself lives in ``tortoise_extended.models.live_stream``; this
 module intentionally has no imports from ``tortoise_extended.models`` so no
 import cycle is possible.
 
@@ -79,7 +79,7 @@ def _bucket_to_timedelta(bucket: str) -> timedelta:
 
 class TimeBucketRow(msgspec.Struct):
     """One per-stream time bucket returned by
-    :meth:`BaseEventStreamModel.time_series`.
+    :meth:`BaseLiveStreamModel.time_series`.
 
     Attributes:
         stream_id: The stream partition value.
@@ -164,7 +164,7 @@ async def _fetch_rows(
 
 # ── Public aliases for the event-stream model ─────────────────────────────
 #
-# ``tortoise_extended.models.event_stream`` consumes these helpers; importing
+# ``tortoise_extended.models.live_stream`` consumes these helpers; importing
 # the private names across modules would trip basedpyright's
 # ``reportPrivateUsage``.  The underscore implementations stay here so the
 # private names remain available for direct use/tests.

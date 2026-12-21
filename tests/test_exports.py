@@ -78,10 +78,10 @@ class TestModelsAllCoversReexports:
         models_all: list[str] = getattr(models_pkg, "__all__", [])
         expected = {
             "BaseCacheableModel",
-            "BaseEventStreamModel",
             "BaseGraphEdgeModel",
             "BaseGraphNodeModel",
             "BaseHierarchyModel",
+            "BaseLiveStreamModel",
             "BaseModel",
             "BaseNode",
             "BaseSample",
@@ -101,6 +101,18 @@ class TestModelsAllCoversReexports:
             "VersionMixin",
         }
         assert set(models_all) == expected
+
+
+class TestRemovedAlias:
+    """``BaseEventStreamModel`` was removed outright — no shim remains."""
+
+    def test_old_event_stream_name_is_gone(self) -> None:
+        """The removed name is absent from both packages and their __all__ lists."""
+        models_pkg = importlib.import_module("tortoise_extended.models")
+        assert not hasattr(tortoise_extended, "BaseEventStreamModel")
+        assert "BaseEventStreamModel" not in _top_level_all
+        assert not hasattr(models_pkg, "BaseEventStreamModel")
+        assert "BaseEventStreamModel" not in getattr(models_pkg, "__all__", [])
 
 
 class TestFieldsAllSubsetOfTopLevel:
