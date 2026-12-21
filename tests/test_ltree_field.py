@@ -3,12 +3,20 @@
 Tests field serialization, filter generation, and query operators.
 """
 
+from collections.abc import Callable
+
 import pytest
+from pypika_tortoise.context import DEFAULT_SQL_CONTEXT
+from pypika_tortoise.terms import BasicCriterion, ValueWrapper
 
 from tortoise_extended.expressions.ltree_filters import (
     LTreeAncestorOf,
     LTreeDescendantOf,
+    LTreeLtxtqueryMatch,
     LTreeMatch,
+    LTreeStrictAncestorOf,
+    LTreeStrictDescendantOf,
+    LTreeStrictMatch,
     _lquery_encoder,
     get_ltree_filters,
     ltree_encoder,
@@ -169,8 +177,16 @@ class TestLTreeFilters:
         assert "path__ancestor_of" in filters
         assert "path__descendant_of" in filters
         assert "path__match" in filters
-        assert "path__ancestor_match" in filters
-        assert "path__descendant_match" in filters
+        assert "path__strict_ancestor_of" in filters
+        assert "path__strict_descendant_of" in filters
+        assert "path__strict_match" in filters
+        assert "path__ltxtquery_match" in filters
+
+    def test_removed_ancestor_and_descendant_match_filters_are_absent(self) -> None:
+        """The invalid ``?@>`` / ``?<@`` filter names are gone, not shimmed."""
+        filters = get_ltree_filters("path", "path")
+        assert "path__ancestor_match" not in filters
+        assert "path__descendant_match" not in filters
 
     def test_filter_source_field(self) -> None:
         """Each filter should reference the correct source field."""
@@ -205,4 +221,39 @@ class TestLTreeCriterion:
     def test_descendant_of_field_conversion(self) -> None:
         """String field name should be converted to Field term."""
         criterion = LTreeDescendantOf("path", "root")
+        assert criterion.left is not None
+
+
+class TestStrictAndLtxtqueryCriteria:
+    """The strict ``^`` family and ltxtquery criteria render their SQL operators."""
+
+    @pytest.mark.parametrize(
+        ("criterion_cls", "sql_operator", "value"),
+        [
+            pytest.param(
+                LTreeStrictAncestorOf, "^@>", "root.child", id="strict-ancestor-of"
+            ),
+            pytest.param(
+                LTreeStrictDescendantOf, "^<@", "root", id="strict-descendant-of"
+            ),
+            pytest.param(LTreeStrictMatch, "^~", "root.*", id="strict-match"),
+            pytest.param(
+                LTreeLtxtqueryMatch,
+                "@",
+                "electronics & laptop",
+                id="ltxtquery-match",
+            ),
+        ],
+    )
+    def test_sql_contains_operator(
+        self,
+        criterion_cls: Callable[[str, ValueWrapper], BasicCriterion],
+        sql_operator: str,
+        value: str,
+    ) -> None:
+        """Each new criterion generates SQL carrying its exact operator."""
+        criterion = criterion_cls("path", ValueWrapper(value))
+        sql = criterion.get_sql(DEFAULT_SQL_CONTEXT)
+        assert sql_operator in sql
+        assert sql == f"\"path\" {sql_operator} '{value}'"
         assert criterion.left is not None

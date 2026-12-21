@@ -1,27 +1,36 @@
 """Comprehensive tests for ltree criterion classes, encoders, and filter functions.
 
-Covers all 5 criterion classes, encoders, filter definitions, and internal
-filter operator functions. No database connection required.
+Covers all seven criterion classes (including the strict ``^`` family and the
+ltxtquery ``@`` operator), encoders, filter definitions, and internal filter
+operator functions. No database connection required.
 """
 
+from collections.abc import Callable
+
+import pytest
 from pypika_tortoise import Table
 from pypika_tortoise.context import DEFAULT_SQL_CONTEXT
-from pypika_tortoise.terms import ValueWrapper
+from pypika_tortoise.terms import BasicCriterion, Term, ValueWrapper
 
 from tortoise_extended.expressions.ltree_filters import (
-    LTreeAncestorMatch,
     LTreeAncestorOf,
-    LTreeDescendantMatch,
     LTreeDescendantOf,
+    LTreeLtxtqueryMatch,
     LTreeMatch,
-    _ancestor_match_filter,
+    LTreeStrictAncestorOf,
+    LTreeStrictDescendantOf,
+    LTreeStrictMatch,
     _ancestor_of_filter,
-    _descendant_match_filter,
     _descendant_of_filter,
     _is_null,
     _lquery_encoder,
+    _ltxtquery_encoder,
+    _ltxtquery_match_filter,
     _match_filter,
     _not_null,
+    _strict_ancestor_of_filter,
+    _strict_descendant_of_filter,
+    _strict_match_filter,
     get_ltree_filters,
     ltree_encoder,
 )
@@ -83,33 +92,76 @@ class TestLTreeMatch:
         assert criterion.left is not None
 
 
-class TestLTreeAncestorMatch:
-    """Test LTreeAncestorMatch criterion class."""
+STRICT_AND_LTXTQUERY_CRITERIA = (
+    pytest.param(LTreeStrictAncestorOf, "^@>", "root.child", id="strict-ancestor-of"),
+    pytest.param(LTreeStrictDescendantOf, "^<@", "root", id="strict-descendant-of"),
+    pytest.param(LTreeStrictMatch, "^~", "root.*", id="strict-match"),
+    pytest.param(
+        LTreeLtxtqueryMatch, "@", "electronics & laptop", id="ltxtquery-match"
+    ),
+)
 
-    def test_sql_contains_operator(self) -> None:
-        """?@> operator should appear in SQL."""
-        criterion = LTreeAncestorMatch("path", ValueWrapper("*.child"))
+
+class TestStrictAndLtxtqueryCriteria:
+    """Strict ``^`` family and ltxtquery criteria render their exact SQL operator."""
+
+    @pytest.mark.parametrize(
+        ("criterion_cls", "sql_operator", "value"),
+        STRICT_AND_LTXTQUERY_CRITERIA,
+    )
+    def test_sql_contains_operator(
+        self,
+        criterion_cls: Callable[[str | Term, ValueWrapper], BasicCriterion],
+        sql_operator: str,
+        value: str,
+    ) -> None:
+        """The criterion SQL carries the operator token and the quoted value."""
+        criterion = criterion_cls("path", ValueWrapper(value))
         sql = criterion.get_sql(DEFAULT_SQL_CONTEXT)
-        assert "?@>" in sql
+        assert sql_operator in sql
+        # Exact equality kills a criterion whose comparator drifted to a
+        # substring-sharing operator (e.g. ``@`` matching ``@>``/``^@>``).
+        assert sql == f"\"path\" {sql_operator} '{value}'"
 
-    def test_string_field_construction(self) -> None:
+    @pytest.mark.parametrize(
+        ("criterion_cls", "value"),
+        [
+            pytest.param(LTreeStrictAncestorOf, "root.child", id="strict-ancestor-of"),
+            pytest.param(LTreeStrictDescendantOf, "root", id="strict-descendant-of"),
+            pytest.param(LTreeStrictMatch, "root.*", id="strict-match"),
+            pytest.param(
+                LTreeLtxtqueryMatch, "electronics & laptop", id="ltxtquery-match"
+            ),
+        ],
+    )
+    def test_string_field_construction(
+        self,
+        criterion_cls: Callable[[str | Term, ValueWrapper], BasicCriterion],
+        value: str,
+    ) -> None:
         """String field name should be converted to Field term."""
-        criterion = LTreeAncestorMatch("path", ValueWrapper("*.child"))
+        criterion = criterion_cls("path", ValueWrapper(value))
         assert criterion.left is not None
 
-
-class TestLTreeDescendantMatch:
-    """Test LTreeDescendantMatch criterion class."""
-
-    def test_sql_contains_operator(self) -> None:
-        """?<@ operator should appear in SQL."""
-        criterion = LTreeDescendantMatch("path", ValueWrapper("root.*"))
-        sql = criterion.get_sql(DEFAULT_SQL_CONTEXT)
-        assert "?<@" in sql
-
-    def test_string_field_construction(self) -> None:
-        """String field name should be converted to Field term."""
-        criterion = LTreeDescendantMatch("path", ValueWrapper("root.*"))
+    @pytest.mark.parametrize(
+        ("criterion_cls", "value"),
+        [
+            pytest.param(LTreeStrictAncestorOf, "root.child", id="strict-ancestor-of"),
+            pytest.param(LTreeStrictDescendantOf, "root", id="strict-descendant-of"),
+            pytest.param(LTreeStrictMatch, "root.*", id="strict-match"),
+            pytest.param(
+                LTreeLtxtqueryMatch, "electronics & laptop", id="ltxtquery-match"
+            ),
+        ],
+    )
+    def test_term_field_construction(
+        self,
+        criterion_cls: Callable[[str | Term, ValueWrapper], BasicCriterion],
+        value: str,
+    ) -> None:
+        """Term field should be used directly."""
+        t = Table("categories")
+        criterion = criterion_cls(t.path, ValueWrapper(value))
         assert criterion.left is not None
 
 
@@ -162,6 +214,22 @@ class TestLQueryEncoder:
         assert _lquery_encoder("root.*") == "root.*"
 
 
+class TestLtxtqueryEncoder:
+    """Test _ltxtquery_encoder function."""
+
+    def test_none_returns_none(self) -> None:
+        """None input should return None."""
+        assert _ltxtquery_encoder(None) is None
+
+    def test_string_passthrough(self) -> None:
+        """An ltxtquery expression passes through unchanged."""
+        assert _ltxtquery_encoder("electronics & laptop") == "electronics & laptop"
+
+    def test_non_string_is_stringified(self) -> None:
+        """Non-string values are stringified, preserving the filter contract."""
+        assert _ltxtquery_encoder(42) == "42"
+
+
 # ---------------------------------------------------------------------------
 # Filter definitions
 # ---------------------------------------------------------------------------
@@ -180,16 +248,27 @@ class TestGetLTreeFilters:
         filters = get_ltree_filters("path", "path")
         expected = [
             "path",
+            "path__not",
+            "path__in",
+            "path__not_in",
             "path__isnull",
             "path__not_isnull",
             "path__ancestor_of",
             "path__descendant_of",
             "path__match",
-            "path__ancestor_match",
-            "path__descendant_match",
+            "path__strict_ancestor_of",
+            "path__strict_descendant_of",
+            "path__strict_match",
+            "path__ltxtquery_match",
         ]
         for key in expected:
             assert key in filters, f"Missing key: {key}"
+
+    def test_removed_array_operators_are_absent(self) -> None:
+        """The invalid ``?@>`` / ``?<@`` filter pair is removed, not shimmed."""
+        filters = get_ltree_filters("path", "path")
+        assert "path__ancestor_match" not in filters
+        assert "path__descendant_match" not in filters
 
     def test_source_field_propagation(self) -> None:
         """Each filter should reference the correct source_field."""
@@ -218,6 +297,24 @@ class TestGetLTreeFilters:
         """match filter should use _lquery_encoder."""
         filters = get_ltree_filters("path", "path")
         assert filters["path__match"]["value_encoder"] is _lquery_encoder
+
+    @pytest.mark.parametrize(
+        ("suffix", "encoder"),
+        [
+            pytest.param("strict_ancestor_of", ltree_encoder, id="strict-ancestor-of"),
+            pytest.param(
+                "strict_descendant_of", ltree_encoder, id="strict-descendant-of"
+            ),
+            pytest.param("strict_match", _lquery_encoder, id="strict-match"),
+            pytest.param("ltxtquery_match", _ltxtquery_encoder, id="ltxtquery-match"),
+        ],
+    )
+    def test_new_filters_use_expected_value_encoder(
+        self, suffix: str, encoder: Callable[..., object]
+    ) -> None:
+        """Strict path filters encode paths, strict match lquery, ltxtquery its own."""
+        filters = get_ltree_filters("path", "path")
+        assert filters[f"path__{suffix}"]["value_encoder"] is encoder
 
 
 # ---------------------------------------------------------------------------
@@ -273,16 +370,38 @@ class TestInternalFilterFunctions:
         sql = result.get_sql(DEFAULT_SQL_CONTEXT)
         assert "~" in sql
 
-    def test_ancestor_match_filter(self) -> None:
-        """_ancestor_match_filter should produce LTreeAncestorMatch."""
+    @pytest.mark.parametrize(
+        ("filter_fn", "sql_operator", "value"),
+        [
+            pytest.param(
+                _strict_ancestor_of_filter,
+                "^@>",
+                "root.child",
+                id="strict-ancestor-of",
+            ),
+            pytest.param(
+                _strict_descendant_of_filter, "^<@", "root", id="strict-descendant-of"
+            ),
+            pytest.param(_strict_match_filter, "^~", "root.*", id="strict-match"),
+            pytest.param(
+                _ltxtquery_match_filter,
+                "@",
+                "electronics & laptop",
+                id="ltxtquery-match",
+            ),
+        ],
+    )
+    def test_strict_and_ltxtquery_filter_functions(
+        self,
+        filter_fn: Callable[[Term, str], BasicCriterion],
+        sql_operator: str,
+        value: str,
+    ) -> None:
+        """Each new filter function renders its operator through the criterion."""
         t = Table("test")
-        result = _ancestor_match_filter(t.path, "*.child")
+        result = filter_fn(t.path, value)
         sql = result.get_sql(DEFAULT_SQL_CONTEXT)
-        assert "?@>" in sql
-
-    def test_descendant_match_filter(self) -> None:
-        """_descendant_match_filter should produce LTreeDescendantMatch."""
-        t = Table("test")
-        result = _descendant_match_filter(t.path, "root.*")
-        sql = result.get_sql(DEFAULT_SQL_CONTEXT)
-        assert "?<@" in sql
+        assert f" {sql_operator} " in sql
+        if sql_operator == "@":
+            assert "^@>" not in sql
+            assert "@>" not in sql
