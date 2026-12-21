@@ -267,28 +267,29 @@ class TestPgvectorCodecBranches:
         await _pgvector_codec_init(_Raises(AttributeError))
 
     async def test_codec_init_isolates_per_type_failures(self) -> None:
-        """A missing ``halfvec`` must not stop ``vector`` from registering.
+        """A missing ``halfvec`` must not stop the other codecs registering.
 
-        The ``_Raises`` double fails both types, so on its own it cannot show
+        The ``_Raises`` double fails every type, so on its own it cannot show
         that the loop isolates each ``set_type_codec`` call. A build without
         ``halfvec`` is the real-world case (pgvector < 0.7): the ``vector``
-        codec must still be registered, first, and ``halfvec`` attempted after.
+        codec must still be registered first, ``halfvec`` attempted after it,
+        and the later ``sparsevec`` type still attempted and registered.
         """
         conn = _HalfvecMissingConn()
 
         await _pgvector_codec_init(conn)
 
-        assert conn.registered == ["vector"]
-        assert conn.attempts == ["vector", "halfvec"]
+        assert conn.registered == ["vector", "sparsevec"]
+        assert conn.attempts == ["vector", "halfvec", "sparsevec"]
 
     async def test_codec_init_registers_encoder_and_decoder(self) -> None:
         """Codecs are registered on connections that support them."""
 
         conn = _CodecConn()
         await _pgvector_codec_init(conn)
-        assert len(conn.calls) == 2
+        assert len(conn.calls) == 3
         names = [call[0] for call in conn.calls]
-        assert names == ["vector", "halfvec"]
+        assert names == ["vector", "halfvec", "sparsevec"]
         name, encoder, decoder, schema = conn.calls[0]
         assert name == "vector"
         assert schema == "public"
@@ -299,6 +300,12 @@ class TestPgvectorCodecBranches:
         halfvec_decoder = conn.calls[1][2]
         assert halfvec_encoder([1.5]) == "[1.5]"
         assert halfvec_decoder("[2.5]") == [2.5]
+        # The sparsevec codec passes literal strings through and decodes the
+        # 1-based mapping.
+        sparsevec_encoder = conn.calls[2][1]
+        sparsevec_decoder = conn.calls[2][2]
+        assert sparsevec_encoder("{1:1.5}/3") == "{1:1.5}/3"
+        assert sparsevec_decoder("{1:1.5}/3") == {1: 1.5}
 
     async def test_codec_init_resolves_non_public_schema(self) -> None:
         """G18 — the codec is registered in the extension's actual schema."""

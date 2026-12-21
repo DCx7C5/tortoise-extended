@@ -185,11 +185,13 @@ class TestGetVectorFilters:
             "embedding__l2_distance",
             "embedding__cosine_distance",
             "embedding__inner_product",
-            "embedding__hamming_distance",
-            "embedding__jaccard_distance",
         ]
         for key in expected:
             assert key in filters, f"Missing key: {key}"
+        # Hamming (<~>) and Jaccard (<%>) are pgvector bit-only operators,
+        # registered by get_bit_vector_filters on BitVectorField — not here.
+        for key in ("embedding__hamming_distance", "embedding__jaccard_distance"):
+            assert key not in filters, f"Bit-only key should not be registered: {key}"
 
     def test_source_field_propagation(self) -> None:
         """Each filter should reference the correct source_field."""
@@ -216,8 +218,6 @@ class TestGetVectorFilters:
             "embedding__l2_distance",
             "embedding__cosine_distance",
             "embedding__inner_product",
-            "embedding__hamming_distance",
-            "embedding__jaccard_distance",
         ):
             assert filters[key]["value_encoder"] is _vector_value_passthrough
 
