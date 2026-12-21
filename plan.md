@@ -2409,8 +2409,12 @@ pytest tests/ -q` with the Docker PostgreSQL stack `postgres-ext` up on 127.0.0.
 - Q.4.1 `CITEXT-TESTS` (4221) dispatched to `css-tester-sub` (`ses_d676c63cbffedOUhMMzHazieyC`);
   Q.4.2 `PGVEC-CODE` (4222) dispatched to `css-developer-sub`
   (`ses_d676c63c9ffeUNLwm4UNinfyaB`).
-- Other slices queued: PGVEC-TESTS (4223) after 4222; then TRIGRAM, LTREE (with the Q.3.3
-  remove-pair assumption), TIMESCALE, STREAM-HYBRID (after §R docs).
+- Q.4.6 `STREAM-HYBRID-DOCS` (4230) **done** — commit `f4cb6be`: `docs/api/time-series.md`
+  `## Stream + vector hybrid` section + README pointer. `STREAM-HYBRID-TESTS` (4231) **done** —
+  commit `66b2258`: `tests/test_stream_hybrid.py` (11 passed against `postgres-ext`, format/check
+  clean). §R docs landed (`7cc3617`), so the Q.4.6 dependency gate cleared.
+- Open queued work: `PGVEC-TESTS` (4223) after 4222 reports; then TRIGRAM-CODE/TESTS (serialized),
+  LTREE-CODE/TESTS (with the Q.3.3 remove-pair assumption), TIMESCALE-CODE/TESTS.
 
 Earlier planning-mode note (retained for the record): `CITEXT-EXTENSIONS` (Q.4.1) is a one-file
 mechanical source change plus docs — planner-direct; the other five are multi-file feature slices
