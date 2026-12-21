@@ -1,7 +1,8 @@
 """Integration tests for the database lifecycle extension layer.
 
 Requires the docker stack (see ``docker-compose.dev.yml``): PostgreSQL 18 with
-pgvector/TimescaleDB/pgcrypto/pg_trgm/uuid-ossp on ``127.0.0.1:5434``.
+pgvector/ltree/TimescaleDB/pgcrypto/pg_trgm/citext/uuid-ossp on
+``127.0.0.1:5434``.
 The DSN honours ``TORTOISE_TEST_DB``.
 
 Run with: uv run pytest tests/test_lifecycle.py -v
@@ -32,13 +33,14 @@ from tests._pg_env import database_url, pg_skip_reason
 
 DB_URL = database_url()
 
-#: The six extensions ``ensure_extensions`` must ensure, in creation order.
+#: The seven extensions ``ensure_extensions`` must ensure, in creation order.
 EXPECTED_EXTENSIONS = [
     "vector",
     "ltree",
     "timescaledb",
     "pgcrypto",
     "pg_trgm",
+    "citext",
     "uuid-ossp",
 ]
 
@@ -128,12 +130,12 @@ async def _fresh_stream_table() -> AsyncGenerator[None, None]:
 class TestEnsureExtensions:
     """``ensure_extensions`` against the real PostgreSQL server."""
 
-    def test_extension_list_is_the_expected_six(self) -> None:
-        """The module constant is exactly the six documented extensions."""
+    def test_extension_list_is_the_expected_seven(self) -> None:
+        """The module constant is exactly the seven documented extensions."""
         assert list(EXTENSIONS) == EXPECTED_EXTENSIONS
 
     @pytest.mark.asyncio
-    async def test_returns_the_six_names_in_order(self) -> None:
+    async def test_returns_the_seven_names_in_order(self) -> None:
         names = await ensure_extensions()
         assert names == EXPECTED_EXTENSIONS
 
@@ -146,7 +148,7 @@ class TestEnsureExtensions:
         assert second == EXPECTED_EXTENSIONS
 
     @pytest.mark.asyncio
-    async def test_all_six_installed_in_pg_extension(self) -> None:
+    async def test_all_seven_installed_in_pg_extension(self) -> None:
         """Every ensured extension is present in the server catalog afterwards."""
         await ensure_extensions()
         conn = Tortoise.get_connection("default")
