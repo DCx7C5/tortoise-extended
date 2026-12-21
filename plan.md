@@ -145,7 +145,8 @@
   **`UUID7Field`** (`fields/`) — additional PostgreSQL-friendly column types.
   *`done`.*
 - **`BaseCacheableModel`**, **`BaseEventStreamModel`** — already mentioned in
-  the plan; confirmed shipped. *`done`.*
+  the plan; confirmed shipped. *`done`.* (§P renames the stream base to
+  `BaseLiveStreamModel` — planned, not yet implemented.)
 
 ### Tier 5 — pgcrypto (encrypted storage + query helpers) — `done`
 > **Landing (2026-09-02):** the pgcrypto query-expression helpers shipped.
@@ -475,8 +476,12 @@ pk) and `FileNode` (§B) at it in one repo-internal change.
   unique-index write per insert on hot tables; two-ID confusion on
   internal-only tables). Documented rule: `id` = internal FK target, `uid`
   = cross-table/external references.
-- `BaseEventStreamModel` keeps its composite pk (`stream_id`, `time_field`);
-  no `uid` on the stream hot path.
+- ~~`BaseEventStreamModel` keeps its composite pk (`stream_id`, `time_field`);
+  no `uid` on the stream hot path.~~ **Corrected 2026-12-21 (§P):** false as
+  written — `BaseSample` (and its `BaseLiveStreamModel` subclass) carries a
+  BigInt `id` pk, not a composite pk; the composite pk is a raw-DDL requirement
+  of the TimescaleDB hypertable (`docs/api/live-streams.md`). "No `uid` on the
+  stream hot path" still holds.
 - **PostgreSQL-only (ruling 2026-11-23):** the SQLite fallback that once kept
   non-PG tests green is gone — `UUID7Field` is a native `uuid` column and the
   suite runs against the Docker PostgreSQL. Anything that only worked on
@@ -1051,6 +1056,8 @@ until the scope question is answered.
   documented deprecated (`models/graph_node.py:32`, `models/event_stream.py:78`). The genuine
   gap is narrower: they carry a `.. deprecated::` docstring but emit **no `DeprecationWarning`**,
   so nothing fails or warns at runtime. That is a small, real follow-up — see I.4.
+  (Stream side superseded by §P, 2026-12-21: the stream alias is renamed
+  `BaseLiveStreamModel` and un-deprecated; `BaseGraphNodeModel` keeps its warning.)
 - **"contribute VectorField/filters upstream so the extension shrinks"** — not a code task in
   this repo; it is a relationship/roadmap matter and cannot be scheduled as a TODO here.
 - **"more comprehensive test suite against real Postgres + pgvector + Timescale"** — the suite
@@ -1139,6 +1146,11 @@ contradicts the repo were settled by measurement and an explicit ruling:
 **collection** time, so 2994's real cost is a test migration, not a two-line `warnings.warn`.
 User confirmed proceeding anyway (the documented "emits no runtime warning" decision is
 deliberately reversed).
+
+> **Superseded in part, 2026-12-21 (§P):** the stream alias `BaseEventStreamModel` is
+> renamed `BaseLiveStreamModel`, un-deprecated, and the old name removed — the
+> `__init_subclass__` warning no longer applies to the stream side. `BaseGraphNodeModel`
+> keeps its `DeprecationWarning`. Historical rows above keep the old name as history.
 
 **Shipped 2026-11-23** — items 1 and 3 of §I.4 are done, item 2 in flight:
 
@@ -1975,3 +1987,123 @@ column, and `create_hypertable` on a varchar column emits the exact `WARNING` + 
 saw while `text` is silent. Attribution therefore belongs to TimescaleDB, not PostgreSQL 18, and
 the field only fixes columns created after the switch — a pre-existing `varchar` needs
 `ALTER TABLE … ALTER COLUMN … TYPE text` (documented in `docs/api/fields.md`).
+
+## P. Rename `BaseEventStreamModel` → `BaseLiveStreamModel` (2026-12-21)
+
+**Trigger (user, 2026-12-21):** "review project. we need to rename `BaseEventStreamModel` to
+`BaseLiveStreamModel` for more determinism."
+
+**Decisions (user answers, one batched question round, 2026-12-21):**
+
+| # | Decision | Answer |
+|---|---|---|
+| PD1 | module + docs page paths | **rename files** with the class: `src/tortoise_extended/models/event_stream.py` → `src/tortoise_extended/models/live_stream.py`; `docs/api/event-streams.md` → `docs/api/live-streams.md`; every relative link updated |
+| PD2 | misnamed test file (`tests/test_event_stream_model.py` tests `BaseSample`/`SampleMixin` helpers, never the alias) | **rename** to `tests/test_sample_helpers.py` |
+| PD3 | role of `BaseLiveStreamModel` | **live, non-deprecated base** — subclasses `BaseSample`, no `DeprecationWarning`; the deprecation is lifted under the new name |
+| PD4 | old name `BaseEventStreamModel` | **removed outright** — no shim; breaking, recorded in CHANGELOG; no in-repo consumer (css-mcp models were migrated to `BaseSample` in DBTAX Phase 2) |
+| PD5 | scope | **full repo** (src, tests, docs/, README, AGENTS.md, CHANGELOG, plan.md) **+ `css-factory` dispatch** for the factory-owned `.opencode/skills/devel-lib-tortoise/**`; out-of-repo css-mcp skill refs are a follow-up for that repo |
+
+**Measured state before the change (2026-12-21, clean tree at `14fed86`, v0.3.0):**
+
+- `src/tortoise_extended/models/event_stream.py` — `class BaseEventStreamModel(BaseSample)` with an
+  `__init_subclass__` that emits `DeprecationWarning` at `stacklevel=3` naming `BaseSample`.
+- Exports: `models/__init__.py` (import + `__all__`, lines 32/49/65), top-level `__init__.py`
+  (import line 169 + `__all__` line 674), `tests/test_exports.py` expected `models.__all__` set.
+- Alias tests: `tests/test_sample_mixin.py` — module-level `UnitAliasEvent` under `pytest.warns`,
+  `test_alias_extends_base_sample`, `test_subclassing_the_alias_emits_a_deprecation_warning`.
+- Docstrings naming the alias or the module path: `models/sample.py:26-28`,
+  `models/__init__.py:32,49,65`, `timescale/__init__.py:8,12`, `timescale/stream.py:3-8,82,165-167`.
+- Docs/README/AGENTS: `docs/api/{event-streams,index,models,graph}.md`,
+  `docs/architecture/{overview,design-decisions}.md`, `docs/guides/llm-reference.md`,
+  `docs/index.md`, `README.md:90,129,518`, `AGENTS.md:23,203`, `CHANGELOG.md:211` (historical —
+  keep).
+- Factory-owned skill: `.opencode/skills/devel-lib-tortoise/SKILL.md:192,226`,
+  `references/event-streams.md:46`, `references/model-bases-and-fields.md:30`,
+  `references/timescaledb-hypertables.md:6`.
+- Collision check: `BaseLiveStreamModel` / `live_stream` appear nowhere in the tree.
+- Out-of-repo consumer refs: css-mcp `.opencode/skills/devel-lib/libraries/tortoise/references/
+  {model-bases-and-fields,event-streams}.md` — follow-up for the css-mcp planner session.
+
+**Phases → TODOs**
+
+| Phase | TODO | Files | Depends on |
+|---|---|---|---|
+| P1 code | `LIVESTREAM-MODEL` | `src/tortoise_extended/models/live_stream.py` (git mv from `src/tortoise_extended/models/event_stream.py`), `src/tortoise_extended/models/__init__.py`, `src/tortoise_extended/__init__.py`, `src/tortoise_extended/models/sample.py` docstring, `src/tortoise_extended/timescale/__init__.py`, `src/tortoise_extended/timescale/stream.py` docstrings | — |
+| P2 tests | `LIVESTREAM-TESTS` | `tests/test_sample_mixin.py` — docstring (:5), import (:12), remove the `with pytest.warns` wrapper (:35–51), convert `UnitAliasEvent` and its consumers (:122, :140) + the two alias tests to live-base tests; `tests/test_exports.py` (swap name :81); `tests/test_event_stream_model.py` → `tests/test_sample_helpers.py` | P1 |
+| P3 docs | `LIVESTREAM-DOCS` | `docs/api/live-streams.md` (git mv), `docs/api/{index,models,graph}.md`, `docs/architecture/{overview,design-decisions}.md`, `docs/guides/llm-reference.md`, `docs/index.md`, `README.md`, `AGENTS.md`, `CHANGELOG.md` | P1 |
+| P4 factory | `LIVESTREAM-SKILL` (dispatch `css-factory`, skill `css-skill-factory`) | `.opencode/skills/devel-lib-tortoise/**` — `references/event-streams.md` → `references/live-streams.md`, `SKILL.md` (:192, :226), `references/model-bases-and-fields.md` (:30), `references/timescaledb-hypertables.md` (:6) | — |
+| P5 plan | `LIVESTREAM-PLAN` (planner) | `plan.md` — §P status + measured gate evidence | P1–P4 |
+
+**Contract (P1):**
+
+- `src/tortoise_extended/models/live_stream.py`: `class BaseLiveStreamModel(BaseSample)` with
+  `class Meta: abstract = True`; **no** `__init_subclass__`, no `warnings` import. The module
+  docstring only renames identifiers and keeps the `Usage::` example
+  (`from tortoise_extended.models import BaseLiveStreamModel`); it carries no deprecation text
+  today. The **class** docstring drops the "Deprecated compatibility alias …" lead sentence and
+  the `.. deprecated::` block, and keeps "Abstract base for multi-stream time-series tables." plus
+  the config bullets.
+- `src/tortoise_extended/models/sample.py:24–28`: rewrite the paragraph calling
+  `BaseEventStreamModel` a deprecated compatibility alias into a description of the live
+  `BaseLiveStreamModel` subclass (or drop the alias sentence).
+- `BaseEventStreamModel` disappears from both `__all__`s; no shim.
+- Sorted slots: `BaseLiveStreamModel` goes after `BaseHierarchyModel` and before `BaseModel` in
+  `src/tortoise_extended/__init__.py` (import ~172, `__all__` ~677) and
+  `src/tortoise_extended/models/__init__.py` (`__all__` ~68);
+  `from .live_stream import BaseLiveStreamModel` sits between `.hierarchy_model` and `.mixins`
+  (~lines 52–53).
+
+**Contract (P3 docs prose):**
+
+- `docs/api/live-streams.md` presents `BaseLiveStreamModel` as the live subclass of `BaseSample`
+  — no "deprecated alias"/"legacy" wording anywhere.
+- `docs/api/graph.md:5–7` splits `BaseGraphNodeModel` (still a deprecated alias of `BaseNode`)
+  from `BaseLiveStreamModel` (live; not in the graph import block).
+- `README.md`, `AGENTS.md`, `docs/architecture/{overview,design-decisions}.md`,
+  `docs/guides/llm-reference.md`, `docs/api/{index,models}.md`, `docs/index.md` drop the
+  deprecated-alias/legacy claims for the stream base.
+
+**Contract (P4 skill prose):**
+
+- `.opencode/skills/devel-lib-tortoise/references/model-bases-and-fields.md:30` — the
+  `Legacy stream alias` row becomes a live `BaseLiveStreamModel` row (or merges into the streams
+  row).
+- `references/live-streams.md:46` describes the live subclass, not an alias.
+- `SKILL.md:192,226` JIT descriptions name `BaseLiveStreamModel` / `live-streams.md`.
+
+**Acceptance / verify:**
+
+- `grep -rn "BaseEventStreamModel\|event_stream"` over `src/`, `tests/`, `docs/`, `README.md`,
+  `AGENTS.md`, `CHANGELOG.md`, `.opencode/skills/devel-lib-tortoise/` returns matches only in
+  `CHANGELOG.md:211` (historical); `plan.md` is excluded by design. The pattern does not match
+  the bare `EventStream` spelling (`tests/test_timescale_integration.py:530`,
+  `tests/test_timescale_live_errors.py:313` — test classes built on `BaseSample`).
+  `grep -rn "event-streams\.md"` over the same paths returns zero live links.
+- `tests/test_sample_mixin.py` asserts: `issubclass(BaseLiveStreamModel, BaseSample)`,
+  `_meta.pk_attr == "id"`, BigInt `id`, and subclassing emits **no** warning under
+  `filterwarnings = ["error"]` (a plain subclass declaration is the proof).
+- `tests/test_exports.py` expected `models.__all__` set swaps `BaseEventStreamModel` →
+  `BaseLiveStreamModel`.
+- Gate: `uv run ruff format --check src tests` · `uv run ruff check src tests` ·
+  `uv run basedpyright` (0 errors) · `uv run pytest tests/ -q` — record the measured count
+  (baseline at 0.3.0 was 2210 passed / 1 skipped; re-measure, never copy).
+
+**CHANGELOG (`[Unreleased]`):** `Changed` — `BaseEventStreamModel` removed and replaced by the live
+`BaseLiveStreamModel` (subclass of `BaseSample`, no deprecation warning); module renamed
+`models/event_stream.py` → `models/live_stream.py`; docs page `event-streams.md` →
+`live-streams.md`.
+
+**Out of scope / follow-ups:**
+
+- css-mcp skill refs (`devel-lib/libraries/tortoise/references/*`) → css-mcp planner session.
+- Root `plan.md` carries no YAML frontmatter (no `plan_only` flag) — hygiene note only; not
+  changed here.
+- `.opencode/skills/devel-lib-tortoise/SKILL.md:12` says "tortoise-extended (v0.1.0, git-pinned)"
+  while the repo is at 0.3.0 — separate factory fix.
+
+**Status:** done 2026-12-21 — P1–P4 landed; gate measured: `uv run ruff format --check src tests`
+(157 files already formatted) · `uv run ruff check src tests` (All checks passed!) ·
+`uv run basedpyright` (0 errors, 0 warnings, 0 notes) · `uv run pytest tests/ -q` (2249 passed,
+1 skipped — the `test_all.py` aggregator; PostgreSQL stack up on 127.0.0.1:5434). P4 lives in the
+gitignored `.opencode/` tree (nothing to commit there); the css-mcp skill refs follow-up stays
+open for the css-mcp planner session.
