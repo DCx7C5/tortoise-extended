@@ -9,8 +9,9 @@ monkey-patches tortoise-orm at import time.
 
 **Vector & pgvector**
 - **`VectorField`** — pgvector `vector` / `halfvec` column (self-contained, no `tortoise-embeddings`)
+- **`SparseVectorField` / `BitVectorField`** — pgvector `sparsevec(N)` (1-based `dict[int, float]`) and PostgreSQL `bit(N)` (`'0'`/`'1'` string) columns
 - **`HNSWIndex` / `IVFFlatIndex`** — pgvector ANN index types
-- **Distance filters** — `__l2_distance`, `__cosine_distance`, `__inner_product`, Hamming, Jaccard
+- **Distance filters** — `__l1_distance`, `__l2_distance`, `__cosine_distance`, `__inner_product`; bit-only `__hamming_distance` / `__jaccard_distance` on `BitVectorField`
 - **`HybridSearch`** — weighted vector + full-text (`ts_rank_cd`) scoring
 - **Fusion utilities** — reciprocal rank fusion, weighted score fusion, MMR diversity re-ranking
 

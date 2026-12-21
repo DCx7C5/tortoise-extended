@@ -289,5 +289,8 @@ except VectorFieldError as exc:
   and 4,000 for `halfvec` on 0.7+. ANN indexes support fewer dimensions (2,000 for
   `vector`, 4,000 for `halfvec`).
 - HNSW index creation requires the matching operator class (`vector_cosine_ops`,
-  `halfvec_cosine_ops`, ...).
+  `halfvec_cosine_ops`, `vector_l1_ops`, ...).
+- Sparse (`sparsevec(N)`) and binary (`bit(N)`) vectors have their own fields —
+  `SparseVectorField` and `BitVectorField`, documented in [Fields](fields.md). Hamming
+  (`<~>`) and Jaccard (`<%>`) are bit-only operators and live on `BitVectorField`.
 - IVFFlat requires data to exist before index creation.

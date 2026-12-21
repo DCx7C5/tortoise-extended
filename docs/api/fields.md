@@ -881,3 +881,170 @@ await article.save()
 - Requires the `redis` extra and `RedisCache.init()` before the first cache call.
 - Full semantics, failure matrix and bypass paths: [Caching guide](../guides/caching.md).
 
+
+## SparseVectorField
+
+pgvector `sparsevec(N)` column for sparse float vectors — only the non-zero
+entries are stored (one index + one value each), so high-dimensional
+embeddings with few non-zero dimensions stay cheap.
+
+### Import
+
+```python
+from tortoise_extended import SparseVectorField
+```
+
+### Constructor
+
+```python
+SparseVectorField(
+    dimensions: int,
+    *,
+    null: bool = False,
+    default: Any = None,
+    description: str | None = None,
+)
+```
+
+### Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `dimensions` | `int` | required | Number of dimensions (`N` of `sparsevec(N)`, `>= 1`) |
+| `null` | `bool` | `False` | Allow NULL values |
+| `default` | `Any` | `None` | Default sparse mapping |
+| `description` | `str \| None` | `None` | Column comment |
+
+### Python Type
+
+```python
+dict[int, float] | None
+```
+
+**1-based:** key `1` is the first dimension; absent keys are `0.0`.
+
+### SQL Type
+
+- **PostgreSQL:** `sparsevec(N)` (pgvector 0.7+)
+
+### Usage
+
+```python
+from tortoise import models
+from tortoise_extended import SparseVectorField
+
+
+class Document(models.Model):
+    sparse = SparseVectorField(dimensions=30000)
+
+    class Meta:
+        table = "documents"
+
+
+doc = await Document.create(sparse={1: 0.5, 7: 1.25})
+doc.sparse  # {1: 0.5, 7: 1.25}
+```
+
+### Filters
+
+`__l1_distance` (`<+>`), `__l2_distance` (`<->`), `__cosine_distance` (`<=>`) and
+`__inner_product` (`<#>`). The query vector may be a `dict[int, float]` (encoded with the
+column's `dimensions`) or a pgvector literal string `"{index:value,...}/N"`; the
+`[query, threshold]` compound shape works as on `VectorField`. Bare equality is rejected
+(`VectorFieldError`) — `sparsevec` has no `=` operator. See [Graph Filters](graph-filters.md).
+
+```python
+hits = await Document.filter(sparse__l2_distance=[{1: 1.0}, 0.5])
+```
+
+### Notes
+
+- Hamming (`<~>`) and Jaccard (`<%>`) are **not** sparse-vector operators — they exist on
+  PostgreSQL `bit` only and live on [`BitVectorField`](#bitvectorfield).
+- HNSW index opclasses: `sparsevec_l2_ops`, `sparsevec_ip_ops`, `sparsevec_cosine_ops`,
+  `sparsevec_l1_ops`. IVFFlat has no `sparsevec` opclasses.
+- Validation (before any SQL): the value must be a `dict`, keys positive ints in `1..N`,
+  values finite numbers — otherwise `VectorFieldError` naming the field.
+- The asyncpg text codec carries `"{index:value,...}/N"`; the dimension suffix is mandatory
+  (pgvector rejects `"{1:1}"` and `"{}"`).
+
+---
+
+## BitVectorField
+
+PostgreSQL `bit(N)` column for fixed-length binary vectors — the type pgvector's binary
+distance operators (`<~>` Hamming, `<%>` Jaccard) are defined on.
+
+### Import
+
+```python
+from tortoise_extended import BitVectorField
+```
+
+### Constructor
+
+```python
+BitVectorField(
+    dimensions: int,
+    *,
+    null: bool = False,
+    default: Any = None,
+    description: str | None = None,
+)
+```
+
+### Parameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `dimensions` | `int` | required | Number of bits (`N` of `bit(N)`, `>= 1`) |
+| `null` | `bool` | `False` | Allow NULL values |
+| `default` | `Any` | `None` | Default bit string |
+| `description` | `str \| None` | `None` | Column comment |
+
+### Python Type
+
+```python
+str | None
+```
+
+A `'0'`/`'1'` string of exactly `dimensions` characters. asyncpg returns a `BitString`;
+the field unwraps it on read and wraps the string on write (leading zeros preserved).
+
+### SQL Type
+
+- **PostgreSQL:** `bit(N)`
+
+### Usage
+
+```python
+from tortoise import models
+from tortoise_extended import BitVectorField
+
+
+class Fingerprint(models.Model):
+    bits = BitVectorField(dimensions=64)
+
+    class Meta:
+        table = "fingerprints"
+
+
+fp = await Fingerprint.create(bits="10101" + "0" * 59)
+fp.bits[:5]  # '10101'
+
+near = await Fingerprint.filter(bits__hamming_distance=["10101" + "0" * 59, 3])
+```
+
+### Filters
+
+`__hamming_distance` (`<~>`) and `__jaccard_distance` (`<%>`) — bit-only operators,
+registered on `BitVectorField` (not on `VectorField`). Native `bit` equality works:
+`filter(bits="10101...")`, `filter(bits__not="10101...")`, plus `__isnull` / `__not_isnull`.
+A plain query string is validated against `dimensions` and bound as an asyncpg `BitString`
+by the filter encoder.
+
+### Notes
+
+- HNSW opclasses: `bit_hamming_ops`, `bit_jaccard_ops`; IVFFlat: `bit_hamming_ops` only.
+- Validated before any SQL: non-empty, only `'0'`/`'1'`, exact length `dimensions` —
+  otherwise `VectorFieldError` naming the field.

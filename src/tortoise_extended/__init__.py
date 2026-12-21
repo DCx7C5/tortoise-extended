@@ -1,7 +1,7 @@
 """tortoise-extended: Tortoise ORM extensions for PostgreSQL workloads.
 
 Monkey-patches tortoise-orm to add:
-- VectorField (pgvector type codec)
+- VectorField / SparseVectorField / BitVectorField (pgvector & bit type codecs)
 - HNSWIndex / IVFFlatIndex / GiSTIndex (index types)
 - Custom filters for vector similarity search
 - RecursiveCTE, GraphTraversal, pathfinding helpers
@@ -98,7 +98,10 @@ from tortoise_extended.expressions.graph_filters import (
     HammingDistance,
     InnerProduct,
     JaccardDistance,
+    L1Distance,
     L2Distance,
+    get_bit_vector_filters,
+    get_sparse_vector_filters,
     get_vector_filters,
     vector_encoder,
 )
@@ -137,6 +140,7 @@ from tortoise_extended.expressions.windows import (
     row_number,
     sum_over,
 )
+from tortoise_extended.fields.bit_vector import BitVectorField
 from tortoise_extended.fields.cached import (
     CachedField,
     RedisPrimaryField,
@@ -154,6 +158,7 @@ from tortoise_extended.fields.ltree import LTreeField
 from tortoise_extended.fields.macaddr import MacAddr8Field, MacAddrField
 from tortoise_extended.fields.path import PathField
 from tortoise_extended.fields.pgcrypto import PGPEncryptedField
+from tortoise_extended.fields.sparse_vector import SparseVectorField, parse_sparsevec
 from tortoise_extended.fields.url import URLField
 from tortoise_extended.fields.uuid import UUID4Field, UUID7Field
 from tortoise_extended.fields.vector import VectorField
@@ -237,9 +242,42 @@ def _decode_vector(value: str) -> list[float]:
     return values
 
 
+def _encode_sparsevec(value: dict[int, float] | str | None) -> str:
+    """Encode a sparse vector value into the pgvector ``sparsevec`` text format.
+
+    The pgvector literal is ``"{index:value,...}/N"`` — the ``/N`` dimension
+    suffix is mandatory (measured 2026-12-21: ``'{1:1}'`` and ``'{}'`` are
+    rejected by PostgreSQL). The connection-level codec has no access to the
+    column's ``dimensions``, so a literal string that already carries the
+    suffix passes through unchanged while a bare ``dict[int, float]`` (or
+    ``None``) cannot be formatted here and raises :class:`VectorFieldError`:
+    write through :class:`SparseVectorField` (its ``to_db_value`` formats the
+    mapping with the field's dimension count) or pass the literal yourself.
+    """
+    if isinstance(value, str):
+        return value
+    raise VectorFieldError(
+        "pgvector text encoder: cannot encode a sparsevec value without its "
+        "dimension count; write through SparseVectorField or pass the pgvector "
+        f"literal string '{{index:value,...}}/N' (got {type(value).__name__})"
+    )
+
+
+def _decode_sparsevec(value: str) -> dict[int, float]:
+    """Decode the pgvector ``sparsevec`` text format into a 1-based mapping.
+
+    Accepts ``"{index:value,...}/N"`` (including the empty ``"{}/N"``) and
+    drops the ``/N`` suffix: the column itself enforces the dimension count,
+    so the Python value is the 1-based ``dict[int, float]``. A malformed
+    literal raises :class:`VectorFieldError` naming the decoder and payload.
+    """
+    return parse_sparsevec(value)
+
+
 async def _pgvector_codec_init(conn: AsyncpgConnection) -> None:
     """Set the pgvector type codec on a single connection.
 
+    Registers the TEXT codec for ``vector``, ``halfvec`` and ``sparsevec``.
     Resolves the schema of the ``vector`` / ``halfvec`` types from the
     connection so the codec is registered where the extension actually lives
     (G18) — not hardcoded to ``public``. Gracefully skips if the ``vector``
@@ -276,12 +314,20 @@ async def _pgvector_codec_init(conn: AsyncpgConnection) -> None:
                 "pgvector codec: schema probe failed; falling back to schema 'public'",
                 exc_info=True,
             )
-    for type_name in ("vector", "halfvec"):
+    # The AsyncpgConnection protocol types ``set_type_codec`` for the vector
+    # codec alone; the sparsevec codec takes a different value shape, so the
+    # call is retyped at this boundary (each codec pair is self-consistent).
+    register_codec = cast(Callable[..., Awaitable[None]], set_codec)
+    for type_name, encoder, decoder in (
+        ("vector", _encode_vector, _decode_vector),
+        ("halfvec", _encode_vector, _decode_vector),
+        ("sparsevec", _encode_sparsevec, _decode_sparsevec),
+    ):
         try:
-            await set_codec(
+            await register_codec(
                 type_name,
-                encoder=_encode_vector,
-                decoder=_decode_vector,
+                encoder=encoder,
+                decoder=decoder,
                 schema=schema,
             )
         except (ValueError, AttributeError) as exc:
@@ -575,6 +621,10 @@ def _apply_patches() -> None:
         ) -> dict[str, FilterInfoDict]:
             if field is not None and isinstance(field, VectorField):
                 return get_vector_filters(field_name, source_field)
+            if field is not None and isinstance(field, SparseVectorField):
+                return get_sparse_vector_filters(field_name, source_field)
+            if field is not None and isinstance(field, BitVectorField):
+                return get_bit_vector_filters(field_name, source_field)
             if field is not None and isinstance(field, LTreeField):
                 return get_ltree_filters(field_name, source_field)
             return _original_get_filters(field_name, field, source_field)
@@ -682,6 +732,7 @@ __all__ = [
     "BaseTimeSeriesModel",
     "BaseUnifiedNode",
     "BaseUserModel",
+    "BitVectorField",
     "CacheBackendNotInitializedError",
     "CacheDataError",
     "CacheError",
@@ -719,6 +770,7 @@ __all__ = [
     "InetField",
     "InnerProduct",
     "JaccardDistance",
+    "L1Distance",
     "L2Distance",
     "LTreeField",
     "LTreeFieldError",
@@ -746,6 +798,7 @@ __all__ = [
     "SetupReport",
     "SoftDeleteNodeQuerySet",
     "SoftDeleteQuerySet",
+    "SparseVectorField",
     "TimeBucketRow",
     "TimescaleError",
     "TimestampEndMixin",
@@ -775,7 +828,9 @@ __all__ = [
     "diversity_rerank",
     "ensure_extensions",
     "find_cycles",
+    "get_bit_vector_filters",
     "get_ltree_filters",
+    "get_sparse_vector_filters",
     "get_vector_filters",
     "invalidate",
     "max_over",

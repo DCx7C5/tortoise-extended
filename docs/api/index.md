@@ -6,9 +6,9 @@ API documentation for the public modules.
 
 - **[VectorField](vector-field.md)** — pgvector column type for vector similarity search
 - **[LTreeField](ltree-field.md)** — PostgreSQL ltree type for hierarchical paths
-- **[Fields](fields.md)** — CharField, CharEnumField, IPv4Field, InetField, MacAddrField, MacAddr8Field, CitextField, PathField, URLField, UUID4Field, UUID7Field, PGPEncryptedField, CachedField, RedisPrimaryField
+- **[Fields](fields.md)** — CharField, CharEnumField, IPv4Field, InetField, MacAddrField, MacAddr8Field, CitextField, PathField, URLField, UUID4Field, UUID7Field, PGPEncryptedField, CachedField, RedisPrimaryField, SparseVectorField, BitVectorField
 - **[Indexes](indexes.md)** — HNSW, IVFFlat, and GiST index types
-- **[Graph Filters](graph-filters.md)** — pgvector distance operators (L2, cosine, inner product)
+- **[Graph Filters](graph-filters.md)** — pgvector distance operators (L1, L2, cosine, inner product; bit-only Hamming, Jaccard)
 - **[Recursive CTE](recursive-cte.md)** — Recursive Common Table Expressions
 - **[Graph Traversal](graph-traversal.md)** — CTE-based ancestors, descendants, neighbors
 - **[Graph Vector Search](graph-vector-search.md)** — single-query vector + graph compositor with typed results
@@ -32,7 +32,7 @@ API documentation for the public modules.
 
 ### Fields
 ```python
-from tortoise_extended import VectorField, LTreeField, CharField
+from tortoise_extended import VectorField, SparseVectorField, BitVectorField, LTreeField, CharField
 from tortoise_extended import CharEnumField, CharEnumFieldInstance
 from tortoise_extended import InetField, IPv4Field, MacAddrField, MacAddr8Field, CitextField
 from tortoise_extended import PathField, URLField, UUID4Field, UUID7Field
@@ -46,7 +46,7 @@ from tortoise_extended import HNSWIndex, IVFFlatIndex, GiSTIndex
 ### Expressions
 ```python
 from tortoise_extended import RecursiveCTE
-from tortoise_extended import L2Distance, CosineDistance, InnerProduct
+from tortoise_extended import L1Distance, L2Distance, CosineDistance, InnerProduct, HammingDistance, JaccardDistance
 from tortoise_extended import GraphTraversal, GraphVectorSearch, HybridSearch, Graph
 from tortoise_extended import shortest_path, all_paths, find_cycles
 from tortoise_extended import (

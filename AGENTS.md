@@ -10,9 +10,9 @@ backend, `src/` layout).
 
 What the package provides:
 
-- **`VectorField`** — self-contained pgvector `vector` column (no `tortoise-embeddings` dependency)
+- **`VectorField`** — self-contained pgvector `vector` column (no `tortoise-embeddings` dependency); **`SparseVectorField`** (`sparsevec(N)`, 1-based `dict[int, float]`) and **`BitVectorField`** (`bit(N)`, `'0'`/`'1'` string)
 - **`HNSWIndex` / `IVFFlatIndex` / `GiSTIndex`** — pgvector and GiST index types
-- **pgvector filters** — `__l2_distance`, `__cosine_distance`, `__inner_product` query filters
+- **pgvector filters** — `__l1_distance`, `__l2_distance`, `__cosine_distance`, `__inner_product`; bit-only `__hamming_distance` / `__jaccard_distance` on `BitVectorField`
 - **`RecursiveCTE` / `GraphTraversal` / pathfinding** — recursive CTE builders and graph helpers
 - **`HybridSearch`** — weighted vector + full-text search
 - **Model base classes** — `BaseModel`, `BaseUserModel`, `BaseSoftDeleteModel` +
@@ -209,6 +209,8 @@ src/tortoise_extended/
 │   ├── _cached_base.py    # _CachedFieldBase (wraps an inner field, mirrors its column contract)
 │   ├── _cache_codec.py    # CacheCodec (tagged JSON envelope for cached values)
 │   ├── vector.py          # VectorField (pgvector vector type, 3 input formats)
+│   ├── sparse_vector.py   # SparseVectorField (pgvector sparsevec(N), 1-based dict)
+│   ├── bit_vector.py      # BitVectorField (PostgreSQL bit(N), '0'/'1' string)
 │   ├── ltree.py           # LTreeField (PostgreSQL ltree type)
 │   ├── ipv4.py            # IPv4Field (PostgreSQL inet type, IPv4 validation)
 │   ├── inet.py            # InetField (PostgreSQL inet type, v4 + v6 host addresses)

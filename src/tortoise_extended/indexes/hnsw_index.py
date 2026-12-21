@@ -20,13 +20,27 @@ _VALID_HNSW_METRICS = frozenset(
         "vector_l2_ops",
         "vector_ip_ops",
         "vector_cosine_ops",
+        "vector_l1_ops",
         "halfvec_l2_ops",
         "halfvec_ip_ops",
         "halfvec_cosine_ops",
+        "halfvec_l1_ops",
+        "sparsevec_l2_ops",
+        "sparsevec_ip_ops",
+        "sparsevec_cosine_ops",
+        "sparsevec_l1_ops",
+        "bit_hamming_ops",
+        "bit_jaccard_ops",
     }
 )
 _VALID_IVFFLAT_METRICS = frozenset(
-    {"vector_l2_ops", "vector_ip_ops", "halfvec_l2_ops", "halfvec_ip_ops"}
+    {
+        "vector_l2_ops",
+        "vector_ip_ops",
+        "halfvec_l2_ops",
+        "halfvec_ip_ops",
+        "bit_hamming_ops",
+    }
 )
 
 
@@ -78,9 +92,11 @@ class HNSWIndex(Index):
     :param fields: Field names to index (typically a single VectorField).
     :param m: Max number of connections per layer (default: 16).
     :param ef_construction: Size of the dynamic candidate list during build (default: 200).
-    :param dist_metric: Distance metric — ``vector_l2_ops``, ``vector_ip_ops``,
-        ``vector_cosine_ops``, or the ``halfvec_*`` equivalents for
-        half-precision columns (default: ``vector_l2_ops``).
+    :param dist_metric: Distance metric (pgvector opclass) — ``vector_l2_ops``,
+        ``vector_ip_ops``, ``vector_cosine_ops``, ``vector_l1_ops``, the
+        ``halfvec_*`` and ``sparsevec_*`` equivalents, or ``bit_hamming_ops`` /
+        ``bit_jaccard_ops`` for a ``BitVectorField`` column (default:
+        ``vector_l2_ops``).
     :param name: Optional custom index name.
 
     Usage::
@@ -184,8 +200,11 @@ class IVFFlatIndex(Index):
 
     :param fields: Field names to index.
     :param lists: Number of lists (recommended: rows / 1000 for up to 1M rows).
-    :param dist_metric: Distance metric — ``vector_l2_ops``, ``vector_ip_ops``,
-        or the ``halfvec_*`` equivalents for half-precision columns.
+    :param dist_metric: Distance metric (pgvector opclass) — ``vector_l2_ops``,
+        ``vector_ip_ops``, the ``halfvec_*`` equivalents, or
+        ``bit_hamming_ops`` for a ``BitVectorField`` column (default:
+        ``vector_l2_ops``). pgvector publishes no IVFFlat cosine or L1
+        opclasses — use :class:`HNSWIndex` for those.
     :param name: Optional custom index name.
     """
 

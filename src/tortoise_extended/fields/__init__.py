@@ -1,5 +1,6 @@
 """Field types for tortoise_extended."""
 
+from tortoise_extended.fields.bit_vector import BitVectorField
 from tortoise_extended.fields.cached import (
     CachedField,
     RedisPrimaryField,
@@ -17,11 +18,13 @@ from tortoise_extended.fields.ltree import LTreeField
 from tortoise_extended.fields.macaddr import MacAddr8Field, MacAddrField
 from tortoise_extended.fields.path import PathField
 from tortoise_extended.fields.pgcrypto import PGPEncryptedField
+from tortoise_extended.fields.sparse_vector import SparseVectorField
 from tortoise_extended.fields.url import URLField
 from tortoise_extended.fields.uuid import UUID4Field, UUID7Field
 from tortoise_extended.fields.vector import VectorField
 
 __all__ = [
+    "BitVectorField",
     "CachedField",
     "CharEnumField",
     "CharEnumFieldInstance",
@@ -35,6 +38,7 @@ __all__ = [
     "PGPEncryptedField",
     "PathField",
     "RedisPrimaryField",
+    "SparseVectorField",
     "URLField",
     "UUID4Field",
     "UUID7Field",

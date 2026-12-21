@@ -4,8 +4,11 @@ pgvector distance operators for Tortoise ORM query filters.
 
 ## Overview
 
-The graph filters module provides five distance operators as `Comparator` subclasses that
-integrate with pypika-tortoise's query builder.
+The graph filters module provides six distance operators as `Comparator` subclasses that
+integrate with pypika-tortoise's query builder: L1, L2, cosine and negated inner product for
+`VectorField` / `SparseVectorField` columns, and Hamming / Jaccard for `BitVectorField`
+(`bit`) columns. Operators are registered per column type — Hamming and Jaccard are not
+available on `VectorField`.
 
 ## Operators
 
@@ -35,6 +38,37 @@ query = (
 ```python
 # Find entities within L2 distance 0.5
 entities = await Entity.filter(embedding__l2_distance=[query_vec, 0.5])
+```
+
+---
+
+### L1Distance
+
+L1 (Manhattan) distance between vectors.
+
+```python
+from tortoise_extended import L1Distance
+from pypika_tortoise import Table, ValueWrapper
+
+t = Table("entities")
+query = (
+    PostgreSQLQuery.from_(t)
+    .select(t.id, t.title)
+    .where(L1Distance(t.embedding, ValueWrapper("[0.1,0.2,0.3]")).le(0.8))
+)
+```
+
+**SQL:** `<+>` operator
+
+**Range:** 0 to ∞ (0 = identical, monotonically larger as coordinates diverge)
+
+**Use case:** Magnitude-aware similarity, sparse vectors (`<+>` is defined on `vector`,
+`halfvec` and `sparsevec`)
+
+**Example:**
+```python
+# Find entities within L1 distance 0.8
+entities = await Entity.filter(embedding__l1_distance=[query_vec, 0.8])
 ```
 
 ---
@@ -112,17 +146,20 @@ Hamming distance for binary vectors.
 from tortoise_extended import HammingDistance
 from pypika_tortoise import Table, ValueWrapper
 
-t = Table("entities")
+t = Table("fingerprints")
 query = (
     PostgreSQLQuery.from_(t)
     .select(t.id, t.title)
-    .where(HammingDistance(t.embedding, ValueWrapper("10101")).le(2))
+    .where(HammingDistance(t.bits, ValueWrapper("10101")).le(2))
 )
 ```
 
-**SQL:** `<~>` operator
+**SQL:** `<~>` operator (`bit <~> bit` — bit-only)
 
-**Use case:** Binary vectors, exact matching
+**Use case:** Binary vectors (`BitVectorField`), exact matching
+
+**QuerySet filter:** `fingerprints__hamming_distance=["10101", 2]` — registered on
+`BitVectorField` only; `<~>` is defined on `bit` and no `vector`/`sparsevec` type has it.
 
 ---
 
@@ -134,15 +171,18 @@ Jaccard distance for binary vectors.
 from tortoise_extended import JaccardDistance
 from pypika_tortoise import Table, ValueWrapper
 
-t = Table("entities")
+t = Table("fingerprints")
 query = (
     PostgreSQLQuery.from_(t)
     .select(t.id, t.title)
-    .where(JaccardDistance(t.embedding, ValueWrapper("10101")).le(0.3))
+    .where(JaccardDistance(t.bits, ValueWrapper("10101")).le(0.3))
 )
 ```
 
-**SQL:** `<%>` operator
+**SQL:** `<%>` operator (`bit <%> bit` — bit-only)
+
+**QuerySet filter:** `fingerprints__jaccard_distance=["10101", 0.3]` — registered on
+`BitVectorField` only. It is not a sparse-vector operator.
 
 **Use case:** Binary vectors, set similarity
 
@@ -160,6 +200,19 @@ entities = await Entity.filter(embedding__cosine_distance=[query_vec, 0.3])
 
 entities = await Entity.filter(embedding__inner_product=[query_vec, 0.8])
 ```
+
+### Sparse vectors
+
+`SparseVectorField` registers the same four distance filter names as `VectorField`
+(`__l1_distance`, `__l2_distance`, `__cosine_distance`, `__inner_product`). The query
+vector may be a 1-based `dict[int, float]` or a pgvector literal `"{index:value,...}/N"`;
+the compound `[query, threshold]` shape works the same way.
+
+```python
+hits = await Document.filter(sparse__l1_distance=[{1: 1.0}, 0.5])
+```
+
+---
 
 ### Ordering
 

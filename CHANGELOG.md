@@ -8,6 +8,16 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ### Added
 
+- `SparseVectorField` (pgvector `sparsevec(N)`, Python value 1-based `dict[int, float]`,
+  distinct asyncpg text codec `_encode_sparsevec` / `_decode_sparsevec`) and `BitVectorField`
+  (PostgreSQL `bit(N)`, `'0'`/`'1'` string, asyncpg `BitString` translated at the field
+  boundary). Both exported from `tortoise_extended` and `tortoise_extended.fields`.
+- `L1Distance` comparator / `__l1_distance` filter (`<+>`); `__l1_distance`, `__l2_distance`,
+  `__cosine_distance`, `__inner_product` registered for `SparseVectorField`;
+  `__hamming_distance` (`<~>`) and `__jaccard_distance` (`<%>`) registered for
+  `BitVectorField`.
+- `HNSWIndex` metrics `vector_l1_ops`, `halfvec_l1_ops`, `sparsevec_{l2,ip,cosine,l1}_ops`,
+  `bit_hamming_ops`, `bit_jaccard_ops`; `IVFFlatIndex` metric `bit_hamming_ops`.
 - `CharEnumField` (and its `CharEnumFieldInstance` class) emits a PostgreSQL
   `TEXT` column instead of `VARCHAR(n)`, avoiding TimescaleDB's
   `create_hypertable()` `character varying` warning. It keeps Tortoise's enum
@@ -17,6 +27,10 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ### Changed
 
+- **Breaking:** `__hamming_distance` and `__jaccard_distance` are no longer registered on
+  `VectorField` — pgvector defines `<~>` and `<%>` on `bit` only, so on `vector` columns they
+  produced invalid SQL. Use `BitVectorField` for binary vectors; Hamming/Jaccard filters moved
+  there. Bare equality on `BitVectorField` (`bits=...`, `bits__not=...`) is supported.
 - `ensure_extensions()` now also creates the `citext` extension: it was added to
   `lifecycle.EXTENSIONS` (between `pg_trgm` and `uuid-ossp`), so `CitextField` works on a
   fresh database without a separate `CREATE EXTENSION`. The list now has seven names.

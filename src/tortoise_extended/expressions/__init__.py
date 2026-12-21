@@ -13,6 +13,7 @@ from tortoise_extended.expressions.graph_filters import (
     HammingDistance,
     InnerProduct,
     JaccardDistance,
+    L1Distance,
     L2Distance,
 )
 from tortoise_extended.expressions.graph_traversal import (
@@ -54,6 +55,7 @@ __all__ = [
     "HammingDistance",
     "InnerProduct",
     "JaccardDistance",
+    "L1Distance",
     "L2Distance",
     "LTreeAncestorMatch",
     "LTreeAncestorOf",

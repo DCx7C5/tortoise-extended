@@ -99,7 +99,7 @@ Results (list[dict])
 | `indexes/hnsw_index.py` | ANN index creation | HNSW, IVFFlat DDL |
 | `indexes/ltree_index.py` | GiST index creation | ltree GiST DDL |
 | `indexes/_dialect.py` | Index dialect guard | Shared PostgreSQL-dialect check for index DDL |
-| `expressions/graph_filters.py` | Distance operators | L2, cosine, inner product, Hamming, Jaccard |
+| `expressions/graph_filters.py` | Distance operators | L1, L2, cosine, inner product; bit-only Hamming, Jaccard |
 | `expressions/recursive_cte.py` | CTE construction | Anchor + union pattern |
 | `expressions/graph_traversal.py` | Graph traversal | Ancestors, descendants, neighbors |
 | `expressions/graph_vector_search.py` | Graph + vector compositor | `GraphVectorSearch` hybrid traversal |

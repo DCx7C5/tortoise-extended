@@ -42,9 +42,17 @@ HNSWIndex(
 | `vector_l2_ops` | `<->` | Euclidean distance | `__l2_distance` |
 | `vector_ip_ops` | `<#>` | Inner product | `__inner_product` |
 | `vector_cosine_ops` | `<=>` | Cosine distance | `__cosine_distance` |
+| `vector_l1_ops` | `<+>` | L1 (Manhattan) distance | `__l1_distance` |
 | `halfvec_l2_ops` | `<->` | Euclidean distance on a `halfvec` column | `__l2_distance` |
 | `halfvec_ip_ops` | `<#>` | Inner product on a `halfvec` column | `__inner_product` |
 | `halfvec_cosine_ops` | `<=>` | Cosine distance on a `halfvec` column | `__cosine_distance` |
+| `halfvec_l1_ops` | `<+>` | L1 distance on a `halfvec` column | `__l1_distance` |
+| `sparsevec_l2_ops` | `<->` | Euclidean distance on a `sparsevec` column | `__l2_distance` |
+| `sparsevec_ip_ops` | `<#>` | Inner product on a `sparsevec` column | `__inner_product` |
+| `sparsevec_cosine_ops` | `<=>` | Cosine distance on a `sparsevec` column | `__cosine_distance` |
+| `sparsevec_l1_ops` | `<+>` | L1 distance on a `sparsevec` column | `__l1_distance` |
+| `bit_hamming_ops` | `<~>` | Hamming distance on a `bit` (`BitVectorField`) column | `__hamming_distance` |
+| `bit_jaccard_ops` | `<%>` | Jaccard distance on a `bit` (`BitVectorField`) column | `__jaccard_distance` |
 
 The operator class and the query filter must agree. An index is only used by
 the operator that belongs to its class: a `vector_cosine_ops` index serves
@@ -59,7 +67,9 @@ L2-normalized. The library does not normalize for you.
 
 Use the `halfvec_*` metrics when indexing a `VectorField(vector_type="halfvec")`
 column (requires pgvector 0.7+); the plain `vector_*` metrics index full
-precision `vector` columns.
+precision `vector` columns, the `sparsevec_*` metrics index a `SparseVectorField`
+column (`sparsevec(N)`), and `bit_hamming_ops` / `bit_jaccard_ops` index a
+`BitVectorField` column (`bit(N)`).
 
 ### Usage
 
@@ -165,8 +175,9 @@ IVFFlatIndex(
 | `dist_metric` | `str` | `"vector_l2_ops"` | Distance metric |
 | `name` | `str \| None` | `None` | Custom index name |
 
-`IVFFlatIndex` accepts only the L2 and inner-product operator classes (`vector_l2_ops`,
-`vector_ip_ops`, `halfvec_l2_ops`, `halfvec_ip_ops`); any other value raises
+`IVFFlatIndex` accepts only the operator classes pgvector publishes for IVFFlat:
+`vector_l2_ops`, `vector_ip_ops`, `halfvec_l2_ops`, `halfvec_ip_ops` and `bit_hamming_ops`
+(bit columns only — no `bit_jaccard_ops`, no `sparsevec_*_ops`). Any other value raises
 `IndexDefinitionError` at construction. pgvector itself also supports cosine IVFFlat, but this
 library deliberately does not — if you need one, create it with raw SQL and pair it with
 `CosineDistance`.
