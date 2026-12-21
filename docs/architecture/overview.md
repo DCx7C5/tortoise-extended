@@ -105,7 +105,8 @@ Results (list[dict])
 | `expressions/graph_vector_search.py` | Graph + vector compositor | `GraphVectorSearch` hybrid traversal |
 | `expressions/pathfinding.py` | Pathfinding | Shortest path, all paths, cycles |
 | `expressions/hybrid_search.py` | Hybrid search | Vector + FTS weighted scoring |
-| `expressions/ltree_filters.py` | ltree operators | Ancestor/descendant/match filters |
+| `expressions/ltree_filters.py` | ltree operators | Ancestor/descendant/lquery/ltxtquery filters (indexed and `^` non-indexed) |
+| `expressions/ltree_functions.py` | ltree functions | `nlevel`, `subltree`, `subpath`, `lca`, `ltree2text`, `text2ltree` builders |
 | `expressions/pgcrypto.py` | pgcrypto helpers | `Digest`, `DigestHex`, `HMACDigest`, `PGPSymEncrypt`, `PGPSymDecrypt` |
 | `expressions/graph.py` | Graph facade | `Graph` over traversal, pathfinding, vector search |
 | `expressions/fusion.py` | Rank/score fusion | `reciprocal_rank_fusion`, `weighted_score_fusion`, `diversity_rerank` |

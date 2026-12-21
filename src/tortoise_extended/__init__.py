@@ -9,7 +9,7 @@ Monkey-patches tortoise-orm to add:
 - GraphVectorSearch (single-query vector + graph compositor with typed results)
 - HybridSearch (vector + FTS weighted scoring)
 - BaseGraphNodeModel / BaseGraphEdgeModel / BaseHierarchyModel (graph base models in tortoise_extended.models)
-- LTreeField + ltree filters (hierarchical data)
+- LTreeField + ltree filters and function builders (hierarchical data)
 - pg_trgm trigram similarity filters, annotate builders and TrigramIndex
 - TimescaleDB hypertable migration operations
 - Redis caching (optional)
@@ -120,6 +120,14 @@ from tortoise_extended.expressions.graph_vector_search import (
 )
 from tortoise_extended.expressions.hybrid_search import HybridSearch
 from tortoise_extended.expressions.ltree_filters import get_ltree_filters
+from tortoise_extended.expressions.ltree_functions import (
+    lca,
+    ltree2text,
+    nlevel,
+    subltree,
+    subpath,
+    text2ltree,
+)
 from tortoise_extended.expressions.pathfinding import (
     all_paths,
     find_cycles,
@@ -900,8 +908,11 @@ __all__ = [
     "get_trigram_filters",
     "get_vector_filters",
     "invalidate",
+    "lca",
+    "ltree2text",
     "max_over",
     "min_over",
+    "nlevel",
     "ntile",
     "paginate",
     "patch",
@@ -917,7 +928,10 @@ __all__ = [
     "show_trgm",
     "similarity",
     "strict_word_similarity",
+    "subltree",
+    "subpath",
     "sum_over",
+    "text2ltree",
     "vector_encoder",
     "weighted_score_fusion",
     "word_similarity",

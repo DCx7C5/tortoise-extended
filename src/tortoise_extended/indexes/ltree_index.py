@@ -1,7 +1,7 @@
 """GiST index type for PostgreSQL ltree columns.
 
 Provides a GiST index class optimized for ltree hierarchical
-path queries (@>, <@, ~, ?@>, ?<@).
+path queries (@>, <@, ~, @).
 
 Usage::
 

@@ -5,7 +5,7 @@ API documentation for the public modules.
 ## Modules
 
 - **[VectorField](vector-field.md)** — pgvector column type for vector similarity search
-- **[LTreeField](ltree-field.md)** — PostgreSQL ltree type for hierarchical paths
+- **[LTreeField](ltree-field.md)** — PostgreSQL ltree type for hierarchical paths, filter operators (`@>`, `<@`, `~`, `@` and non-indexed `^@>`, `^<@`, `^~`) and `nlevel`/`subltree`/`subpath`/`lca`/`ltree2text`/`text2ltree` annotate builders
 - **[Fields](fields.md)** — CharField, CharEnumField, IPv4Field, InetField, MacAddrField, MacAddr8Field, CitextField, PathField, URLField, UUID4Field, UUID7Field, PGPEncryptedField, CachedField, RedisPrimaryField, SparseVectorField, BitVectorField
 - **[pg_trgm](trigram.md)** — trigram similarity filters (`%`, `<%`, `%>`, `<<%`, distance operators), `similarity`/`word_similarity`/`strict_word_similarity`/`show_trgm` annotate builders and `TrigramIndex`
 - **[Indexes](indexes.md)** — HNSW, IVFFlat, GiST and Trigram index types
@@ -49,6 +49,7 @@ from tortoise_extended import HNSWIndex, IVFFlatIndex, GiSTIndex, TrigramIndex
 from tortoise_extended import RecursiveCTE
 from tortoise_extended import L1Distance, L2Distance, CosineDistance, InnerProduct, HammingDistance, JaccardDistance
 from tortoise_extended import similarity, word_similarity, strict_word_similarity, show_trgm
+from tortoise_extended import nlevel, subltree, subpath, lca, ltree2text, text2ltree
 from tortoise_extended import GraphTraversal, GraphVectorSearch, HybridSearch, Graph
 from tortoise_extended import shortest_path, all_paths, find_cycles
 from tortoise_extended import (

@@ -41,6 +41,12 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
   `merge_chunks`, `split_chunk`, `attach_chunk`, `detach_chunk`, `set_chunk_time_interval`,
   `set_number_partitions`, `set_integer_now_func` (function `SELECT` / procedure `CALL` forms
   per TimescaleDB 2.32.2).
+- ltree operators and function builders — `__strict_ancestor_of` (`^@>`),
+  `__strict_descendant_of` (`^<@`), `__strict_match` (`^~`) and `__ltxtquery_match` (`@`)
+  filters registered for `LTreeField`; pypika `Function` builders `nlevel`, `subltree`,
+  `subpath`, `lca` (2–8 scalar paths), `ltree2text` and `text2ltree`
+  (`expressions/ltree_functions.py`, exported from `tortoise_extended` and
+  `tortoise_extended.expressions`).
 
 ### Changed
 
@@ -57,6 +63,13 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
   The module moves `models/event_stream.py` → `models/time_series.py`, and the
   docs page `docs/api/event-streams.md` → `docs/api/time-series.md`. Import
   `BaseTimeSeriesModel` (or `BaseSample`) instead of `BaseEventStreamModel`.
+- **Breaking:** the invalid ltree filters `__ancestor_match` (`?@>`) and
+  `__descendant_match` (`?<@`) are removed, together with their criteria,
+  comparators and filter functions (`LTreeAncestorMatch`, `LTreeDescendantMatch`,
+  `LTreeAncestorMatchOp`, `LTreeDescendantMatchOp`). The `?`-prefixed ltree
+  operators take an `ltree[]` left operand (returning the first matching array
+  entry) and fail on a scalar `ltree` column; use `__match` (`~`) /
+  `__strict_match` (`^~`) or the new `__ltxtquery_match` (`@`).
 
 ## [0.3.0] - 2026-12-03
 

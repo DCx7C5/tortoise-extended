@@ -239,6 +239,7 @@ src/tortoise_extended/
 │   ├── fusion.py            # rank/score fusion + MMR diversity re-ranking
 │   ├── distinct_on.py       # PostgreSQL DISTINCT ON as hydrated models
 │   ├── ltree_filters.py     # ltree query operators
+│   ├── ltree_functions.py   # nlevel/subltree/subpath/lca/ltree2text/text2ltree builders
 │   ├── pgcrypto.py          # digest/hmac + pgp_sym_* SQL wrappers
 │   ├── trigram.py           # similarity/word_similarity/strict_word_similarity/show_trgm builders
 │   ├── trigram_filters.py   # pg_trgm similarity operators + filter map for text columns

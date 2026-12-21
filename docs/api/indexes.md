@@ -252,8 +252,9 @@ the index entirely.
 ## GiSTIndex
 
 GiST (Generalized Search Tree) index for PostgreSQL `ltree` columns. This is
-the index required for the ltree operators (`@>`, `<@`, `~`, `?@>`, `?<@`) —
+the index required for the ltree operators (`@>`, `<@`, `~`, `@`) —
 without it, ancestor/descendant path queries fall back to sequential scans.
+The `^`-prefixed variants are not index-assisted.
 
 ### Import
 

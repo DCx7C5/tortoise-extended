@@ -20,7 +20,7 @@ monkey-patches tortoise-orm at import time.
 - **`GraphTraversal` + pathfinding** — ancestors, descendants, neighbours, shortest path, all paths, cycle detection
 - **`GraphVectorSearch` / `Graph` facade** — single-query graph + vector compositor; model-class API over traversal, pathfinding and graph-scoped vector search
 - **`BaseNode` (+ `NodeMixin`), `BaseGraphEdgeModel`, `BaseHierarchyModel`** — reusable graph bases
-- **`LTreeField` + ltree filters** — PostgreSQL `ltree` hierarchy column and operators
+- **`LTreeField` + ltree filters and function builders** — PostgreSQL `ltree` hierarchy column, `@>`/`<@`/`~`/`@` filters (plus non-indexed `^@>`/`^<@`/`^~`), and `nlevel`/`subltree`/`subpath`/`lca`/`ltree2text`/`text2ltree` annotate builders
 - **`pg_trgm`** — trigram similarity filters (`%`, `<%`, `%>`, `<<%`, distance operators), annotate builders (`similarity`, `word_similarity`, `strict_word_similarity`, `show_trgm`) and `TrigramIndex` (GIN/GiST) — see [pg_trgm](docs/api/trigram.md)
 
 **Time-series (TimescaleDB)**
