@@ -2543,7 +2543,17 @@ Greps: `grep -rni "live[ -]stream|live_stream"` over `src/ tests/ docs/ README.m
 CHANGELOG.md` = 0; the only remaining `BaseLiveStreamModel` hits are the intentional negative
 assertion sites in `tests/test_exports.py:119,124-127` (`TestTimeSeriesRename`). `plan.md` keeps
 old names only in rename-narration notes (`:149`, `:1151`, §P, §R). RENAMETS-SKILL (row `4207`)
-stays a `css-factory-sub` follow-up after row `4201` settles.
+**done** (2026-12-21, `css-factory-sub`) after row `4201` settled: the factory session renamed
+`css-mcp-planner` → `css-planner` (4201; tool-proxy §12 + session-reuse delegation rule added,
+`verify-agent.py --skill/--agent/--selftest` PASS, fleet clean after 4244 fixed
+`css-tester.md`'s dangling `css-py314-devel`, 4244; 4245 aligned its doctrine pointer with the
+`css-tester-sub` twin — `devel-py314` `references/testing-doctrine.md`); fleet gate 0 FAIL /
+312 PASS across 15 agents + 13 skills; devel-lib renamed
+`libraries/tortoise/references/event-streams.md` → `time-series.md` and updated
+`model-bases-and-fields.md` (row 31 → `BaseTimeSeriesModel`) + `timescaledb-hypertables.md:6` +
+`references/tortoise.md:191,255`; grep for `BaseEventStreamModel|BaseLiveStreamModel|
+event-streams` over devel-lib = 0, `--skill devel-lib` PASS. `.opencode/` is gitignored, so the
+factory edits live on disk only. Umbrella RENAMETS (row `4203`) complete.
 
 ---
 
