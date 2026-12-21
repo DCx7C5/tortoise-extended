@@ -2660,3 +2660,9 @@ expressions/timescale/cache` `__all__` + exceptions = 176 names → **0 missing*
 statements in the matrix execute cleanly; relative markdown links across `README.md` +
 `docs/**/*.md` (44 files) — new/edited links resolve (remaining checker hits are pre-existing
 code-type false positives in `fusion.md`/`time-series.md` and GitHub-slug underscore handling).
+
+**Follow-up (user, 2026-12-21):** "concise and feature centred … [when to use / not] belongs
+somewhere in docs and should have a pointer reference directly after the feature section."
+`README.md` §When to use what tables removed (content already in `docs/guides/llm-reference.md`,
+token check: no README-only name); replaced by a 4-line pointer directly after the feature list
+to the LLM Reference matrix + `docs/README.md`. `README.md` now 101 lines, feature-centred.
