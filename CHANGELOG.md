@@ -17,6 +17,9 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ### Changed
 
+- `ensure_extensions()` now also creates the `citext` extension: it was added to
+  `lifecycle.EXTENSIONS` (between `pg_trgm` and `uuid-ossp`), so `CitextField` works on a
+  fresh database without a separate `CREATE EXTENSION`. The list now has seven names.
 - **Breaking:** `BaseEventStreamModel` is removed and replaced by
   `BaseLiveStreamModel`, a live (non-deprecated) subclass of `BaseSample` with
   identical behaviour — subclassing no longer emits a `DeprecationWarning`. The

@@ -11,6 +11,8 @@ extensions:
   retention policies
 - ``pgcrypto`` — the ``digest`` / ``hmac`` query helpers
 - ``pg_trgm`` — trigram similarity, used alongside full-text search
+- ``citext`` — case-insensitive text, for
+  :class:`~tortoise_extended.fields.citext.CitextField`
 - ``uuid-ossp`` — UUID generation functions some deployments rely on
 
 :func:`ensure_extensions` creates them with ``CREATE EXTENSION IF NOT
@@ -29,7 +31,7 @@ Usage (illustrative; needs async context + configured DB)::
 
     await Tortoise.init(db_url="postgres://...", modules={"models": [...]})
     ensured = await ensure_extensions()
-    # ['vector', 'ltree', 'timescaledb', 'pgcrypto', 'pg_trgm', 'uuid-ossp']
+    # ['vector', 'ltree', 'timescaledb', 'pgcrypto', 'pg_trgm', 'citext', 'uuid-ossp']
 """
 
 import msgspec
@@ -48,6 +50,7 @@ EXTENSIONS: tuple[str, ...] = (
     "timescaledb",
     "pgcrypto",
     "pg_trgm",
+    "citext",
     "uuid-ossp",
 )
 """Extensions :func:`ensure_extensions` creates, in creation order."""
@@ -81,7 +84,7 @@ async def ensure_extensions(conn: BaseDBAsyncClient | None = None) -> list[str]:
             connection is requested.
 
     Returns:
-        The extension names ensured, in creation order — the same six names
+        The extension names ensured, in creation order — the same seven names
         on every call.
 
     Raises:

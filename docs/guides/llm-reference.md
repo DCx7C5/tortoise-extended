@@ -163,7 +163,7 @@ Pick the base per model — each is opt-in and independent:
 | `PGPEncryptedField` | `from tortoise_extended import PGPEncryptedField` | `bytea` column for ciphertext; refuses `str`, not indexable |
 | `PgCryptoError` | `from tortoise_extended import PgCryptoError` | Unsupported pgcrypto algorithm, raised at construction |
 | `CreateHypertable` | `from tortoise_extended.migrations.operations import CreateHypertable` | Hypertable via built-in migration writer |
-| `ensure_extensions` | `from tortoise_extended import ensure_extensions` | `CREATE EXTENSION IF NOT EXISTS` for the six required extensions |
+| `ensure_extensions` | `from tortoise_extended import ensure_extensions` | `CREATE EXTENSION IF NOT EXISTS` for the seven required extensions |
 | `setup` | `from tortoise_extended import setup` | Startup fan-out: extensions → schemas → each stream model's `setup()` |
 | `SetupReport` | `from tortoise_extended import SetupReport` | What `setup()` ensured: extensions, stream tables, whether schemas were generated |
 | `SetupError` | `from tortoise_extended import SetupError` | Extension / startup failure (privilege, uninitialised Tortoise) |

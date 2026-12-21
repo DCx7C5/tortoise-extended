@@ -9,8 +9,7 @@
   - [TimescaleDB](https://www.timescale.com/) — time-series optimization
 
 `ensure_extensions()` (run by `setup()`) creates `vector`, `ltree`, `timescaledb`, `pgcrypto`,
-`pg_trgm` and `uuid-ossp`; `CitextField` additionally needs `citext`, which the bundled Docker
-image creates at first start.
+`pg_trgm`, `citext` and `uuid-ossp`.
 
 ## Install from git
 
