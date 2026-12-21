@@ -2107,3 +2107,187 @@ the field only fixes columns created after the switch — a pre-existing `varcha
 1 skipped — the `test_all.py` aggregator; PostgreSQL stack up on 127.0.0.1:5434). P4 lives in the
 gitignored `.opencode/` tree (nothing to commit there); the css-mcp skill refs follow-up stays
 open for the css-mcp planner session.
+
+---
+
+## Q. Extension coverage & stream-hybrid audit (2026-12-21)
+
+**Trigger (user, 2026-12-21):** "do we need stream fields or hybrid stream fields or hybrid
+stream models? do we cover all of the main postgres plugin functions (except pgcrypt)="
+
+**Scope ruling (user, one batched question, 2026-12-21):** record this survey in `plan.md`; plan
+slices for pgvector completion, pg_trgm, ltree completion, TimescaleDB ops, stream-hybrid doc +
+test; fix `citext` in `EXTENSIONS`. pgcrypto is excluded from the audit (already audited in §N).
+Candidate TODOs below are **not yet filed** in the shared list.
+
+### Q.1 Measured coverage snapshot
+
+Measured 2026-12-21 against the Docker `postgres-ext` database (`tortoise_test`): PostgreSQL 18,
+`vector` 0.8.6, `ltree` 1.3, `timescaledb` 2.32.2, `pg_trgm` 1.6, `citext` 1.8, `uuid-ossp` 1.1
+(`pgcrypto` 1.4 excluded).
+
+| Extension | Covered in `src/tortoise_extended/` | Missing / defective |
+|---|---|---|
+| `vector` | `VectorField` (`vector(N)` / `halfvec(N)`; text codec registered per connection in `__init__.py:_pgvector_codec_init`; binary fallback); filters `__l2_distance` `<->`, `__cosine_distance` `<=>`, `__inner_product` `<#>`; `HNSWIndex` (m, ef_construction; vector/halfvec l2/ip/cosine); `IVFFlatIndex` (lists; vector/halfvec l2/ip; cosine deliberately excluded, `docs/api/indexes.md`) | `sparsevec`/`bit` field types; L1 `<+>` filter and `*_l1_ops` HNSW metric (`vector_l1_ops`, `halfvec_l1_ops`, `sparsevec_l1_ops` exist on hnsw only — no ivfflat L1 opclass); SQL helpers (`vector_dims`, `vector_norm`, `subvector`, `binary_quantize`, distance functions, vector aggregates); session GUCs (`hnsw.ef_search`, `ivfflat.probes`, ...); **defect:** `__hamming_distance`/`__jaccard_distance` registered on `VectorField` emit `<~>`/`<%>`, which pgvector defines only for `bit` (measured — both operators: `operator does not exist: vector <~> vector`, `... vector <%> vector`; `expressions/graph_filters.py:218–231`) |
+| `ltree` | `LTreeField`; `GiSTIndex`; filters `__ancestor_of` `@>`, `__descendant_of` `<@`, `__match` `~`, `__ancestor_match` `?@>`, `__descendant_match` `?<@` (lquery encoder); `BaseHierarchyModel` path helpers | ltxtquery `@`; strict `^`-operators (`^@>`, `^<@`, `^~`, `^@`, `^?`); array/`?` variants (`?`, `?~`); functions `nlevel`, `subltree`, `subpath`, `lca`, `ltree2text`, `text2ltree` |
+| `timescaledb` | `SampleMixin`/`BaseSample`/`BaseLiveStreamModel` (`record`, `in_range`, `latest_per_stream`, `latest_for_stream`, `time_series` + `time_bucket` + `first`/`last`, `downsample`, `gapfill` + `locf`/`interpolate`, COPY `bulk_insert`); `HypertableManager` (create/drop/is/list/size/add_dimension/show_chunks); `CompressionManager` (columnstore enable/disable, policy, compress/decompress, stats); `RetentionPolicy`; `ContinuousAggregateManager`; migration operations | generic job API (`add_job`, `alter_job`, `delete_job`, `run_job`); chunk ops (`move_chunk`, `reorder_chunk` + policy, `merge_chunks`, `merge_chunks_concurrently`, `split_chunk`, `attach_chunk`, `detach_chunk`, `recompress_chunk`); settings (`set_chunk_time_interval`, `set_number_partitions`, `set_integer_now_func`); `approximate_row_count`, detailed size functions, chunk skipping, compaction policies; `time_bucket` `origin`/`timezone`; `generate_uuidv7`/`uuid_timestamp` |
+| `pg_trgm` | extension ensured + Docker init; mentioned in docs | **zero code**: no operators (`%`, `<->`, `%>`, `<%`, `%>>`, `<<%`, `<->>`, `<<->`, `<->>>`, `<<<->`), no `similarity`/`word_similarity`/`strict_word_similarity`/`show_trgm` wrappers, no `gin_trgm_ops`/`gist_trgm_ops` index path (upstream `GinIndex`/`GistIndex` are `PartialIndex` subclasses and emit no operator class) |
+| `citext` | `CitextField`; tests (equality, uniqueness, `icontains`) | **defect:** absent from `lifecycle.EXTENSIONS` (`lifecycle.py:45–52`, six names) though Docker `00-extensions.sql` creates it; `ensure_extensions()` on a non-Docker server will not create it |
+| `uuid-ossp` | none in code; UUIDs generated Python-side (`UUID4Field`/`UUID7Field`, `uuid.uuid4`/`uuid.uuid7`) on a native `uuid` column | no DB-side default (`db_default=uuid_generate_v4()` etc.); `ensure_extensions()` creates it anyway — low priority, Python-side default is deliberate |
+
+### Q.2 Stream fields / hybrid stream fields / hybrid stream models — verdict
+
+- **No stream field types are needed.** TimescaleDB adds no column types: a hypertable is a normal
+  PostgreSQL table partitioned by a time column plus an optional space dimension. `SampleMixin`
+  resolves `time_field`/`stream_field` by name and validates through `_table_field`; the partition
+  columns are ordinary Tortoise fields. A `StreamField` would have no SQL type to bind to.
+- **No hybrid stream fields exist or are needed** — `time_bucket`/`time_bucket_gapfill` are query
+  expressions, already wrapped in `SampleMixin.time_series`/`downsample`/`gapfill` returning
+  `TimeBucketRow`.
+- **Hybrid stream models need no new base class.** A `BaseLiveStreamModel` subclass can declare
+  any field (`VectorField`, `LTreeField`, ...), and `HybridSearch`/`GraphVectorSearch` accept any
+  model. Two real gaps: (a) zero shipped/documented/tested hybrid combinations; (b) the
+  TimescaleDB rule that every PK/unique index includes every partitioning column while Tortoise
+  emits only single-column PKs (composite PK via raw DDL/migration — documented in
+  `docs/api/live-streams.md` "DDL — the composite PK requirement"). Q.4.6 covers (a) with a doc
+  section + one integration test.
+
+### Q.3 Defects (independent of the missing feature surface)
+
+1. **`citext` missing from `lifecycle.EXTENSIONS`** — `src/tortoise_extended/lifecycle.py:45–52`
+   (six entries), `tests/test_lifecycle.py:35–42` (`EXPECTED_EXTENSIONS`), module docstring
+   (`lifecycle.py:10–14,31–33,84`), `docs/getting-started/installation.md:11–12`,
+   `docs/guides/llm-reference.md:166` ("six required extensions"). Docker
+   `docker/postgres-ext/scripts/00-extensions.sql` already creates seven. Fixed by slice Q.4.1.
+2. **`__hamming_distance` / `__jaccard_distance` on `VectorField` emit invalid SQL** —
+   `expressions/graph_filters.py:218–231` registers both in `get_vector_filters`, applied by the
+   `get_filters_for_field` patch only to `VectorField`. Measured against `postgres-ext`:
+   `operator does not exist: vector <~> vector` and `... vector <%> vector`. Tests only assert the
+   SQL fragment (`tests/test_graph_filters.py:144–158`); `docs/api/graph-filters.md` documents
+   both as usable on `embedding`. Resolved by slice Q.4.2.
+
+### Q.4 Planned slices (user-selected 2026-12-21; candidate TODOs — NOT yet filed)
+
+Answers from one batched `question()` round (2026-12-21) are recorded per slice as **QD#**.
+All six slices selected by the user are planned here; none is filed in the shared list yet.
+
+#### Q.4.1 `CITEXT-EXTENSIONS` — add `citext` to `lifecycle.EXTENSIONS`
+
+Files: `src/tortoise_extended/lifecycle.py` (add `"citext"` to `EXTENSIONS` between `"pg_trgm"`
+and `"uuid-ossp"`, mirroring `00-extensions.sql` order; module docstring bullet, usage comment,
+"same six names" → "same seven names"), `tests/test_lifecycle.py` (add `"citext"` to
+`EXPECTED_EXTENSIONS`; rename the `...six...` test names/docstrings), `docs/getting-started/installation.md:11–12`
+(include `citext` in the ensured list, drop the separate sentence),
+`docs/guides/llm-reference.md:166` ("seven"). Acceptance: `tests/test_lifecycle.py` green against
+`postgres-ext`; on a fresh database `ensure_extensions()` creates `citext`. No open decision —
+user selected the fix.
+
+#### Q.4.2 `PGVECTOR-COMPLETION` — sparsevec/bit/L1 + Hamming/Jaccard fix
+
+State: Q.1 row `vector`.
+
+| Decision | Answer (2026-12-21) |
+|---|---|
+| **QD1** — field shape | **Two new fields.** `SparseVectorField` in `fields/sparse_vector.py` wrapping pgvector `sparsevec(N)` (Python `dict[int, float]`, 1-based indices) and `BitVectorField` in `fields/bit_vector.py` wrapping PostgreSQL `bit(N)` (Python `'0'`/`'1'` string; asyncpg's native `BitString` translated at the value boundary). Each owns its Python-side value contract like `VectorField`; the per-connection codec in `__init__.py:_pgvector_codec_init` gains `sparsevec` (and `halfvec` stays), `bit` relies on asyncpg's native bitstring codec — verify in the TODO before writing tests. |
+| **QD2** — Hamming/Jaccard home | **Move to the new fields.** Remove `__hamming_distance` / `__jaccard_distance` from `get_vector_filters` (applied only to `VectorField`) and register both only on `BitVectorField`. **Measured-catalog correction to the option text:** `pg_operator` shows `<~>` (`hamming_distance`) and `<%>` (`jaccard_distance`) are defined on `bit` → `bit` only, not on `sparsevec`; the existing `JaccardDistance` docstring ("sparse vectors") is wrong and is corrected to binary vectors. `HammingDistance` / `JaccardDistance` comparators stay exported; `docs/api/graph-filters.md` examples move from `embedding` to a `bit` column. |
+
+Settled by precedent: L1 mirrors L2 (`L1Distance` comparator, `__l1_distance` filter `<+>`,
+`lte` and `[vector, threshold]` compound shape); `<+>` exists on `vector`, `halfvec` and
+`sparsevec` (measured), so `__l1_distance` registers on `VectorField` and `SparseVectorField`;
+HNSW metric allowlist (`indexes/hnsw_index.py:_VALID_HNSW_METRICS`) gains `vector_l1_ops`,
+`halfvec_l1_ops` and the `sparsevec_*` / `bit_*` opclasses; no ivfflat L1 — pgvector has no such
+opclass; opclass names for new types come from the measured catalog (`hnsw`:
+`sparsevec_{l2,ip,cosine,l1}_ops`, `bit_hamming_ops`, `bit_jaccard_ops`; `ivfflat`:
+`bit_hamming_ops`, `sparsevec_*` none). IVFFlat cosine exclusion stays deliberate.
+Files: `fields/sparse_vector.py`, `fields/bit_vector.py`, `expressions/graph_filters.py`,
+`indexes/hnsw_index.py`, `indexes/_dialect.py` (shared guard if extended), `__init__.py`
+(exports, `_pgvector_codec_init`, `__all__`), `tests/test_sparse_vector_field.py`,
+`tests/test_bit_vector_field.py`, `tests/test_graph_filters.py`, `tests/test_hnsw_index.py`,
+`docs/api/graph-filters.md`, `docs/api/indexes.md`, README feature list.
+
+#### Q.4.3 `PGTRGM-SLICE` — trigram similarity slice
+
+State: Q.1 row `pg_trgm`. **QD3 — answered: filters + builders + index.**
+Files: `expressions/trigram_filters.py` (`get_trigram_filters` merged into the
+`get_filters_for_field` patch, `__init__.py:561–590`, for text-like fields — `TextField` and every
+`CharField` instance, including `tortoise.fields.CharField` and package `CitextField` / `URLField`),
+`expressions/trigram.py` (annotate builders `similarity`, `word_similarity`,
+`strict_word_similarity`, `show_trgm` + distance builders if a threshold comparator needs them),
+`indexes/trigram_index.py` (`TrigramIndex(method="gin" | "gist")` emitting `gin_trgm_ops` /
+`gist_trgm_ops`; mirrors `indexes/ltree_index.py:GiSTIndex` with `assert_postgres_dialect`,
+registered into `tortoise.indexes` via the `_install_patched_attribute` loop in `__init__.py`),
+`__init__.py` exports, `tests/test_trigram_filters.py`, `docs/api/graph-filters.md` or a new
+`docs/api/trigram.md` + `docs/api/indexes.md` entry, README feature list.
+Settled: filters use the operator forms
+`%`/`<%`/`%>`/`<<%` (depend on the session GUCs `pg_trgm.similarity_threshold` /
+`word_similarity_threshold` / `strict_word_similarity_threshold`); annotation builders expose
+numeric `similarity`/`word_similarity`/`strict_word_similarity` for explicit thresholds,
+mirroring `graph_filters.py`'s filter + comparator split. Operator map measured: `%` →
+`similarity_op`; `<%` → `word_similarity_op`; `%>` → `word_similarity_commutator_op`; `<<%` →
+`strict_word_similarity_op`; `<->` → `similarity_dist`; word/strict-word distance forms:
+`<->>` / `<<->` / `<->>>` / `<<<->` (catalog: `word_similarity_dist_commutator_op`,
+`word_similarity_dist_op`, `strict_word_similarity_dist_commutator_op`,
+`strict_word_similarity_dist_op`).
+
+#### Q.4.4 `LTREE-COMPLETION` — remaining ltree operators + functions
+
+State: Q.1 row `ltree`.
+
+- **QD4 — answered: filters + builders.** Extend `get_ltree_filters` with the ltxtquery and
+  strict `^`-family operators; add `expressions/ltree_functions.py` with pypika builders
+  `nlevel`, `subltree`, `subpath`, `lca`, `ltree2text`, `text2ltree` usable inside
+  `annotate()` / `filter()`. No `BaseHierarchyModel` helpers in this pass.
+- **QD5 — answered: strict + ltxtquery names.** `__strict_ancestor_of` (`^@>`),
+  `__strict_descendant_of` (`^<@`), `__strict_match` (`^~`), `__ltxtquery_match` (`@`).
+  Compare operator (case-insensitive `~*` / `@*` if ltree exposes them) stays out unless measured.
+
+Files: `expressions/ltree_filters.py` (comparators, criteria, filter map, encoders — ltxtquery
+versus lquery encoding must stay separate), `expressions/ltree_functions.py`, `__init__.py`
+exports + `__all__`, `tests/test_ltree_filters.py` (or the existing ltree filter test module),
+`docs/api/ltree-field.md` / `docs/api/index.md`, README.
+Settled: operator/function SQL is fixed by PostgreSQL; measured signatures: `nlevel(ltree) -> int`,
+`subltree(ltree, int, int) -> ltree`, `subpath(ltree, int [, int]) -> ltree`, `lca(ltree, ltree
+[, ...])` (2–8 args + `ltree[]` overload). Filter names must not collide with `__match` /
+`__ancestor_match` / `__descendant_match` already registered.
+
+#### Q.4.5 `TIMESCALE-OPS` — generic jobs, chunk management, settings
+
+State: Q.1 row `timescaledb`. **QD6 — answered: jobs + chunks + settings.**
+
+- **Jobs** — new flat module `src/tortoise_extended/timescale/jobs.py` (mirrors
+  `timescale/retention.py`): `add_job`, `alter_job`, `delete_job`, `run_job`, `list_jobs` over
+  TimescaleDB's `add_job` / `alter_job` / `delete_job` / `run_job` / `timescaledb_information.jobs`
+  (procedures via `CALL`, information view selects; results as `msgspec.Struct` rows like
+  `HypertableInfo` / `RetentionPolicyInfo`).
+- **Chunk ops + settings** — on `HypertableManager` beside `show_chunks` / `add_dimension`
+  (`timescale/hypertable.py`): `move_chunk`, `reorder_chunk`, `merge_chunks`, `split_chunk`,
+  `attach_chunk`, `detach_chunk`; `set_chunk_time_interval`, `set_number_partitions`,
+  `set_integer_now_func`. Chunk movement/reorder/merge/split take the hypertable and chunk
+  identifiers the manager already resolves.
+- Deferred to a later slice: `recompress_chunk`, approximate row count, detailed size functions,
+  chunk skipping, compaction policies, `time_bucket` origin/timezone, `generate_uuidv7` /
+  `uuid_timestamp` (Q.1 row).
+
+Files: `timescale/jobs.py`, `timescale/hypertable.py`, `timescale/__init__.py` (exports), root
+`__init__.py` (`__all__`), `tests/test_timescale_jobs.py` (or the existing hypertable test
+module), `docs/api/timescale.md` (or `docs/api/hypertable.md` — whichever owns the manager
+reference), README feature list. No new dependency; all SQL stays inside the existing
+manager-helper pattern.
+
+#### Q.4.6 `STREAM-HYBRID-DOC` — stream + vector hybrid: docs + integration test
+
+Scope: document and test `BaseLiveStreamModel` + `VectorField` + `HNSWIndex` on a hypertable
+(time-filtered nearest-neighbour via a `CosineDistance` annotation), including the composite-PK
+requirement and the `hnsw.ef_search` note; prose section in `docs/api/live-streams.md` + README
+pointer; one integration test module `tests/test_stream_hybrid.py` following the
+`tests/_pg_env.py` skip pattern. No new base class. Out of scope: stream + FTS (`HybridSearch`
+on a hypertable) until asked.
+
+### Q.5 Status & gate
+
+All six slices are planned above; **none is filed in the shared todo list and no `src/`/`tests/`
+file has been touched** (planning-mode, 2026-12-21). `CITEXT-EXTENSIONS` (Q.4.1) is a one-file
+mechanical source change plus its test pin — fast-path candidate once the readiness gate opens;
+the other five are multi-file feature slices → one TODO per slice (or a PHASE > TASK > TODO batch)
+after the user confirms **ready** (rule 8), followed by a `css-reviewer` plan-review pass before
+implementation. Tests in every slice are authored by `css-tester`, not the planner.
