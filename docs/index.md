@@ -34,7 +34,7 @@
   - [pgcrypto](api/pgcrypto.md)
   - [Graph (Node/Edge/Hierarchy)](api/graph.md)
   - [Model Bases](api/models.md)
-  - [Live Streams](api/live-streams.md)
+  - [Time-Series Models](api/time-series.md)
   - [TimescaleDB](api/timescale.md)
   - [Cache (Redis)](api/cache.md)
   - [Migrations](api/migrations.md)

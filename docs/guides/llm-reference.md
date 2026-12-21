@@ -78,7 +78,7 @@ Pick the base per model — each is opt-in and independent:
 | ltree trees | `BaseHierarchyModel` | declares `path`, `name`, `parent_id`, `depth`, `namespace` | use with `GiSTIndex` |
 | Cross-table / external refs | `UnifiedIdModel` | BigInt pk + UUID7 `uid` | use `uid` for graph edges, polymorphic refs, cache keys |
 | Redis row caching | `BaseCacheableModel` | `RedisCache.init()` first | use with `CachedQuerySet`, `@cached` |
-| Stream / time-series tables | `BaseSample` | BigInt identity + `(stream, time)` unique index | `BaseLiveStreamModel` is the live subclass; use with `HypertableManager`, rollups |
+| Stream / time-series tables | `BaseSample` | BigInt identity + `(stream, time)` unique index | `BaseTimeSeriesModel` is its time-series subclass; use with `HypertableManager`, rollups |
 | Soft-deleting tree | `BaseSoftDeleteNode` | `BaseSoftDeleteModel` + `NodeMixin` | subtree `delete()`/`restore()`; `child_count` counts live children |
 | Integer-keyed tree | `BaseUnifiedNode` | `UnifiedIdModel` + `NodeMixin` | compact `parent_id` FKs, UUID7 `uid` for cross-table refs |
 | User accounts | `BaseUserModel` | extends `BaseModel`; argon2id hashing | stack with `TimestampMixin` |
@@ -151,7 +151,7 @@ Pick the base per model — each is opt-in and independent:
 | `@cached` | `from tortoise_extended import cached` | Function-level caching |
 | `HypertableManager` | `from tortoise_extended.timescale import HypertableManager` | TimescaleDB hypertables |
 | `BaseSample` | `from tortoise_extended import BaseSample` | Append-heavy stream tables + typed rollups |
-| `BaseLiveStreamModel` | `from tortoise_extended import BaseLiveStreamModel` | Live subclass of `BaseSample` (same behaviour) |
+| `BaseTimeSeriesModel` | `from tortoise_extended import BaseTimeSeriesModel` | Time-series subclass of `BaseSample` (same behaviour) |
 | `CompressionManager` | `from tortoise_extended.timescale import CompressionManager` | Chunk compression |
 | `RetentionPolicy` | `from tortoise_extended.timescale import RetentionPolicy` | Auto-delete old data |
 | `ContinuousAggregateManager` | `from tortoise_extended.timescale import ContinuousAggregateManager` | Auto-refresh aggregations |
@@ -589,7 +589,7 @@ auto-filters `deleted_at IS NULL` on every default-manager query while
 6. **BaseGraphEdgeModel helpers are sync QuerySet-returning**: call `.all()` (async) to execute
 7. **Cache is optional**: Redis must be initialized separately via `RedisCache.init()`
 8. **CachedQuerySet**: construct it directly (`CachedQuerySet(Model)`) or wire it as a custom manager — plain `Model.filter()` returns a standard QuerySet without `.cache()`
-9. **BaseSample**: PostgreSQL + the time partition column must be covered by a PK / unique index (and any space-dimension column too when `number_partitions` is set — see `../api/live-streams.md`); `bulk_insert` uses COPY and cannot generate identity IDs
+9. **BaseSample**: PostgreSQL + the time partition column must be covered by a PK / unique index (and any space-dimension column too when `number_partitions` is set — see `../api/time-series.md`); `bulk_insert` uses COPY and cannot generate identity IDs
 10. **TimescaleDB**: Table must be a hypertable before compression/retention
 11. **Meta.indexes are not inherited** from abstract bases — redeclare them on every concrete subclass (`BaseHierarchyModel`, `BaseModel`, `BaseSoftDeleteModel`, `TimestampMixin`)
 12. **Bases with their own pk collide**: don't stack `BaseModel` with `BaseNode`/`BaseGraphEdgeModel`/`BaseHierarchyModel`/`BaseSample`

@@ -2,7 +2,7 @@
 
 Reusable abstract model primitives: a `BigInt` primary-key base, a timestamp
 mixin, soft delete, graph node/edge/hierarchy bases, model-level Redis
-caching, field-level Redis caching, and a TimescaleDB live-stream base. All
+caching, field-level Redis caching, and a TimescaleDB time-series base. All
 are opt-in — nothing is forced on a model that doesn't need it.
 
 ## Imports
@@ -26,7 +26,7 @@ from tortoise_extended import (
     BaseCacheableModel,
     CachedFieldsMixin,
     BaseSample,
-    BaseLiveStreamModel,
+    BaseTimeSeriesModel,
     BaseUserModel,
 )
 ```
@@ -47,7 +47,7 @@ from tortoise_extended import (
 | ltree trees | `BaseHierarchyModel` | see [Graph](graph.md) |
 | Redis row caching | `BaseCacheableModel` | see [Cache](cache.md) |
 | Field-level Redis cache (`CachedField` / `RedisPrimaryField`) | `CachedFieldsMixin` | mix in **outermost**, see below and [Caching](../guides/caching.md) |
-| Time-series stream tables | `BaseSample` | `BaseLiveStreamModel` is the live subclass of `BaseSample`, see [Live Streams](live-streams.md) |
+| Time-series tables | `BaseSample` | `BaseTimeSeriesModel` is the time-series subclass of `BaseSample`, see [Time-Series Models](time-series.md) |
 | Django-style email/password auth | `BaseUserModel` | argon2id, extends `BaseModel`; stack with `TimestampMixin` |
 
 > **Dependency note:** `BaseModel`, `TimestampMixin`, and `BaseSoftDeleteModel`
@@ -104,7 +104,7 @@ does. Every instance is marked persisted after a successful `COPY`, so a later
 
 Requires PostgreSQL (asyncpg backend). For stream tables the same method is also
 available on `SampleMixin` / `BaseSample`, which delegates to this
-implementation — see [Live Streams](live-streams.md#ingestion--copy).
+implementation — see [Time-Series Models](time-series.md#ingestion--copy).
 
 ## BaseModel
 
@@ -771,7 +771,7 @@ def walk(tree: NodeTree[Category], level: int = 0) -> None:
 Pk-free mixin behind `BaseSample` for TimescaleDB stream tables. The full
 surface — hypertable DDL (`setup()`), COPY ingestion (`bulk_insert()`) and the
 query helpers (`latest_per_stream()`, `time_series()`, `in_range()`) — lives in
-[Live Streams](live-streams.md); the four ergonomic classmethods below cover
+[Time-Series Models](time-series.md); the four ergonomic classmethods below cover
 the common single-row / single-stream cases.
 
 ### Methods

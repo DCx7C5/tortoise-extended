@@ -87,7 +87,7 @@ and Tortoise reads those registrations when it initializes. Importing after `Tor
   auth with argon2id hashing), `NodeMixin` / `BaseNode` (pk-free adjacency list + UUID7 identity),
   `BaseGraphEdgeModel` / `BaseHierarchyModel`, `BaseCacheableModel`, `SampleMixin` / `BaseSample`
   (TimescaleDB streams), `BaseUnifiedNode` (integer `parent_id` + UUID7 `uid`),
-  `BaseSoftDeleteNode` (subtree soft delete), `BaseLiveStreamModel` (live stream base subclassing
+  `BaseSoftDeleteNode` (subtree soft delete), `BaseTimeSeriesModel` (time-series base subclassing
   `BaseSample`); `BaseGraphNodeModel` is a deprecated alias of `BaseNode`
 - **`LTreeField` + ltree filters** — PostgreSQL `ltree` hierarchical column type
 - **TimescaleDB** — hypertable/compression/retention/continuous-aggregate managers, `BaseSample`, migration operations
@@ -126,7 +126,7 @@ src/tortoise_extended/
 │   ├── cacheable_model.py     # BaseCacheableModel (model-level Redis caching)
 │   ├── cached_mixin.py        # CachedFieldsMixin (write-through/delete for cache fields)
 │   ├── sample.py              # SampleMixin + BaseSample (TimescaleDB streams)
-│   └── live_stream.py         # BaseLiveStreamModel (live stream base, subclass of BaseSample)
+│   └── time_series.py         # BaseTimeSeriesModel (time-series base, subclass of BaseSample)
 ├── fields/
 │   ├── char.py            # CharField (TEXT column, Python-side length validation)
 │   ├── char_enum.py       # CharEnumField (TEXT enum column, Python-side length validation)
@@ -515,7 +515,7 @@ parameterized builders/helpers instead of hand-written SQL:
 | Capability | QuerySet support | tortoise-extended |
 |---|---|---|
 | Recursive CTEs (`WITH RECURSIVE`) | none | `RecursiveCTE` builder + `GraphTraversal`/`pathfinding` |
-| `DISTINCT ON` | none | `BaseLiveStreamModel.latest_per_stream` |
+| `DISTINCT ON` | none | `BaseTimeSeriesModel.latest_per_stream` |
 | `UNION` subqueries | none | recursive steps in `RecursiveCTE` + traversal queries |
 | `ts_rank_cd` ranking | none | `HybridSearch` weighted scoring |
 | `ARRAY[]` literals | none | `pathfinding` path aggregation |

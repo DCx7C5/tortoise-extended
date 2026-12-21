@@ -21,11 +21,11 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
   `lifecycle.EXTENSIONS` (between `pg_trgm` and `uuid-ossp`), so `CitextField` works on a
   fresh database without a separate `CREATE EXTENSION`. The list now has seven names.
 - **Breaking:** `BaseEventStreamModel` is removed and replaced by
-  `BaseLiveStreamModel`, a live (non-deprecated) subclass of `BaseSample` with
-  identical behaviour — subclassing no longer emits a `DeprecationWarning`. The
-  module moves `models/event_stream.py` → `models/live_stream.py`, and the docs
-  page `docs/api/event-streams.md` → `docs/api/live-streams.md`. Import
-  `BaseLiveStreamModel` (or `BaseSample`) instead of `BaseEventStreamModel`.
+  `BaseTimeSeriesModel`, a non-deprecated time-series subclass of `BaseSample`
+  with identical behaviour — subclassing no longer emits a `DeprecationWarning`.
+  The module moves `models/event_stream.py` → `models/time_series.py`, and the
+  docs page `docs/api/event-streams.md` → `docs/api/time-series.md`. Import
+  `BaseTimeSeriesModel` (or `BaseSample`) instead of `BaseEventStreamModel`.
 
 ## [0.3.0] - 2026-12-03
 

@@ -1,6 +1,6 @@
-# Live Streams (TimescaleDB)
+# Time-Series Models (TimescaleDB)
 
-`BaseLiveStreamModel` (a live subclass of `BaseSample`) turns any Tortoise model into a multi-stream
+`BaseTimeSeriesModel` (a time-series subclass of `BaseSample`) turns any Tortoise model into a
 time-series table: hypertable + optional stream dimension, a composite
 `(stream, time DESC)` index, compression/retention policies, COPY-based
 bulk ingestion, and typed ORM-style query helpers that wrap the raw SQL
@@ -11,8 +11,8 @@ Requires PostgreSQL + TimescaleDB.
 ## Quick Reference
 
 ```python
-from tortoise_extended import BaseLiveStreamModel, BaseSample, TimeBucketRow
-# BaseLiveStreamModel is a live subclass of BaseSample (same behaviour)
+from tortoise_extended import BaseTimeSeriesModel, BaseSample, TimeBucketRow
+# BaseTimeSeriesModel is a time-series subclass of BaseSample (same behaviour)
 ```
 
 ## Model
@@ -20,10 +20,10 @@ from tortoise_extended import BaseLiveStreamModel, BaseSample, TimeBucketRow
 ```python
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise import fields
-from tortoise_extended import BaseLiveStreamModel
+from tortoise_extended import BaseTimeSeriesModel
 
 
-class Event(BaseLiveStreamModel):
+class Event(BaseTimeSeriesModel):
     created_at = fields.DatetimeField(use_tz=True)
     stream_id = fields.IntField()
     value = fields.FloatField()
@@ -33,7 +33,7 @@ class Event(BaseLiveStreamModel):
         table = "events"
 ```
 
-`BaseLiveStreamModel` subclasses `BaseSample`, which extends `BaseModel` (the
+`BaseTimeSeriesModel` subclasses `BaseSample`, which extends `BaseModel` (the
 BigInt `id` is inherited); subclass it and add your own columns. `BaseSample`
 remains the identity base and `SampleMixin` the pk-free alternative.
 Configuration is class-level:

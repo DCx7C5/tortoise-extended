@@ -108,8 +108,8 @@ Results (list[dict])
 | `models/graph_edge.py` | Graph edges | Typed/weighted edge base class |
 | `models/hierarchy_model.py` | ltree trees | `BaseHierarchyModel` for ltree models |
 | `models/cacheable_model.py` | Redis row caching | `BaseCacheableModel` |
-| `models/sample.py` | Live streams | `SampleMixin` + `BaseSample` (COPY ingestion, rollups) |
-| `models/live_stream.py` | Live streams | `BaseLiveStreamModel`, live subclass of `BaseSample` |
+| `models/sample.py` | Time-series base | `SampleMixin` + `BaseSample` (COPY ingestion, rollups) |
+| `models/time_series.py` | Time-series base | `BaseTimeSeriesModel`, subclass of `BaseSample` |
 | `timescale/hypertable.py` | Hypertable manager | Create/drop/list hypertables |
 | `timescale/compression.py` | Compression manager | Chunk compression policies |
 | `timescale/retention.py` | Retention policies | Auto-delete old chunks |
