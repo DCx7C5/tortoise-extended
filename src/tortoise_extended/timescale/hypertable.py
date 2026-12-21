@@ -18,6 +18,7 @@ Usage (illustrative; needs async context + configured DB)::
     is_hypertable = await HypertableManager.is_hypertable("events")
 """
 
+import json
 from collections.abc import Sequence
 from typing import cast
 
@@ -28,6 +29,7 @@ from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise_extended._quote import quote_ident, quote_literal
 from tortoise_extended._types import RowMapping, RowValue
 from tortoise_extended.exceptions import TimescaleError
+from tortoise_extended.timescale.jobs import JobsManager
 
 
 class HypertableInfo(msgspec.Struct):
@@ -276,20 +278,11 @@ class HypertableManager:
         # exists. Delete them first; a plain table or a policy-less hypertable
         # matches no rows, so this stays a no-op for them.
         schema, bare = _split_schema_name(table_name)
-        job_filter = f"hypertable_name = {quote_literal(_unquote_ident(bare))}"
-        if schema is not None:
-            job_filter += (
-                f" AND hypertable_schema = {quote_literal(_unquote_ident(schema))}"
-            )
-
-        try:
-            _ = await conn.execute_query(
-                "SELECT delete_job(job_id) "
-                f"FROM timescaledb_information.jobs WHERE {job_filter}"
-            )
-        except Exception as exc:
-            msg = f"Failed to remove policy jobs for hypertable {table_name!r}: {exc}"
-            raise TimescaleError(msg) from exc
+        await JobsManager.delete_jobs_for_hypertable(
+            _unquote_ident(bare),
+            hypertable_schema=(_unquote_ident(schema) if schema is not None else None),
+            using_db=conn,
+        )
 
         sql = f"""
             DROP TABLE
@@ -570,3 +563,414 @@ class HypertableManager:
         )
 
         return [cast(str, row[0]) for row in rows]
+
+    @staticmethod
+    async def move_chunk(
+        chunk_name: str,
+        destination_tablespace: str,
+        index_destination_tablespace: str | None = None,
+        reorder_index: str | None = None,
+        verbose: bool = False,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        """Move a chunk to another tablespace.
+
+        Calls ``move_chunk()`` (a function — ``SELECT``). The chunk stays part
+        of its hypertable; TimescaleDB moves the data files and (optionally)
+        reorders a chosen index.
+
+        Args:
+            chunk_name: Name of the chunk (may be schema-qualified).
+            destination_tablespace: Tablespace for the chunk's data.
+            index_destination_tablespace: Tablespace for the chunk's indexes;
+                defaults to ``destination_tablespace`` — TimescaleDB rejects a
+                move with no index tablespace.
+            reorder_index: Index to clamp/reorder during the move, or ``None``.
+            verbose: Emit per-step notices from the server.
+            using_db: Database connection to use (default: 'default')
+
+        Raises:
+            TimescaleError: If the chunk cannot be moved.
+
+        Example (illustrative; needs async context + configured DB)::
+
+            await HypertableManager.move_chunk(
+                "_timescaledb_internal._hyper_1_1_chunk",
+                destination_tablespace="fast_ssd",
+            )
+        """
+        conn = using_db or connections.get("default")
+
+        args = [
+            f"chunk => {quote_literal(chunk_name)}::regclass",
+            f"destination_tablespace => {quote_literal(destination_tablespace)}",
+            "index_destination_tablespace => "
+            f"{quote_literal(index_destination_tablespace or destination_tablespace)}",
+        ]
+        if reorder_index is not None:
+            args.append(f"reorder_index => {quote_literal(reorder_index)}::regclass")
+        if verbose:
+            args.append("verbose => true")
+
+        sql = f"SELECT move_chunk({', '.join(args)})"
+
+        try:
+            _ = await conn.execute_query(sql)
+        except Exception as exc:
+            msg = f"Failed to move chunk {chunk_name!r}: {exc}"
+            raise TimescaleError(msg) from exc
+
+    @staticmethod
+    async def reorder_chunk(
+        chunk_name: str,
+        index_name: str | None = None,
+        verbose: bool = False,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        """Clamp (reorder) a chunk's tuples by an index.
+
+        Calls ``reorder_chunk()`` (a function — ``SELECT``) to rewrite the
+        chunk so ``index_name`` lookups read sequentially.
+
+        Args:
+            chunk_name: Name of the chunk (may be schema-qualified).
+            index_name: Index to reorder by, or ``None`` for the chunk's
+                primary key.
+            verbose: Emit per-step notices from the server.
+            using_db: Database connection to use (default: 'default')
+
+        Raises:
+            TimescaleError: If the chunk cannot be reordered.
+
+        Example (illustrative; needs async context + configured DB)::
+
+            await HypertableManager.reorder_chunk(
+                "_timescaledb_internal._hyper_1_1_chunk",
+            )
+        """
+        conn = using_db or connections.get("default")
+
+        args = [f"chunk => {quote_literal(chunk_name)}::regclass"]
+        if index_name is not None:
+            args.append(f"index => {quote_literal(index_name)}::regclass")
+        if verbose:
+            args.append("verbose => true")
+
+        sql = f"SELECT reorder_chunk({', '.join(args)})"
+
+        try:
+            _ = await conn.execute_query(sql)
+        except Exception as exc:
+            msg = f"Failed to reorder chunk {chunk_name!r}: {exc}"
+            raise TimescaleError(msg) from exc
+
+    @staticmethod
+    async def merge_chunks(
+        chunk1_name: str,
+        chunk2_name: str,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        """Merge two adjacent chunks into one.
+
+        Calls ``merge_chunks()`` (a procedure — ``CALL``). The chunks must be
+        adjacent (contiguous time ranges) and belong to the same hypertable.
+
+        Args:
+            chunk1_name: Name of the first chunk to merge.
+            chunk2_name: Name of the second chunk to merge.
+            using_db: Database connection to use (default: 'default')
+
+        Raises:
+            TimescaleError: If the chunks cannot be merged.
+
+        Example (illustrative; needs async context + configured DB)::
+
+            await HypertableManager.merge_chunks(
+                "_timescaledb_internal._hyper_1_1_chunk",
+                "_timescaledb_internal._hyper_1_2_chunk",
+            )
+        """
+        conn = using_db or connections.get("default")
+
+        sql = (
+            "CALL merge_chunks("
+            f"chunk1 => {quote_literal(chunk1_name)}::regclass, "
+            f"chunk2 => {quote_literal(chunk2_name)}::regclass"
+            ")"
+        )
+
+        try:
+            _ = await conn.execute_query(sql)
+        except Exception as exc:
+            msg = f"Failed to merge chunks {chunk1_name!r} and {chunk2_name!r}: {exc}"
+            raise TimescaleError(msg) from exc
+
+    @staticmethod
+    async def split_chunk(
+        chunk_name: str,
+        split_at: str,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        """Split a chunk at a point in time.
+
+        Calls ``split_chunk()`` (a procedure — ``CALL``). Exactly one range
+        dimension must be time-typed; ``split_at`` is passed as a
+        ``timestamptz`` literal.
+
+        Args:
+            chunk_name: Name of the chunk to split.
+            split_at: Timestamp to split the chunk at (e.g.
+                ``"2024-01-15 00:00:00+00"``).
+            using_db: Database connection to use (default: 'default')
+
+        Raises:
+            TimescaleError: If the chunk cannot be split.
+
+        Example (illustrative; needs async context + configured DB)::
+
+            await HypertableManager.split_chunk(
+                "_timescaledb_internal._hyper_1_1_chunk",
+                split_at="2024-01-15 00:00:00+00",
+            )
+        """
+        conn = using_db or connections.get("default")
+
+        sql = (
+            "CALL split_chunk("
+            f"chunk => {quote_literal(chunk_name)}::regclass, "
+            f"split_at => TIMESTAMPTZ {quote_literal(split_at)}"
+            ")"
+        )
+
+        try:
+            _ = await conn.execute_query(sql)
+        except Exception as exc:
+            msg = f"Failed to split chunk {chunk_name!r}: {exc}"
+            raise TimescaleError(msg) from exc
+
+    @staticmethod
+    async def attach_chunk(
+        table_name: str,
+        chunk_name: str,
+        slices: dict[str, list[str | int | float]],
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        """Attach an existing table or detached chunk to a hypertable.
+
+        Calls ``attach_chunk()`` (a procedure — ``CALL``).
+
+        Args:
+            table_name: Name of the target hypertable.
+            chunk_name: Name of the chunk (table) to attach.
+            slices: Required ``{dimension_column: [range_start, range_end]}``
+                map for the slice the chunk occupies (e.g.
+                ``{"created_at": ["2024-01-01", "2024-01-02"]}``; timestamp
+                bounds ISO-8601 strings or microseconds since the Unix epoch).
+                TimescaleDB rejects an empty/NULL slices argument and an
+                overlapping slice.
+            using_db: Database connection to use (default: 'default')
+
+        Raises:
+            TimescaleError: If the chunk cannot be attached.
+
+        Example (illustrative; needs async context + configured DB)::
+
+            await HypertableManager.attach_chunk(
+                "events",
+                "_timescaledb_internal._hyper_1_9_chunk",
+                {"created_at": ["2024-01-01", "2024-01-02"]},
+            )
+        """
+        conn = using_db or connections.get("default")
+
+        slices_sql = f"{quote_literal(json.dumps(slices, sort_keys=True))}::jsonb"
+        sql = (
+            "CALL attach_chunk("
+            f"hypertable => {quote_literal(table_name)}::regclass, "
+            f"chunk => {quote_literal(chunk_name)}::regclass, "
+            f"slices => {slices_sql}"
+            ")"
+        )
+
+        try:
+            _ = await conn.execute_query(sql)
+        except Exception as exc:
+            msg = (
+                f"Failed to attach chunk {chunk_name!r} to hypertable "
+                f"{table_name!r}: {exc}"
+            )
+            raise TimescaleError(msg) from exc
+
+    @staticmethod
+    async def detach_chunk(
+        chunk_name: str,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        """Detach a chunk from its hypertable.
+
+        Calls ``detach_chunk()`` (a procedure — ``CALL``). The chunk leaves the
+        hypertable; it is not dropped by this call.
+
+        Args:
+            chunk_name: Name of the chunk to detach.
+            using_db: Database connection to use (default: 'default')
+
+        Raises:
+            TimescaleError: If the chunk cannot be detached.
+
+        Example (illustrative; needs async context + configured DB)::
+
+            await HypertableManager.detach_chunk(
+                "_timescaledb_internal._hyper_1_1_chunk",
+            )
+        """
+        conn = using_db or connections.get("default")
+
+        sql = f"CALL detach_chunk(chunk => {quote_literal(chunk_name)}::regclass)"
+
+        try:
+            _ = await conn.execute_query(sql)
+        except Exception as exc:
+            msg = f"Failed to detach chunk {chunk_name!r}: {exc}"
+            raise TimescaleError(msg) from exc
+
+    @staticmethod
+    async def set_chunk_time_interval(
+        table_name: str,
+        chunk_time_interval: str | int,
+        dimension_name: str | None = None,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        """Change a hypertable's chunk time interval.
+
+        Calls ``set_chunk_time_interval()`` (a function — ``SELECT``). A
+        ``str`` is emitted as an ``INTERVAL`` literal for time-typed dimension
+        columns (e.g. ``"1 day"``); an ``int`` is emitted as an integer literal
+        for integer time columns (e.g. ``86400000000``). Existing chunks keep
+        their range; new chunks use the new interval.
+
+        Args:
+            table_name: Name of the hypertable.
+            chunk_time_interval: New interval — a PostgreSQL interval string
+                (e.g. ``"1 day"``) for time columns, or an integer for
+                integer-typed time columns.
+            dimension_name: Range dimension to change, or ``None`` for the
+                default time dimension.
+            using_db: Database connection to use (default: 'default')
+
+        Raises:
+            TimescaleError: If the interval cannot be changed.
+
+        Example (illustrative; needs async context + configured DB)::
+
+            await HypertableManager.set_chunk_time_interval("events", "1 day")
+        """
+        conn = using_db or connections.get("default")
+
+        if isinstance(chunk_time_interval, str):
+            interval_sql = f"INTERVAL {quote_literal(chunk_time_interval)}"
+        else:
+            interval_sql = str(int(chunk_time_interval))
+        args = [
+            f"hypertable => {quote_literal(table_name)}::regclass",
+            f"chunk_time_interval => {interval_sql}",
+        ]
+        if dimension_name is not None:
+            args.append(f"dimension_name => {quote_literal(dimension_name)}")
+
+        sql = f"SELECT set_chunk_time_interval({', '.join(args)})"
+
+        try:
+            _ = await conn.execute_query(sql)
+        except Exception as exc:
+            msg = f"Failed to set chunk time interval on {table_name!r}: {exc}"
+            raise TimescaleError(msg) from exc
+
+    @staticmethod
+    async def set_number_partitions(
+        table_name: str,
+        number_partitions: int,
+        dimension_name: str | None = None,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        """Change the number of partitions for a hash (space) dimension.
+
+        Calls ``set_number_partitions()`` (a function — ``SELECT``). Existing
+        chunks keep their partitions; newly created chunks use the new count.
+
+        Args:
+            table_name: Name of the hypertable.
+            number_partitions: New partition count.
+            dimension_name: Space dimension to change, or ``None`` for the
+                default space dimension.
+            using_db: Database connection to use (default: 'default')
+
+        Raises:
+            TimescaleError: If the partition count cannot be changed.
+
+        Example (illustrative; needs async context + configured DB)::
+
+            await HypertableManager.set_number_partitions(
+                "events", 8, dimension_name="tenant_id"
+            )
+        """
+        conn = using_db or connections.get("default")
+
+        args = [
+            f"hypertable => {quote_literal(table_name)}::regclass",
+            f"number_partitions => {int(number_partitions)}",
+        ]
+        if dimension_name is not None:
+            args.append(f"dimension_name => {quote_literal(dimension_name)}")
+
+        sql = f"SELECT set_number_partitions({', '.join(args)})"
+
+        try:
+            _ = await conn.execute_query(sql)
+        except Exception as exc:
+            msg = f"Failed to set number of partitions on {table_name!r}: {exc}"
+            raise TimescaleError(msg) from exc
+
+    @staticmethod
+    async def set_integer_now_func(
+        table_name: str,
+        integer_now_func: str,
+        replace_if_exists: bool = False,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> None:
+        """Set the ``now()`` function for a hypertable with an integer time column.
+
+        Calls ``set_integer_now_func()`` (a function — ``SELECT``). The
+        function must be schema-qualified or unique and take no arguments,
+        returning the integer time type of the hypertable.
+
+        Args:
+            table_name: Name of the hypertable.
+            integer_now_func: Name of a no-argument function returning the
+                current integer time value (e.g. ``"public.unix_now"``).
+            replace_if_exists: Replace an already-configured function instead
+                of raising.
+            using_db: Database connection to use (default: 'default')
+
+        Raises:
+            TimescaleError: If the function cannot be set.
+
+        Example (illustrative; needs async context + configured DB)::
+
+            await HypertableManager.set_integer_now_func("events", "public.unix_now")
+        """
+        conn = using_db or connections.get("default")
+
+        sql = (
+            "SELECT set_integer_now_func("
+            f"hypertable => {quote_literal(table_name)}::regclass, "
+            f"integer_now_func => {quote_literal(integer_now_func)}::regproc, "
+            f"replace_if_exists => {str(replace_if_exists).lower()}"
+            ")"
+        )
+
+        try:
+            _ = await conn.execute_query(sql)
+        except Exception as exc:
+            msg = f"Failed to set integer now function on {table_name!r}: {exc}"
+            raise TimescaleError(msg) from exc

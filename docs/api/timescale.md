@@ -1,6 +1,7 @@
 # TimescaleDB
 
-Managers for TimescaleDB hypertables, compression, retention, and continuous aggregates.
+Managers for TimescaleDB hypertables, chunks, compression, retention, continuous aggregates and
+background jobs.
 
 ## Import
 
@@ -10,6 +11,7 @@ from tortoise_extended.timescale import (
     CompressionManager,
     RetentionPolicy,
     ContinuousAggregateManager,
+    JobsManager,
 )
 ```
 
@@ -27,6 +29,15 @@ Convert regular tables to TimescaleDB hypertables.
 | `list_hypertables(extension_schema?)` | List all hypertables |
 | `add_dimension(table, column, chunk_time_interval?, number_partitions?)` | Add partitioning dimension |
 | `show_chunks(table, start_time?, end_time?)` | List chunks for a hypertable |
+| `move_chunk(chunk, destination_tablespace, index_destination_tablespace?, reorder_index?, verbose?)` | Move a chunk to another tablespace |
+| `reorder_chunk(chunk, index?, verbose?)` | Clamp (reorder) a chunk by an index |
+| `merge_chunks(chunk1, chunk2)` | Merge two adjacent chunks |
+| `split_chunk(chunk, split_at)` | Split a chunk at a timestamp |
+| `attach_chunk(table, chunk, slices)` | Attach an existing/detached chunk (requires `{column: [start, end]}` slices) |
+| `detach_chunk(chunk)` | Detach a chunk from its hypertable |
+| `set_chunk_time_interval(table, chunk_time_interval, dimension_name?)` | Change chunk time interval (`"1 day"` interval string or integer for integer time columns) |
+| `set_number_partitions(table, number_partitions, dimension_name?)` | Change a space dimension's partition count |
+| `set_integer_now_func(table, integer_now_func, replace_if_exists?)` | Set `now()` for an integer time column |
 
 ```python
 await HypertableManager.create_hypertable(
@@ -64,6 +75,26 @@ not covered. Pass ``validate_time_column=False`` to skip the pre-check (e.g.
 for unusual schemas the introspection can't model, or to avoid the extra
 introspection query). If the introspection itself fails, it is ignored and
 the hypertable is still attempted.
+
+**Chunk operations and settings.** `move_chunk`, `reorder_chunk`, `merge_chunks`,
+`split_chunk`, `attach_chunk` and `detach_chunk` manage individual chunks; `split_chunk` and
+the settings helpers only apply where TimescaleDB supports them (`split_chunk` needs a
+single-dimension hypertable, `attach_chunk` needs explicit `slices` such as
+`{"created_at": ["2024-01-01", "2024-01-02"]}`). `set_chunk_time_interval` takes an interval
+string for time columns or an `int` for integer time columns;
+`set_integer_now_func` takes a schema-qualified, no-argument `STABLE` function returning the
+integer time type. Statement forms follow the installed TimescaleDB catalog (measured on
+2.32.2): `move_chunk`, `reorder_chunk` and the three settings are functions (`SELECT`);
+`merge_chunks`, `split_chunk`, `attach_chunk` and `detach_chunk` are procedures (`CALL`).
+
+```python
+chunks = await HypertableManager.show_chunks("events")
+await HypertableManager.detach_chunk(chunks[-1])
+await HypertableManager.attach_chunk(
+    "events", chunks[-1], {"created_at": ["2024-01-01", "2024-01-02"]}
+)
+await HypertableManager.set_chunk_time_interval("events", "1 day")
+```
 
 ---
 
@@ -117,6 +148,46 @@ policies = await RetentionPolicy.list_policies()
 for policy in policies:
     print(f"{policy.table_name}: keep {policy.drop_after}")
 ```
+
+---
+
+## JobsManager
+
+Register, inspect, alter and run TimescaleDB background jobs (user-defined actions) stored in
+`timescaledb_information.jobs`. A job points at a procedure with the signature
+`(job_id integer, config jsonb)`.
+
+| Method | Description |
+|--------|-------------|
+| `add_job(procedure, schedule_interval, config?, initial_start?, scheduled?, fixed_schedule?, timezone?, job_name?)` | Register a job, returns `job_id` (`SELECT add_job(...)`) |
+| `alter_job(job_id, schedule_interval?, max_runtime?, max_retries?, retry_period?, scheduled?, config?, next_start?, if_exists?, fixed_schedule?, initial_start?, timezone?, job_name?)` | Change schedule/limits/config (`SELECT alter_job(...)`) |
+| `delete_job(job_id)` | Delete a job (`SELECT delete_job(...)`) |
+| `run_job(job_id)` | Run a job once immediately (`CALL run_job(...)`) |
+| `list_jobs(proc_name?, hypertable_schema?, hypertable_name?, scheduled?)` | List jobs as `JobInfo` structs ordered by `job_id` |
+| `delete_jobs_for_hypertable(hypertable_name, hypertable_schema?)` | Delete every job targeting a hypertable (used by `drop_hypertable`) |
+
+`JobInfo` carries `job_id`, `application_name`, `schedule_interval`, `max_runtime`,
+`max_retries`, `retry_period`, `proc_schema`, `proc_name`, `owner`, `scheduled`,
+`fixed_schedule`, `config` (dict), `next_start`, `initial_start`, `hypertable_schema`,
+`hypertable_name`, `check_schema` and `check_name`. Interval and timestamp columns are
+PostgreSQL text renderings (e.g. `"1 day"`, `"2026-01-01 00:00:00+00"`).
+
+```python
+from tortoise_extended.timescale import JobsManager
+
+job_id = await JobsManager.add_job(
+    "my_schema.my_procedure",
+    schedule_interval="1 hour",
+    config={"batch_size": 100},
+)
+jobs = await JobsManager.list_jobs(proc_name="my_procedure")
+await JobsManager.alter_job(job_id, schedule_interval="30 minutes")
+await JobsManager.run_job(job_id)
+await JobsManager.delete_job(job_id)
+```
+
+`JobsManager`, `JobInfo` are also re-exported from the package root
+(`from tortoise_extended import JobsManager, JobInfo`).
 
 ---
 
@@ -197,4 +268,4 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 - All managers use `connections.get("default")` — ensure Tortoise ORM is initialized
 - Hypertable conversion requires an empty table or `migrate_data=True`
 - Continuous aggregate queries must use `time_bucket()` function
-- Use `migrations/operations.py` for Aerich migration integration
+- Use `migrations/operations.py` for Aerich migration integration. `JobsManager` and `JobInfo` are exported from the package root as well.

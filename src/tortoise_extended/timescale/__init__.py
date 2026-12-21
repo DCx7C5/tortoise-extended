@@ -5,6 +5,7 @@ Provides:
 - CompressionManager: Enable and manage compression
 - RetentionPolicy: Automatic data retention
 - ContinuousAggregateManager: Manage continuous aggregates
+- JobsManager: Register, inspect, alter and run background jobs
 - Aggregate / TimeBucketRow: typed helpers for the time-series model (see
   ``timescale.stream``)
 
@@ -19,6 +20,7 @@ Usage (illustrative; needs async context + configured DB)::
         CompressionManager,
         RetentionPolicy,
         ContinuousAggregateManager,
+        JobsManager,
     )
 
     # Convert table to hypertable
@@ -52,6 +54,7 @@ from tortoise_extended.timescale.continuous_aggregate import (
     ContinuousAggregateManager,
 )
 from tortoise_extended.timescale.hypertable import HypertableInfo, HypertableManager
+from tortoise_extended.timescale.jobs import JobInfo, JobsManager
 from tortoise_extended.timescale.retention import RetentionPolicy, RetentionPolicyInfo
 from tortoise_extended.timescale.stream import Aggregate, TimeBucketRow
 
@@ -63,6 +66,8 @@ __all__ = [
     "ContinuousAggregateManager",
     "HypertableInfo",
     "HypertableManager",
+    "JobInfo",
+    "JobsManager",
     "RetentionPolicy",
     "RetentionPolicyInfo",
     "TimeBucketRow",
