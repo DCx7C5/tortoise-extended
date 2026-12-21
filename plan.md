@@ -146,7 +146,7 @@
   *`done`.*
 - **`BaseCacheableModel`**, **`BaseEventStreamModel`** — already mentioned in
   the plan; confirmed shipped. *`done`.* (§P renamed the stream base to
-  `BaseLiveStreamModel`, §R to `BaseTimeSeriesModel` — §R pending, rows 4203–4208.)
+  `BaseLiveStreamModel`, §R to `BaseTimeSeriesModel` — shipped 2026-12-21, §R Status below.)
 
 ### Tier 5 — pgcrypto (encrypted storage + query helpers) — `done`
 > **Landing (2026-09-02):** the pgcrypto query-expression helpers shipped.
@@ -2464,6 +2464,18 @@ parallel only where their file cells are disjoint):
 - plan.md matches the old name only in rename-narration notes: `plan.md:149`, `:1151`, §P, §R.
 - CLI gate clean (ruff format/check, basedpyright, pytest).
 
+
+**Status (2026-12-21):** done — RENAMETS-CODE `26bd3f6`, RENAMETS-TESTS `87b8994`, RENAMETS-DOCS
+`7cc3617` (page rename landed in `148cb73`), RENAMETS-PLAN this edit. Gate measured: `uv run ruff
+format --check src tests` 157 files already formatted, `uv run ruff check src tests` All checks
+passed, `uv run basedpyright` 0 errors / 0 warnings / 0 notes, `uv run pytest tests/ -q` 2217
+passed / 35 skipped (Redis live tests skipped without `REDIS_PASSWORD`; PG `postgres-ext` up).
+Greps: `grep -rni "live[ -]stream|live_stream"` over `src/ tests/ docs/ README.md AGENTS.md
+CHANGELOG.md` = 0; the only remaining `BaseLiveStreamModel` hits are the intentional negative
+assertion sites in `tests/test_exports.py:119,124-127` (`TestTimeSeriesRename`). `plan.md` keeps
+old names only in rename-narration notes (`:149`, `:1151`, §P, §R). RENAMETS-SKILL (row `4207`)
+stays a `css-factory-sub` follow-up after row `4201` settles.
+
 ---
 
 ## S. README restructure + GitHub-rendered docs index (2026-12-21)
@@ -2496,3 +2508,17 @@ what" table; every trimmed section has a working pointer; `docs/README.md` rende
 no unique README content lost (mapping in `READMES-MIGRATE` completion note); every relative
 markdown link resolves — checked with a shell loop: for each `f` in `README.md docs/**/*.md`, every
 `](target.md)` (strip `#anchor`) resolves relative to `dirname "$f"`.
+
+**Status (2026-12-21):** done — READMES-MIGRATE `9d27091` (mapping: README-unique content moved to
+`docs/api/graph.md` Notes Meta.indexes/`NotImplementedError` paragraph, `docs/architecture/
+design-decisions.md` raw-SQL capability table incl. `DISTINCT ON → BaseTimeSeriesModel.
+latest_per_stream`, `docs/architecture/overview.md` module table completed for every README-tree
+module, new `docs/guides/development.md`; the api pages already carried every README example /
+parameter), READMES-DOCS-INDEX `d0e2fce` (`docs/index.md` → `docs/README.md`, TOC entry for
+`guides/development.md`), READMES-README `464d467` (`README.md` 126 lines ≤ 160: grouped feature
+list first, "When to use what" table with one row per field / model base / index / feature + LLM
+Reference pointer, quick start, import-order section, dev/docs pointers, MIT), READMES-PLAN this
+edit. Verification: 150 relative markdown links across `README.md` + `docs/**/*.md` all resolve;
+`wc -l README.md` = 126; `docs/README.md` 54 lines; grep `live[ -]stream|BaseLiveStreamModel|
+live-streams|live_stream` over README/docs/src/AGENTS/CHANGELOG = 0 (tests: negative assertions
+only). New page created: `docs/guides/development.md`.
