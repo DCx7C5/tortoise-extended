@@ -2438,20 +2438,39 @@ pytest tests/ -q` with the Docker PostgreSQL stack `postgres-ext` up on 127.0.0.
   `PathField`/`LTreeField`/vector excluded). Verified: ruff format/check clean (166 files),
   basedpyright 0/0/0, `test_exports.py` 307 passed, live probe: all 9 filters, `similarity`/
   `show_trgm` annotate, `gin_trgm_ops` DDL, exclusions.
-- Q.4.5 `TIMESCALE-CODE` (4228) code **committed** by the sibling planner session —
-  `0f1f543` (`timescale/jobs.py` with `JobsManager`/`JobInfo`, `timescale/hypertable.py` chunk
-  ops + settings, `timescale/__init__.py`, `docs/api/timescale.md`) plus this session's follow-up
-  `a3eb117` (root `__init__` `JobInfo`/`JobsManager` exports, README, AGENTS, `docs/api/index.md`,
-  CHANGELOG). `TIMESCALE-TESTS` (4229) claimed by the sibling session (in_progress).
-- In flight 2026-12-21: `TRIGRAM-TESTS` (4225) dispatched to `css-tester-sub`
-  (`ses_d675089afffe8lxYtKgd2NS5Q5`); `LTREE-CODE` (4226) dispatched to `css-developer-sub`
-  (`ses_d675089aeffex5B28VlbCUU610`). Queued: `LTREE-TESTS` (4227).
-- **Assumption standing (Q.3.3):** the invalid ltree `?@>` / `?<@` filters (`__ancestor_match`,
-  `__descendant_match`) are removed in LTREE-CODE (recorded assumption; the batched question was
-  never deliverable — question tool aborted). User may override before LTREE-CODE lands.
-- Note: another primary planner session works the same §Q list (shared `todo` owner session); it
-  landed the TIMESCALE-CODE slice while this session landed PGVEC/TRIGRAM. Stage explicit paths
-  and re-check `git status` before every commit.
+- Q.4.5 `TIMESCALE-CODE` (4228) **done** — sibling planner session committed the code
+  (`0f1f543`: `timescale/jobs.py` with `JobsManager`/`JobInfo`, `timescale/hypertable.py` chunk
+  ops + settings, `timescale/__init__.py`, `docs/api/timescale.md`) and this session the shared
+  remainder (`a3eb117`: root `__init__` `JobInfo`/`JobsManager` exports, README, AGENTS,
+  `docs/api/index.md`, CHANGELOG). `TIMESCALE-TESTS` (4229) **done** — sibling commit `087d354`:
+  `tests/test_timescale_jobs.py`.
+- Q.4.3 `TRIGRAM-TESTS` (4225) **done** — commit `6591282`: `tests/test_trigram_filters.py`
+  (158 passed live against `postgres-ext`: filter map on text-backed fields only, 4 boolean ops
+  incl. GUC threshold, 5 distance ops plain + `[pattern, threshold]`, compound rejection,
+  parameterized patterns, annotations, `TrigramIndex` gin/gist DDL + invalid method +
+  deconstruct). ruff format/check clean, basedpyright 0/0/0.
+- Q.4.4 `LTREE-CODE` (4226) **done** — commit `7979828`: `expressions/ltree_filters.py` adds
+  `__strict_ancestor_of` (`^@>`), `__strict_descendant_of` (`^<@`), `__strict_match` (`^~`),
+  `__ltxtquery_match` (`@`, separate `_ltxtquery_encoder` from the lquery encoder) and REMOVES
+  the invalid `__ancestor_match` / `__descendant_match` (`?@>` / `?<@`) criteria, comparators
+  and filter functions; NEW `expressions/ltree_functions.py` builders `nlevel`, `subltree`,
+  `subpath`, `lca` (2–8 paths, `ValueError` outside), `ltree2text`, `text2ltree`; root +
+  expressions exports (sorted `__all__`); `indexes/ltree_index.py` docstring; docs
+  (`ltree-field.md`, `indexes.md`, `architecture/overview.md`, `index.md`, README, AGENTS,
+  CHANGELOG Added + Changed breaking). Verified: ruff format/check clean (169 files),
+  basedpyright 0/0/0, `test_exports.py` 307 passed; the only failing modules are
+  `tests/test_ltree_criterion.py` (imports removed names) and
+  `tests/test_ltree_field.py:172–173` — the `LTREE-TESTS` (4227) scope.
+- **Assumption recorded (Q.3.3):** the `?@>` / `?<@` pair was removed in `LTREE-CODE` per the
+  recorded remove-pair assumption (the batched question was never deliverable — question tool
+  aborted on server restarts); the user was flagged before and after the slice landed and may
+  still override it (rework to scalar-SQL / guard-with-error are the alternatives).
+- In flight 2026-12-21: `LTREE-TESTS` (4227) resumed on `css-tester-sub`
+  (`ses_d67429480ffeicTxbDWGt1j6jZ`) after two free-usage-limit errors.
+- **Free-usage limit:** `css-*` subagents intermittently error with "Free usage limit reached"
+  (account budget); several died mid-slice after writing their files — the planner verified
+  and committed those. Stage explicit paths and re-check `git status` before every commit
+  (another primary planner session works the same §Q list; it landed the TIMESCALE slice).
 
 Earlier planning-mode note (retained for the record): `CITEXT-EXTENSIONS` (Q.4.1) is a one-file
 mechanical source change plus docs — planner-direct; the other five are multi-file feature slices
