@@ -74,7 +74,7 @@ The full compatibility matrix (when to use each base/feature, pitfalls, import p
 No PyPI release yet — install from git and pin a release tag (add `[redis]` for caching):
 
 ```bash
-uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.3.0"
+uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.4.0"
 ```
 
 ```python

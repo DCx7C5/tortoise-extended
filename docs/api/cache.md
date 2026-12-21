@@ -19,7 +19,7 @@ The cache module provides:
 There is no PyPI release yet, so install from git with the `redis` extra:
 
 ```bash
-uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.3.0"
+uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.4.0"
 ```
 
 Or manually:

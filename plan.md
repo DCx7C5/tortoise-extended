@@ -2465,8 +2465,17 @@ pytest tests/ -q` with the Docker PostgreSQL stack `postgres-ext` up on 127.0.0.
   recorded remove-pair assumption (the batched question was never deliverable — question tool
   aborted on server restarts); the user was flagged before and after the slice landed and may
   still override it (rework to scalar-SQL / guard-with-error are the alternatives).
-- In flight 2026-12-21: `LTREE-TESTS` (4227) resumed on `css-tester-sub`
-  (`ses_d67429480ffeicTxbDWGt1j6jZ`) after two free-usage-limit errors.
+- Q.4.4 `LTREE-TESTS` (4227) **done** — commit `1b59a26`: `tests/test_ltree_criterion.py` /
+  `tests/test_ltree_field.py` updated for the `?@>`/`?<@` removal and new strict/ltxtquery
+  filters; NEW `tests/test_ltree_functions.py` (66 tests: builders, `lca` 2–8 arity, live
+  `nlevel`/`subltree`/`subpath`/`lca`/`ltree2text`/`text2ltree`, strict + ltxtquery filters,
+  parameterization). 477 passed across the four target modules.
+- **Full-suite stale tests fixed (§Q.4.2 fallout)** — commit `c95481c`: `tests/test_graph_criterion.py`
+  (Hamming/Jaccard moved off `get_vector_filters`, now asserted absent) and
+  `tests/test_registration.py` (three codec registrations: vector, halfvec, sparsevec;
+  isolation still asserted); rows 4240/4241. Umbrella 4219 completed after the full gate:
+  ruff format/check clean (170 files), basedpyright 0/0/0, `uv run pytest tests/ -q` →
+  **2701 passed, 35 skipped** (Redis AUTH skips; `REDIS_PASSWORD` unset).
 - **Free-usage limit:** `css-*` subagents intermittently error with "Free usage limit reached"
   (account budget); several died mid-slice after writing their files — the planner verified
   and committed those. Stage explicit paths and re-check `git status` before every commit
@@ -2582,3 +2591,26 @@ edit. Verification: 150 relative markdown links across `README.md` + `docs/**/*.
 `wc -l README.md` = 126; `docs/README.md` 54 lines; grep `live[ -]stream|BaseLiveStreamModel|
 live-streams|live_stream` over README/docs/src/AGENTS/CHANGELOG = 0 (tests: negative assertions
 only). New page created: `docs/guides/development.md`.
+
+---
+
+## T. Release 0.4.0 — extension coverage slices (2026-12-21)
+
+**Trigger (user, 2026-12-21):** "after EVERYTHING is DONE, bump version and push".
+
+**Decision.** Cut the accumulated `[Unreleased]` content as `0.4.0` (minor: new public API —
+`SparseVectorField` / `BitVectorField`, L1, pg_trgm slice, ltree strict/ltxtquery filters +
+builders, `JobsManager` + chunk ops/settings, `citext` extension — with two documented
+`**Breaking:**` entries: Hamming/Jaccard moved off `VectorField`, `BaseEventStreamModel` →
+`BaseTimeSeriesModel` rename, invalid ltree `?@>`/`?<@` pair removed). Same protocol as §O:
+`pyproject.toml` 0.3.0 → 0.4.0, `uv lock` (one line, 28 packages unchanged), `[Unreleased]` cut
+as `## [0.4.0] - 2026-12-21` and reopened empty, annotated tag `v0.4.0` on the release commit,
+then `git push origin main --tags`. Install pins moved from `v0.3.0` to `v0.4.0` in the seven
+places across six files (`README.md`, `docs/api/cache.md`, `docs/getting-started/installation.md`
+×3, `docs/guides/migration.md`, `docs/guides/caching.md`).
+
+**Gate (2026-12-21, working tree at the release commit).** `uv run ruff format --check src tests`
+→ **170 files already formatted** · `uv run ruff check src tests` → **All checks passed** ·
+`uv run basedpyright` → **0 errors, 0 warnings, 0 notes** · `uv run pytest tests/ -q` →
+**2701 passed, 35 skipped** (Redis live tests skip without `REDIS_PASSWORD`). Docs truth pass
+from the 0.3.0 release (§O) stands; no page quotes a test count.

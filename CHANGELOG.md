@@ -6,6 +6,8 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Added
 
 - `SparseVectorField` (pgvector `sparsevec(N)`, Python value 1-based `dict[int, float]`,
