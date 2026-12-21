@@ -2624,3 +2624,39 @@ places across six files (`README.md`, `docs/api/cache.md`, `docs/getting-started
 `uv run basedpyright` → **0 errors, 0 warnings, 0 notes** · `uv run pytest tests/ -q` →
 **2701 passed, 35 skipped** (Redis live tests skip without `REDIS_PASSWORD`). Docs truth pass
 from the 0.3.0 release (§O) stands; no page quotes a test count.
+
+---
+
+## U. "When to use / when NOT to use" coverage for every export (2026-12-21)
+
+**Trigger (user, 2026-12-21):** "look for the docs again and make sure every feature, field,
+model, mixin, WHATEVER has its section in when to use when to use not."
+
+**Audit finding.** `docs/guides/llm-reference.md` (declared the single when-to-use file) named
+only ~70 of the 176 public exports (`tortoise_extended.__all__` + subpackage `__all__`); 83
+top-level exports were absent, including `CharEnumField`, `CachedField`/`RedisPrimaryField`/
+`CachedFieldsMixin`, `SampleMixin`, `SparseVectorField`/`BitVectorField`, `HammingDistance`/
+`JaccardDistance`, `L1Distance`, `NodeTree`, `GraphVectorHit`, `TraversalNode`/`NeighborNode`,
+`JobsManager`/`JobInfo`, `TimeBucketRow`, `CreateContinuousAggregate`, serializers, and most
+exceptions. Neither file had a "Not when" column.
+
+**Changes (planner-direct `.md`, TODO row `4246`):**
+- `docs/guides/llm-reference.md` — Decision Tree extended to all subsystems; "Which Graph
+  Layer?" and "Which Model Base?" tables gain "Not when"; old Module Map replaced by
+  per-export tables grouped Fields/cached · Indexes · vector/bit/ltree/trigram filters,
+  comparators and builders · Graph/pathfinding · Models/mixins/querysets · Time-series/
+  TimescaleDB/migrations · Redis cache · Query helpers/windows/fusion/FTS · pgcrypto/lifecycle/
+  errors, each row `Name | Import | Use when | Not when`, plus the full exception hierarchy.
+  Fixed a relative link introduced during the edit (`api/exceptions.md` → `../api/exceptions.md`).
+- `README.md` §When to use what — rewritten as area tables `Need | Use | Not when | Docs`
+  covering every public field, model, mixin, manager, helper and error; kept 160 lines
+  (`wc -l` = 160) and links to the llm-reference matrix for the per-export import paths.
+- `docs/README.md` — guide entry renamed `LLM Reference — When to Use What (use / not-use
+  matrix for every export)`.
+
+**Verification (2026-12-21):** script over `tortoise_extended.__all__` + `fields/indexes/models/
+expressions/timescale/cache` `__all__` + exceptions = 176 names → **0 missing** in both
+`docs/guides/llm-reference.md` and `README.md`; **148** inline `from tortoise_extended … import`
+statements in the matrix execute cleanly; relative markdown links across `README.md` +
+`docs/**/*.md` (44 files) — new/edited links resolve (remaining checker hits are pre-existing
+code-type false positives in `fusion.md`/`time-series.md` and GitHub-slug underscore handling).

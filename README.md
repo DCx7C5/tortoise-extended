@@ -38,36 +38,67 @@ monkey-patches tortoise-orm at import time.
 
 ## When to use what
 
-| Need | Use | Docs |
-|------|-----|------|
-| Vector column | `VectorField` | [VectorField](docs/api/vector-field.md) |
-| ANN index | `HNSWIndex` / `IVFFlatIndex` | [Indexes](docs/api/indexes.md) |
-| ltree column / GiST index | `LTreeField`, `GiSTIndex` | [LTreeField](docs/api/ltree-field.md), [Indexes](docs/api/indexes.md) |
-| Trigram similarity search | pg_trgm filters, `similarity`/`word_similarity` builders, `TrigramIndex` | [pg_trgm](docs/api/trigram.md), [Indexes](docs/api/indexes.md) |
-| Other fields | `CharField`, `CitextField`, `InetField`, `PathField`, `URLField`, `UUID7Field`, `PGPEncryptedField`, `CachedField`, … | [Fields](docs/api/fields.md), [Caching](docs/guides/caching.md) |
-| Vector distance operators / filters | `L2Distance`, `CosineDistance`, `InnerProduct`, … | [Graph Filters](docs/api/graph-filters.md) |
-| Recursive CTE | `RecursiveCTE` | [Recursive CTE](docs/api/recursive-cte.md) |
-| Graph traversal | `GraphTraversal` | [Graph Traversal](docs/api/graph-traversal.md) |
-| Shortest path / all paths / cycles | `shortest_path`, `all_paths`, `find_cycles` | [Pathfinding](docs/api/pathfinding.md) |
-| Graph + vector in one query | `GraphVectorSearch` / `Graph` | [Graph Vector Search](docs/api/graph-vector-search.md), [Graph](docs/api/graph.md) |
-| Graph node / edge / hierarchy models | `BaseNode`, `BaseGraphEdgeModel`, `BaseHierarchyModel` | [Graph](docs/api/graph.md) |
-| Vector + full-text ranking | `HybridSearch` | [Hybrid Search](docs/api/hybrid-search.md) |
-| Full-text search | FTS helpers | [Full-Text Search](docs/api/full-text-search.md) |
-| Result fusion / diversity | `reciprocal_rank_fusion`, `weighted_score_fusion`, `diversity_rerank` | [Fusion](docs/api/fusion.md) |
-| Plain model bases | `BaseModel`, `UnifiedIdModel`, `BaseUserModel`, `TimestampMixin`, `BaseSoftDeleteModel`, `BaseSoftDeleteNode`, `BaseUnifiedNode`, `VersionMixin` | [Model Bases](docs/api/models.md) |
-| Time-series tables | `BaseSample`, `BaseTimeSeriesModel` | [Time-Series Models](docs/api/time-series.md) |
-| Hypertables, chunks, settings, compression, retention, aggregates, jobs | `HypertableManager`, `CompressionManager`, `RetentionPolicy`, `ContinuousAggregateManager`, `JobsManager` | [TimescaleDB](docs/api/timescale.md) |
-| TimescaleDB migrations | `CreateHypertable`, `CreateContinuousAggregate` | [Migrations](docs/api/migrations.md) |
-| Row caching (Redis) | `RedisCache`, `BaseCacheableModel`, `CachedQuerySet`, `@cached` | [Cache](docs/api/cache.md) |
-| pgcrypto hash / encrypt | `Digest`, `HMACDigest`, `PGPSymEncrypt` | [pgcrypto](docs/api/pgcrypto.md) |
-| Pagination / random ordering / distinct on | `QuerySet.paginate`, `QuerySet.random`, `distinct_on()` | [Pagination](docs/api/pagination.md), [QuerySet](docs/api/queryset.md) |
-| Window functions | `row_number`, `rank`, `ntile`, … | [Windows](docs/api/windows.md) |
-| Bulk COPY ingestion | `Model.bulk_insert` | [Model Bases](docs/api/models.md#modelbulk_insert--copy-ingestion-any-model) |
-| Startup (extensions, schemas, hypertables) | `ensure_extensions()`, `setup()` | [API index](docs/api/index.md) |
-| Errors | `TortoiseExtendedError` hierarchy | [Exceptions](docs/api/exceptions.md) |
+Every public export has a **Use when / Not when** row in the [LLM Reference matrix](docs/guides/llm-reference.md):
 
-The full compatibility matrix (when to use each base/feature, pitfalls, import paths) lives in the
-[LLM Reference](docs/guides/llm-reference.md).
+**Columns & vectors**
+
+| Need | Use | Not when | Docs |
+|------|-----|----------|------|
+| Dense embeddings + ANN index | `VectorField`; `HNSWIndex` (read-heavy, no training) · `IVFFlatIndex` (write-heavy, needs existing data) | sparse/binary vectors; empty vectors; exact recall; empty table for IVFFlat; unsupported metric opclass | [VectorField](docs/api/vector-field.md), [Indexes](docs/api/indexes.md) |
+| Sparse embeddings | `SparseVectorField` | dense `VectorField`; Hamming/Jaccard are bit-only | [Fields](docs/api/fields.md) |
+| Binary bitstrings | `BitVectorField` | float embeddings; variable-length bitstrings | [Fields](docs/api/fields.md) |
+| Distance operators & filters | `CosineDistance`, `L2Distance`, `L1Distance`, `InnerProduct` (+ `__l1_distance` … `__inner_product`), `HammingDistance`/`JaccardDistance` (+ `__hamming_distance`/`__jaccard_distance`, bit-only) | Hamming/Jaccard on float/sparse vectors; L1 with IVFFlat (no opclass) | [Graph Filters](docs/api/graph-filters.md) |
+| Other column types | `CharField`, `CharEnumField` (+ `CharEnumFieldInstance`), `IPv4Field`, `InetField`, `MacAddrField`/`MacAddr8Field`, `CitextField`, `PathField`, `URLField`, `UUID4Field`/`UUID7Field`, `PGPEncryptedField` | DB-enforced `VARCHAR` length (`CharField` enforces in Python only), native PostgreSQL `ENUM`, case-sensitive text, filterable/indexable ciphertext | [Fields](docs/api/fields.md) |
+| Cached columns | `CachedField` (Postgres-first), `RedisPrimaryField` (Redis-first), `CachedFieldsMixin` (outermost base), `cached_get`/`cached_set`/`cached_invalidate`/`prefetch_cached` | no Redis extra; non-scalar values; models without cached fields | [Caching](docs/guides/caching.md) |
+| Low-level filter plumbing | `get_vector_filters`, `get_sparse_vector_filters`, `get_bit_vector_filters`, `get_ltree_filters`, `get_trigram_filters`, `vector_encoder` | normal model fields — filters register automatically | [Graph Filters](docs/api/graph-filters.md) |
+
+**Full text, trigram, fusion**
+
+| Need | Use | Not when | Docs |
+|------|-----|----------|------|
+| Fuzzy text similarity | `TrigramSimilarity`, `WordSimilarity`, `WordSimilarityCommutator`, `StrictWordSimilarity`, `SimilarityDistance`, `WordSimilarityDistance`, `WordSimilarityDistanceCommutator`, `StrictWordSimilarityDistance`, `StrictWordSimilarityDistanceCommutator`; builders `similarity`, `word_similarity`, `strict_word_similarity`, `show_trgm`; `TrigramIndex` | exact equality (B-tree); `PathField`/`LTreeField`/vector columns (excluded by design); without `pg_trgm` | [pg_trgm](docs/api/trigram.md) |
+| Keyword search | upstream `TSVectorField`, `SearchQuery`, `SearchRank`, `SearchHeadline`, `Lexeme` (`tortoise.contrib.postgres`) | combining with vector ranking → `HybridSearch` | [Full-Text Search](docs/api/full-text-search.md) |
+| Vector + keyword ranking | `HybridSearch` | keyword-only (`TSVectorField`) or vector-only (distance filters) | [Hybrid Search](docs/api/hybrid-search.md) |
+| Fuse ranked lists / diversify | `reciprocal_rank_fusion`, `weighted_score_fusion`, `diversity_rerank`, `ranking_from_hits`, `scores_from_hybrid_rows` | one ranked list; already-comparable scores (`weighted_score_fusion`); no diversity need (`diversity_rerank`) | [Fusion](docs/api/fusion.md) |
+
+**Graph & hierarchy**
+
+| Need | Use | Not when | Docs |
+|------|-----|----------|------|
+| Materialized tree paths | `LTreeField`; filters `LTreeAncestorOf`, `LTreeDescendantOf`, `LTreeMatch`, `LTreeLtxtqueryMatch` (+ non-indexed `LTreeStrictAncestorOf`/`LTreeStrictDescendantOf`/`LTreeStrictMatch`); builders `nlevel`, `subltree`, `subpath`, `lca`, `ltree2text`, `text2ltree`; `GiSTIndex` | cyclic/heterogeneous graphs; strict `^` variants are not GiST-indexed | [LTreeField](docs/api/ltree-field.md) |
+| Tree / graph models | `BaseHierarchyModel` (ltree), `BaseNode` + `NodeMixin` (+ `NodeTree`), `BaseGraphEdgeModel`, `BaseUnifiedNode`, `BaseSoftDeleteNode` + `SoftDeleteNodeQuerySet` | stacking pk-bearing bases; `BaseGraphNodeModel` is a deprecated alias (old code only); `Meta.indexes` is not inherited | [Graph](docs/api/graph.md) |
+| Graph traversal & compositors | `GraphTraversal` (+ `TraversalNode`, `NeighborNode`), `GraphVectorSearch` (+ `GraphVectorHit`), `Graph` | FK-parent trees where `NodeMixin` helpers suffice; vector-only search; models without `source_id`/`target_id` | [Graph Traversal](docs/api/graph-traversal.md), [Graph + Vector](docs/api/graph-vector-search.md) |
+| Paths / cycles / custom SQL | `shortest_path`, `all_paths`, `find_cycles`, `RecursiveCTE` | one-hop lookups (plain filter); dense graphs without `max_hops`; an existing traversal/pathfinding helper fits | [Pathfinding](docs/api/pathfinding.md), [Recursive CTE](docs/api/recursive-cte.md) |
+
+**Models, mixins, query helpers**
+
+| Need | Use | Not when | Docs |
+|------|-----|----------|------|
+| Base / identity | `BaseModel` (BigInt pk), `UnifiedIdModel` (BigInt pk + UUID7 `uid`), `BaseUserModel` (argon2id email/password) | stacking `BaseModel` with `BaseNode`/`BaseGraphEdgeModel`/`BaseHierarchyModel`/`BaseSample`; OAuth/external identity for `BaseUserModel` | [Model Bases](docs/api/models.md) |
+| Timestamps / locking | `TimestampMixin` (`created_at`/`updated_at`), `TimestampEndMixin` (`created_at` + caller-managed `ended_at`), `VersionMixin` (optimistic locking, `VersionMismatchError`) | caller-managed end time with `TimestampMixin`; write-once/append-only tables with `VersionMixin` | [Model Bases](docs/api/models.md) |
+| Soft delete | `BaseSoftDeleteModel` + `SoftDeleteQuerySet`, `BaseSoftDeleteNode` + `SoftDeleteNodeQuerySet` | hard-deleted rows; `SoftDeleteQuerySet` without a soft-delete base; stacking `BaseSoftDeleteModel` + `NodeMixin` manually | [Model Bases](docs/api/models.md) |
+| Redis row / query caching | `RedisCache`, `RedisCacheBackend`, `BaseCacheableModel`, `CachedQuerySet`, `cached`, `cached_method`, `invalidate`; helpers `CacheBackend`, `CacheKey`, `CacheNamespace`, `Serializer`, `JSONSerializer`, `NullSerializer`, `PickleSerializer` | no `redis` extra or no `RedisCache.init()`; rows that must never be stale; `PickleSerializer` on untrusted cache content | [Cache](docs/api/cache.md) |
+| Pagination / ordering / distinct | `paginate` + `PageInfo`, `QuerySet.paginate`, `random_ordering` / `QuerySet.random`, `distinct_on` | deep offset pagination (use keyset); `ORDER BY RANDOM()` on large tables | [Pagination](docs/api/pagination.md), [QuerySet](docs/api/queryset.md) |
+| Window functions | `row_number`, `rank`, `dense_rank`, `ntile`, `sum_over`, `avg_over`, `count_over`, `min_over`, `max_over` | whole-result aggregates (`GROUP BY`); unsupported frame clauses | [Windows](docs/api/windows.md) |
+| Fast bulk load | `bulk_insert` / `Model.bulk_insert` (asyncpg `COPY`) | models with relations (refused); DB-generated pks | [Model Bases](docs/api/models.md#modelbulk_insert--copy-ingestion-any-model) |
+
+**Time-series (TimescaleDB)**
+
+| Need | Use | Not when | Docs |
+|------|-----|----------|------|
+| Append-heavy sample tables | `BaseSample`, `SampleMixin`, `BaseTimeSeriesModel` (+ `setup()`, `bulk_insert`, rollups → `TimeBucketRow`, `Aggregate`) | plain tables; time column not covered by a PK/unique index | [Time-Series Models](docs/api/time-series.md) |
+| Hypertables, compression, retention, aggregates, jobs | `HypertableManager` (+ `HypertableInfo`), `CompressionManager` (+ `CompressionStats`), `RetentionPolicy` (+ `RetentionPolicyInfo`), `ContinuousAggregateManager` (+ `ContinuousAggregateInfo`), `JobsManager` (+ `JobInfo`) | non-hypertable tables; full history with retention; continuous aggregates without `time_bucket()`; application-side scheduling for `JobsManager` | [TimescaleDB](docs/api/timescale.md) |
+| TimescaleDB migrations | `CreateHypertable`, `CreateContinuousAggregate` | runtime-only setups (`HypertableManager.create_hypertable` / `setup()`) | [Migrations](docs/api/migrations.md) |
+
+**pgcrypto, lifecycle, errors**
+
+| Need | Use | Not when | Docs |
+|------|-----|----------|------|
+| In-database hash / encrypt | `Digest`, `DigestHex`, `HMACDigest`, `PGPSymEncrypt`, `PGPSymDecrypt`, `PgCryptoError` | filtering/indexing ciphertext (`PGPEncryptedField` is not indexable and refuses `str`); unkeyed `Digest` where keyed `HMACDigest` is meant | [pgcrypto](docs/api/pgcrypto.md) |
+| Startup / patching | `ensure_extensions`, `setup`, `SetupReport`, `patch` | schemas managed externally; late import after `Tortoise.init()` (raises `TortoiseExtendedError`) | [API index](docs/api/index.md) |
+| Errors | `TortoiseExtendedError` hierarchy: `CacheError` → `CacheKeyError`, `CacheSerializationError`, `CacheDataError`, `CacheBackendNotInitializedError`, `RedisCacheError`; `FieldDefinitionError`, `VectorFieldError`, `LTreeFieldError`, `IndexDefinitionError`, `GraphError`, `GraphTraversalError`, `HierarchyError`, `RecursiveCTEError`, `HybridSearchError`, `PgCryptoError`, `TimescaleError`, `MigrationOperationError`, `PatchConflictError`, `SetupError`, `TortoiseVersionError`, `VersionMismatchError` | catching a specific failure with the base class | [Exceptions](docs/api/exceptions.md) |
+
+The [LLM Reference matrix](docs/guides/llm-reference.md) adds import paths, decision trees, filter syntax and worked scenarios for every export.
 
 ## Quick start
 

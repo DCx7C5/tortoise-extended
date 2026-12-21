@@ -9,56 +9,55 @@ for any of the API pages.
 ```
 What do you need?
 │
-├─ Store vector embeddings ──────────────► VectorField + HNSWIndex/IVFFlatIndex
-│
-├─ Hierarchical data (trees, org charts) ├─ ltree + parent_id ──► BaseHierarchyModel
+├─ Store dense embeddings ────────────────► VectorField + HNSWIndex/IVFFlatIndex
+├─ Store sparse embeddings ───────────────► SparseVectorField + HNSW/IVFFlat sparsevec opclasses
+├─ Store binary vectors ──────────────────► BitVectorField + __hamming_distance / __jaccard_distance
+├─ Fuzzy text matching (typos/substrings) ► pg_trgm filters, similarity/word_similarity builders, TrigramIndex
+├─ Hierarchical data (trees, org charts) ─┬─ ltree + parent_id ──► BaseHierarchyModel
 │                                         └─ Typed/weighted edges ──► BaseGraphEdgeModel
-│
-├─ Graph traversal (edge table) ─────────► GraphTraversal (ancestors/descendants/neighbors)
-│
-├─ Graph + vector in one query ──────────► GraphVectorSearch
-│
-├─ Shortest path / pathfinding ──────────► shortest_path, all_paths, find_cycles
-│
-├─ Hybrid search (vector + FTS) ─────────► HybridSearch
-│
-├─ Keyword search only (tsvector) ───────► TSVectorField + SearchQuery/SearchRank (upstream)
-│
-├─ Custom recursive SQL ─────────────────► RecursiveCTE
-│
-├─ Distance search between vectors ──────► L2Distance, CosineDistance, InnerProduct
-│
-├─ Time-series data ─────────────────────► HypertableManager + CompressionManager
-│
-├─ Append-heavy event streams ───────────► BaseSample (+ typed rollups)
-│
-├─ Auto-refresh aggregations ────────────► ContinuousAggregateManager
-│
-├─ Data retention (auto-delete old) ─────► RetentionPolicy
-│
-├─ Cache frequently accessed data ───────► RedisCache + BaseCacheableModel / CachedQuerySet / @cached
-│
-├─ Timestamps on every row ───────────────► TimestampMixin (stackable)
-│
-├─ Soft delete (keep rows, hide them) ─────► BaseSoftDeleteModel + SoftDeleteQuerySet
-│
-├─ 64-bit JOIN-fast primary key ───────────► BaseModel
-├─ Cross-table / external refs ────────────► UnifiedIdModel (BigInt pk + UUID7 uid)
-├─ User accounts (email + password) ─────► BaseUserModel (argon2id)
-│
-└─ Plain Tortoise model, no extras ────────► tortoise.models.Model
+├─ Graph traversal (edge table) ──────────► GraphTraversal (ancestors/descendants/neighbors)
+├─ Graph + vector in one query ───────────► GraphVectorSearch / Graph
+├─ Shortest path / pathfinding ───────────► shortest_path, all_paths, find_cycles
+├─ Hybrid search (vector + FTS) ──────────► HybridSearch
+├─ Keyword search only (tsvector) ────────► TSVectorField + SearchQuery/SearchRank (upstream)
+├─ Fuse ranked lists / diversify results ─► reciprocal_rank_fusion, weighted_score_fusion, diversity_rerank
+├─ Custom recursive SQL ──────────────────► RecursiveCTE
+├─ Distance search between vectors ───────► L1Distance, L2Distance, CosineDistance, InnerProduct
+├─ Time-series data ──────────────────────► HypertableManager + CompressionManager
+├─ Append-heavy event streams ────────────► BaseSample / BaseTimeSeriesModel (+ typed rollups)
+├─ Auto-refresh aggregations ─────────────► ContinuousAggregateManager
+├─ Data retention (auto-delete old) ──────► RetentionPolicy
+├─ Scheduled background jobs ─────────────► JobsManager / JobInfo (TimescaleDB user-defined actions)
+├─ Cache frequently accessed rows ────────► RedisCache + BaseCacheableModel / CachedQuerySet / @cached
+├─ Cache individual scalar columns ───────► CachedField / RedisPrimaryField + CachedFieldsMixin
+├─ Timestamps on every row ───────────────► TimestampMixin / TimestampEndMixin (stackable)
+├─ Soft delete (keep rows, hide them) ────► BaseSoftDeleteModel + SoftDeleteQuerySet
+├─ Optimistic locking ────────────────────► VersionMixin
+├─ 64-bit JOIN-fast primary key ──────────► BaseModel
+├─ Cross-table / external refs ───────────► UnifiedIdModel (BigInt pk + UUID7 uid)
+├─ User accounts (email + password) ──────► BaseUserModel (argon2id)
+├─ Bulk loading rows (COPY) ──────────────► Model.bulk_insert
+├─ Pagination / random order / DISTINCT ON ► paginate + PageInfo, QuerySet.random, distinct_on
+├─ Window analytics over rows ────────────► row_number, rank, dense_rank, ntile, sum_over, …
+├─ Hash / encrypt in the database ────────► pgcrypto Digest / HMACDigest / PGPSymEncrypt + PGPEncryptedField
+├─ Startup DDL in dependency order ───────► ensure_extensions, setup
+└─ Plain Tortoise model, no extras ───────► tortoise.models.Model
 ```
+
+Every row below carries **Use when** and **Not when**; the Module Map is the exhaustive
+export list (every `tortoise_extended.__all__` name and subpackage export appears once).
 
 ## Which Graph Layer?
 
-| Need | Use | Why |
-|------|-----|-----|
-| Trees with fast subtree queries | `BaseHierarchyModel` (ltree) | `@>`/`<@` operators, GiST index, `get_ancestors`/`get_descendants` |
-| Heterogeneous nodes, one edge table | `BaseNode` + `BaseGraphEdgeModel` | `source_id`/`target_id` are plain columns — link nodes of different types |
-| Multi-hop traversal over an edge table | `GraphTraversal` | CTE-based ancestors/descendants/neighbors, typed edge filters |
-| Paths, cycles, reachability | `shortest_path` / `all_paths` / `find_cycles` | BFS over the edge table |
-| Fully custom recursive queries | `RecursiveCTE` | Build your own `WITH RECURSIVE` SQL |
-| Same query: vector-similar AND graph-reachable | `GraphVectorSearch` | Single recursive CTE + pgvector predicate |
+| Need | Use | Not when |
+|------|-----|----------|
+| Trees with fast subtree queries | `BaseHierarchyModel` (ltree) | arbitrary cyclic or cross-type graphs — use `BaseNode` + `BaseGraphEdgeModel` |
+| Heterogeneous nodes, one edge table | `BaseNode` + `BaseGraphEdgeModel` | a strict tree queried by subtree (`BaseHierarchyModel` is simpler and indexed) |
+| Multi-hop traversal over an edge table | `GraphTraversal` | a plain FK `parent_id` tree — use the `NodeMixin` helpers (`children()`, `descendants()`) |
+| Paths, cycles, reachability | `shortest_path` / `all_paths` / `find_cycles` | one-hop lookups (a plain filter/QuerySet is cheaper) |
+| Fully custom recursive queries | `RecursiveCTE` | an existing helper already expresses the query |
+| Same query: vector-similar AND graph-reachable | `GraphVectorSearch` | two separate calls (vector search, then graph) are acceptable |
+| Model-class facade | `Graph` | you are already using the low-level helpers directly |
 
 Rule of thumb: adjacency (`BaseNode`/`BaseGraphEdgeModel`) for arbitrary graphs,
 materialized paths (`BaseHierarchyModel`) for trees you query by subtree,
@@ -68,20 +67,30 @@ materialized paths (`BaseHierarchyModel`) for trees you query by subtree,
 
 Pick the base per model — each is opt-in and independent:
 
-| Need | Base | Depends on | Cross-refs |
-|------|------|-----------|------------|
-| Nothing special | `tortoise.models.Model` | — | — |
-| 64-bit pk (large tables, JOIN-heavy) | `BaseModel` | — | builds graph/timescale bases internally |
-| `created_at`/`updated_at` | `TimestampMixin` | any base (put it **last** in bases tuple, after the model base) | stack with `BaseModel`, `BaseSoftDeleteModel` |
-| Soft delete (`deleted_at`, auto-filtered) | `BaseSoftDeleteModel` | pairs with `SoftDeleteQuerySet` | stack with `BaseModel`, `TimestampMixin` |
-| Graph nodes / edges | `BaseNode` / `BaseGraphEdgeModel` | `BaseNode` = pk-free `NodeMixin` + UUID7 identity | `BaseGraphNodeModel` is the deprecated alias; use with `GraphTraversal`, `shortest_path` |
-| ltree trees | `BaseHierarchyModel` | declares `path`, `name`, `parent_id`, `depth`, `namespace` | use with `GiSTIndex` |
-| Cross-table / external refs | `UnifiedIdModel` | BigInt pk + UUID7 `uid` | use `uid` for graph edges, polymorphic refs, cache keys |
-| Redis row caching | `BaseCacheableModel` | `RedisCache.init()` first | use with `CachedQuerySet`, `@cached` |
-| Stream / time-series tables | `BaseSample` | BigInt identity + `(stream, time)` unique index | `BaseTimeSeriesModel` is its time-series subclass; use with `HypertableManager`, rollups |
-| Soft-deleting tree | `BaseSoftDeleteNode` | `BaseSoftDeleteModel` + `NodeMixin` | subtree `delete()`/`restore()`; `child_count` counts live children |
-| Integer-keyed tree | `BaseUnifiedNode` | `UnifiedIdModel` + `NodeMixin` | compact `parent_id` FKs, UUID7 `uid` for cross-table refs |
-| User accounts | `BaseUserModel` | extends `BaseModel`; argon2id hashing | stack with `TimestampMixin` |
+| Need | Base | Use when | Not when |
+|------|------|----------|----------|
+| Nothing special | `tortoise.models.Model` | a plain table with Tortoise defaults | you need a BigInt pk, timestamps, soft delete, … |
+| 64-bit pk | `BaseModel` | large tables, JOIN-heavy workloads, internal-only tables | stacking with another pk-bearing base (`BaseNode`, `BaseGraphEdgeModel`, `BaseHierarchyModel`, `BaseSample`) — the `id` definitions collide |
+| `created_at`/`updated_at` | `TimestampMixin` | append/update history on any base (put it **last** in the bases tuple) | the model already declares `created_at`/`updated_at` fields, or you only need a start+end window (`TimestampEndMixin`) |
+| `created_at`/`ended_at` | `TimestampEndMixin` | process/workflow rows whose end is set explicitly once (`ended_at` is caller-managed, never `auto_now`) | you want an automatic `updated_at` — use `TimestampMixin` |
+| Optimistic locking | `VersionMixin` | concurrent editors must detect stale writes (`save()` raises `VersionMismatchError`) | write-once/append-only tables or updates that are unconditional `UPDATE …` anyway |
+| Soft delete | `BaseSoftDeleteModel` | rows stay for audit but default reads hide them (`deleted_at`) | rows must actually vanish (hard delete) or every default query should still see them |
+| Soft-delete queryset | `SoftDeleteQuerySet` | paired with `BaseSoftDeleteModel` (`with_deleted()`, `only_deleted()`, `restore()`, `hard_delete()`) | standalone — it only works on a soft-delete base |
+| Soft-deleting tree | `BaseSoftDeleteNode` | `BaseSoftDeleteModel` + `NodeMixin` with subtree-aware delete/restore | stacking `BaseSoftDeleteModel` + `NodeMixin` yourself — MRO bypasses `NodeMixin.delete()` |
+| Subtree soft-delete queryset | `SoftDeleteNodeQuerySet` | paired with `BaseSoftDeleteNode` (`restore()`, `hard_delete()`) | models that are not soft-delete trees |
+| Graph nodes | `BaseNode` | adjacency-list nodes (`NodeMixin` + UUID7 identity, no FK on edges) | ltree trees (`BaseHierarchyModel`) or stacking `BaseModel` |
+| Graph-node mixin | `NodeMixin` | pk-free adjacency list you stack on your own identity base | alone (no identity/pk) or as a replacement for `BaseNode` |
+| Deprecated alias | `BaseGraphNodeModel` | old code only (deprecated alias of `BaseNode`) | new code — use `BaseNode` |
+| Graph edges | `BaseGraphEdgeModel` | typed/weighted edges between heterogeneous nodes; pairs with `GraphTraversal`/`shortest_path` | a strict tree (`BaseHierarchyModel`) or when you need `Meta.indexes` inherited (it is not — redeclare it) |
+| ltree trees | `BaseHierarchyModel` | materialized-path trees (`path`, `name`, `parent_id`, `depth`, `namespace`) queried by subtree; use with `GiSTIndex` | arbitrary graphs, or changing `parent_id` via `save()` (use `move_to()`) |
+| Integer-keyed tree | `BaseUnifiedNode` | `UnifiedIdModel` + `NodeMixin`: integer `parent_id` FKs plus UUID7 `uid` for cross-table refs | UUID pk trees (`BaseNode`) or when no external `uid` is needed |
+| Cross-table / external refs | `UnifiedIdModel` | BigInt pk + UUID7 `uid` for graph edges, polymorphic refs, cache keys | tables that only need a BigInt pk (`BaseModel`) |
+| Time-series tables | `BaseSample` | TimescaleDB hypertable base: BigInt identity, `(stream, time)` unique index, COPY insert, rollups (`setup()`) | ordinary non-hypertable tables, or tables whose time column is not covered by a PK/unique index |
+| pk-free stream mixin | `SampleMixin` | custom identity base with the sample columns/helpers | alone, or stacked on a base that also declares a pk without care |
+| Time-series alias base | `BaseTimeSeriesModel` | time-series subclass of `BaseSample` (identical behaviour; the deterministic name) | old `BaseEventStreamModel`/`BaseLiveStreamModel` names (removed) |
+| Redis row caching | `BaseCacheableModel` | row-level cache around `RedisCache.init()` | no Redis (the extra is optional), or writes that must never serve stale rows |
+| Cached-field lifecycle | `CachedFieldsMixin` | model declares `CachedField`/`RedisPrimaryField`; must be **outermost** in the bases | models without cached fields |
+| User accounts | `BaseUserModel` | Django-style email/password auth (argon2id, `is_staff`/`is_superuser`) | external/OAuth identity or username-based login — bring your own model |
 
 **Rules:**
 - `BaseModel`/`TimestampMixin`/`BaseSoftDeleteModel` are pure Tortoise — they need no
@@ -93,80 +102,220 @@ Pick the base per model — each is opt-in and independent:
 - Tortoise copies base fields **only for abstract bases** — keep every base
   here abstract; concrete inheritance silently yields an empty child table.
 - Tortoise does **not** inherit `Meta.indexes` from abstract bases — redeclare
-  them on every concrete subclass.
+  them on every concrete subclass (`BaseGraphEdgeModel`/`BaseHierarchyModel`/`NodeMixin`
+  raise `NotImplementedError` when a concrete subclass omits them).
 
-## Module Map
+## Module Map — every export, use when / not when
 
-| Module | Import | Use When |
-|--------|--------|----------|
-| `VectorField` | `from tortoise_extended import VectorField` | Store embeddings (pgvector) |
-| `HNSWIndex` | `from tortoise_extended import HNSWIndex` | Read-heavy ANN search |
-| `IVFFlatIndex` | `from tortoise_extended import IVFFlatIndex` | Write-heavy ANN search (data must exist first) |
-| `GiSTIndex` | `from tortoise_extended import GiSTIndex` | ltree column index |
-| `LTreeField` | `from tortoise_extended import LTreeField` | Materialized paths (`a.b.c`) |
-| `IPv4Field` | `from tortoise_extended import IPv4Field` | IPv4 addresses (PostgreSQL `inet`) |
-| `InetField` | `from tortoise_extended import InetField` | IPv4 + IPv6 addresses (PostgreSQL `inet`) |
-| `MacAddrField` | `from tortoise_extended import MacAddrField` | 48-bit MAC addresses (PostgreSQL `macaddr`) |
-| `MacAddr8Field` | `from tortoise_extended import MacAddr8Field` | 64-bit EUI-64 addresses (PostgreSQL `macaddr8`) |
-| `CitextField` | `from tortoise_extended import CitextField` | Case-insensitive text (PostgreSQL `citext`, needs the extension) |
-| `PathField` | `from tortoise_extended import PathField` | Filesystem paths (text) |
-| `URLField` | `from tortoise_extended import URLField` | Validated URLs (text) |
-| `UUID4Field` | `from tortoise_extended import UUID4Field` | Auto-generated random UUIDs |
-| `UUID7Field` | `from tortoise_extended import UUID7Field` | Auto-generated time-ordered UUIDs |
-| `L2Distance` | `from tortoise_extended import L2Distance` | Euclidean distance filter |
-| `CosineDistance` | `from tortoise_extended import CosineDistance` | Cosine similarity filter |
-| `InnerProduct` | `from tortoise_extended import InnerProduct` | Inner product filter |
-| `RecursiveCTE` | `from tortoise_extended import RecursiveCTE` | Custom recursive graph SQL |
-| `GraphTraversal` | `from tortoise_extended import GraphTraversal` | CTE-based edge table traversal |
-| `GraphVectorSearch` | `from tortoise_extended import GraphVectorSearch` | Graph reachability + vector similarity in one query |
-| `Graph` | `from tortoise_extended import Graph` | Model-class facade over traversal, pathfinding and `GraphVectorSearch` |
-| `shortest_path` | `from tortoise_extended import shortest_path` | BFS shortest path |
-| `all_paths` | `from tortoise_extended import all_paths` | Find all paths between nodes |
-| `find_cycles` | `from tortoise_extended import find_cycles` | Detect cycles in graph |
-| `HybridSearch` | `from tortoise_extended import HybridSearch` | Vector + FTS weighted scoring |
-| `TSVectorField` | `from tortoise.contrib.postgres.fields import TSVectorField` | Generated `tsvector` column (**upstream**; `config=` is mandatory) |
-| `SearchQuery` / `SearchRank` | `from tortoise.contrib.postgres.search import ...` | `tsquery` builder, `ts_rank` / `ts_rank_cd` annotation (**upstream**) |
-| `paginate` | `from tortoise_extended import paginate` | Offset pagination over a QuerySet → `PageInfo` |
-| `random_ordering` | `from tortoise_extended import random_ordering` | `QuerySet.random()` — random row order (`ORDER BY RANDOM()`) |
-| `distinct_on` | `from tortoise_extended import distinct_on` | `DISTINCT ON` with bound `where`/`params` → real model instances (one per group) |
-| `PageInfo` | `from tortoise_extended import PageInfo` | `items`, `total`, `total_pages`, `has_next`, `has_prev` |
-| `row_number` / `sum_over` | `from tortoise_extended import row_number, sum_over` | Window functions (`ROW_NUMBER`, `SUM … OVER`, …) through `annotate()` — builder terms, no `F()` trap |
-| `VersionMixin` | `from tortoise_extended import VersionMixin` | Optimistic locking: `version` column + guarded `save()` raising `VersionMismatchError` |
-| `BaseNode` | `from tortoise_extended import BaseNode` | Primary graph-node base (`NodeMixin` + UUID7 identity, no FK on edges) |
-| `NodeMixin` | `from tortoise_extended import NodeMixin` | pk-free adjacency-list mixin, stackable with any identity base |
-| `BaseGraphNodeModel` | `from tortoise_extended import BaseGraphNodeModel` | Deprecated UUID4 alias of `BaseNode` |
-| `BaseGraphEdgeModel` | `from tortoise_extended import BaseGraphEdgeModel` | Typed/weighted edges |
-| `BaseHierarchyModel` | `from tortoise_extended import BaseHierarchyModel` | ltree tree operations |
-| `BaseModel` | `from tortoise_extended import BaseModel` | 64-bit `BigInt` primary key |
-| `UnifiedIdModel` | `from tortoise_extended import UnifiedIdModel` | BigInt pk + UUID7 `uid` for cross-table refs |
-| `TimestampMixin` | `from tortoise_extended import TimestampMixin` | `created_at` / `updated_at` columns |
-| `BaseSoftDeleteModel` | `from tortoise_extended import BaseSoftDeleteModel` | Soft delete (`deleted_at`, auto-filtered) |
-| `SoftDeleteQuerySet` | `from tortoise_extended import SoftDeleteQuerySet` | Auto-filters soft-deleted rows; `.with_deleted()`, `.restore()` |
-| `BaseSoftDeleteNode` | `from tortoise_extended import BaseSoftDeleteNode` | Soft-deleting tree base — instance and queryset deletes hide the live subtree |
-| `SoftDeleteNodeQuerySet` | `from tortoise_extended import SoftDeleteNodeQuerySet` | Subtree-aware `delete()` / `restore()`; `hard_delete()` stays physical |
-| `BaseUnifiedNode` | `from tortoise_extended import BaseUnifiedNode` | `UnifiedIdModel` + `NodeMixin` — integer `parent_id`, UUID7 `uid` |
-| `BaseUserModel` | `from tortoise_extended import BaseUserModel` | Django-style email/password auth (argon2id) |
-| `BaseCacheableModel` | `from tortoise_extended import BaseCacheableModel` | Model-level Redis caching |
-| `CachedQuerySet` | `from tortoise_extended import CachedQuerySet` | QuerySet caching (`CachedQuerySet(Model).filter(...).cache()`) |
-| `@cached` | `from tortoise_extended import cached` | Function-level caching |
-| `HypertableManager` | `from tortoise_extended.timescale import HypertableManager` | TimescaleDB hypertables |
-| `BaseSample` | `from tortoise_extended import BaseSample` | Append-heavy stream tables + typed rollups |
-| `BaseTimeSeriesModel` | `from tortoise_extended import BaseTimeSeriesModel` | Time-series subclass of `BaseSample` (same behaviour) |
-| `CompressionManager` | `from tortoise_extended.timescale import CompressionManager` | Chunk compression |
-| `RetentionPolicy` | `from tortoise_extended.timescale import RetentionPolicy` | Auto-delete old data |
-| `ContinuousAggregateManager` | `from tortoise_extended.timescale import ContinuousAggregateManager` | Auto-refresh aggregations |
-| `Digest` | `from tortoise_extended.expressions.pgcrypto import Digest` | Raw binary hash digest |
-| `DigestHex` | `from tortoise_extended.expressions.pgcrypto import DigestHex` | Hex-encoded hash digest |
-| `HMACDigest` | `from tortoise_extended.expressions.pgcrypto import HMACDigest` | Keyed HMAC hash |
-| `PGPSymEncrypt` | `from tortoise_extended.expressions.pgcrypto import PGPSymEncrypt` | OpenPGP symmetric ciphertext (`bytea`), in-database |
-| `PGPSymDecrypt` | `from tortoise_extended.expressions.pgcrypto import PGPSymDecrypt` | In-database decryption back to `text` |
-| `PGPEncryptedField` | `from tortoise_extended import PGPEncryptedField` | `bytea` column for ciphertext; refuses `str`, not indexable |
-| `PgCryptoError` | `from tortoise_extended import PgCryptoError` | Unsupported pgcrypto algorithm, raised at construction |
-| `CreateHypertable` | `from tortoise_extended.migrations.operations import CreateHypertable` | Hypertable via built-in migration writer |
-| `ensure_extensions` | `from tortoise_extended import ensure_extensions` | `CREATE EXTENSION IF NOT EXISTS` for the seven required extensions |
-| `setup` | `from tortoise_extended import setup` | Startup fan-out: extensions → schemas → each stream model's `setup()` |
-| `SetupReport` | `from tortoise_extended import SetupReport` | What `setup()` ensured: extensions, stream tables, whether schemas were generated |
-| `SetupError` | `from tortoise_extended import SetupError` | Extension / startup failure (privilege, uninitialised Tortoise) |
+### Fields and cached columns
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `VectorField` | `from tortoise_extended import VectorField` | dense fixed-dimension embeddings (`vector`/`halfvec`) | sparse (`SparseVectorField`) or binary (`BitVectorField`) vectors, empty vectors, non-PostgreSQL backends |
+| `SparseVectorField` | `from tortoise_extended import SparseVectorField` | high-dimensional sparse embeddings (`sparsevec(N)`, 1-based `dict[int, float]`) | dense embeddings (`VectorField`); binary vectors; Hamming/Jaccard (bit-only) |
+| `BitVectorField` | `from tortoise_extended import BitVectorField` | fixed-length binary bitstrings (`bit(N)`, `'0'`/`'1'`) and `__hamming_distance`/`__jaccard_distance` | float embeddings; variable-length bitstrings |
+| `LTreeField` | `from tortoise_extended import LTreeField` | dot-separated hierarchical labels (`a.b.c`) with subtree/match operators and ltree builders | cyclic graphs (edge table), free text, or paths longer than label/column limits |
+| `CharField` | `from tortoise_extended import CharField` | `VARCHAR` replacement stored as `TEXT` (hypertable columns, migration-free length changes) | when the database must enforce the maximum length — `max_length` is Python-side only |
+| `CharEnumField` | `from tortoise_extended import CharEnumField` | enum column stored as `TEXT` (keeps Tortoise enum conversion; avoids TimescaleDB varchar warning) | when you need a native PostgreSQL `ENUM` type |
+| `CharEnumFieldInstance` | `from tortoise_extended import CharEnumFieldInstance` | the field instance class `CharEnumField` creates | constructing directly yourself |
+| `IPv4Field` | `from tortoise_extended import IPv4Field` | IPv4 host addresses (`inet`, validated IPv4) | IPv6 addresses (`InetField`) or MAC addresses |
+| `InetField` | `from tortoise_extended import InetField` | IPv4 + IPv6 host addresses (`inet`) | MAC addresses (`MacAddrField`/`MacAddr8Field`) |
+| `MacAddrField` | `from tortoise_extended import MacAddrField` | 48-bit MAC addresses (`macaddr`) | EUI-64 (`MacAddr8Field`) or general text |
+| `MacAddr8Field` | `from tortoise_extended import MacAddr8Field` | 64-bit EUI-64 addresses (`macaddr8`) | 48-bit MACs (`MacAddrField`) |
+| `CitextField` | `from tortoise_extended import CitextField` | case-insensitive text equality/indexing (`citext`, extension created by `ensure_extensions()`) | case-sensitive text or locale-specific collation needs |
+| `PathField` | `from tortoise_extended import PathField` | filesystem paths (text column, accepts `pathlib.Path`) | URLs (`URLField`); note trigram filters exclude it |
+| `URLField` | `from tortoise_extended import URLField` | validated URL strings (text column) | arbitrary text that may contain `:`; general short strings |
+| `UUID4Field` | `from tortoise_extended import UUID4Field` | auto-generated random UUID identifiers | time-ordered locality (`UUID7Field`) or BigInt pks (`BaseModel`) |
+| `UUID7Field` | `from tortoise_extended import UUID7Field` | auto-generated time-ordered UUID identifiers | BigInt pks (`BaseModel`) or externally generated ids |
+| `PGPEncryptedField` | `from tortoise_extended import PGPEncryptedField` | `bytea` column holding pgcrypto ciphertext (`PGPSymEncrypt`) | when you need SQL-side filtering/indexing on the plaintext; it refuses `str` and is not indexable |
+| `CachedField` | `from tortoise_extended import CachedField` | Postgres-authoritative cache-aside scalar column mirrored in Redis | non-scalar values, missing `RedisCache.init()`, or when Redis must be the source of truth (`RedisPrimaryField`) |
+| `RedisPrimaryField` | `from tortoise_extended import RedisPrimaryField` | Redis-first write-through scalar column | without Redis, or when Postgres must stay authoritative (`CachedField`) |
+| `cached_get` | `from tortoise_extended import cached_get` | read a cached field's value explicitly (async surface) | plain ORM attribute reads (the field already loads cached values) |
+| `cached_set` | `from tortoise_extended import cached_set` | write a cached field's value explicitly | when `save()`/`update` should handle the refresh (use `CachedFieldsMixin`) |
+| `cached_invalidate` | `from tortoise_extended import cached_invalidate` | drop one cached-field key after an out-of-band update | normal save/delete (the mixin hooks already refresh keys) |
+| `prefetch_cached` | `from tortoise_extended import prefetch_cached` | warm many cached-field keys in one round-trip before a list render | single-row reads or when Redis is not initialized |
+
+### Indexes
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `HNSWIndex` | `from tortoise_extended import HNSWIndex` | read-heavy ANN search, no training data needed (created with the table); pgvector plus sparsevec/bit opclasses | write-heavy or memory-constrained tables (`IVFFlatIndex`); exact recall; a metric not in the allowlist |
+| `IVFFlatIndex` | `from tortoise_extended import IVFFlatIndex` | write-heavy ANN with lower memory; `lists≈sqrt(rows)` | empty tables — data must exist before creation; metrics without an IVFFlat opclass (cosine excluded; sparsevec/bit l1 absent) |
+| `GiSTIndex` | `from tortoise_extended import GiSTIndex` | ltree column index accelerating `@>`, `<@`, `~`, `@` | ltree `^` variants (non-indexed by design) or vector/trigram columns (`HNSWIndex`/`TrigramIndex`) |
+| `TrigramIndex` | `from tortoise_extended import TrigramIndex` | `pg_trgm` `%`/`<%`/`%>`/`<<%` similarity or distance queries on text columns (`method="gin"` for filters, `"gist"` for KNN/cheaper builds) | exact-match/equality lookups (B-tree) or non-text columns; requires `pg_trgm` |
+
+Partial and expression indexes are upstream Tortoise (`Index`), not re-exported here.
+
+### Vector, bit, ltree and trigram filters, comparators and builders
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `L1Distance` / `__l1_distance` | `from tortoise_extended import L1Distance` | Manhattan distance on `VectorField`/`SparseVectorField` (`<+>`) | cosine-normalized embedding workloads (`CosineDistance`); IVFFlat (no L1 opclass) |
+| `L2Distance` / `__l2_distance` | `from tortoise_extended import L2Distance` | Euclidean distance; default for image/embedding ANN with `l2_ops` | inner-product ranking or unnormalized dot-product models |
+| `CosineDistance` / `__cosine_distance` | `from tortoise_extended import CosineDistance` | normalized semantic embeddings (the most common choice) | vectors containing zero (pgvector does not index them for cosine) |
+| `InnerProduct` / `__inner_product` | `from tortoise_extended import InnerProduct` | maximum-inner-product retrieval (negated operator, higher = more similar) | threshold filter conventions that assume "smaller is better" (`CosineDistance`/`L2Distance`) |
+| `HammingDistance` / `__hamming_distance` | `from tortoise_extended import HammingDistance` | Hamming distance between binary vectors on `BitVectorField` (`<~>`) | `VectorField`/`SparseVectorField` — bit-only operator |
+| `JaccardDistance` / `__jaccard_distance` | `from tortoise_extended import JaccardDistance` | Jaccard distance between binary vectors on `BitVectorField` (`<%>`) | float/sparse vectors — bit-only operator |
+| `get_vector_filters` | `from tortoise_extended import get_vector_filters` | low-level: inspect/extend the vector filter map programmatically | normal model fields — filters are registered automatically |
+| `get_sparse_vector_filters` | `from tortoise_extended import get_sparse_vector_filters` | low-level: sparse-vector filter map | normal use |
+| `get_bit_vector_filters` | `from tortoise_extended import get_bit_vector_filters` | low-level: bit-vector filter map (`__hamming_distance`, `__jaccard_distance`) | normal use |
+| `vector_encoder` | `from tortoise_extended import vector_encoder` | low-level: custom value-encoder wiring for filter maps | normal model fields |
+| `get_ltree_filters` | `from tortoise_extended import get_ltree_filters` | low-level: ltree filter map | normal use |
+| `LTreeAncestorOf` / `__ancestor_of` | `from tortoise_extended.expressions import LTreeAncestorOf` | descendant-subtree lookup (`path @> value`) | equality (`=`), or array `?@>` (the invalid `__ancestor_match` pair is removed) |
+| `LTreeDescendantOf` / `__descendant_of` | `from tortoise_extended.expressions import LTreeDescendantOf` | ancestor-subtree lookup (`path <@ value`) | equality; array `?<@` |
+| `LTreeMatch` / `__match` | `from tortoise_extended.expressions import LTreeMatch` | lquery pattern match (`~`, `*` wildcards) | ltxtquery expressions (`__ltxtquery_match`); exact labels |
+| `LTreeStrictAncestorOf` / `__strict_ancestor_of` | `from tortoise_extended.expressions import LTreeStrictAncestorOf` | non-indexed analogue of `__ancestor_of` (`^@>`) when you specifically need the `^` operator | GiST-indexed subtree queries (use `__ancestor_of`) |
+| `LTreeStrictDescendantOf` / `__strict_descendant_of` | `from tortoise_extended.expressions import LTreeStrictDescendantOf` | non-indexed `^<@` analogue | GiST-indexed subtree queries (`__descendant_of`) |
+| `LTreeStrictMatch` / `__strict_match` | `from tortoise_extended.expressions import LTreeStrictMatch` | non-indexed `^~` match | GiST-indexed pattern queries (`__match`) |
+| `LTreeLtxtqueryMatch` / `__ltxtquery_match` | `from tortoise_extended.expressions import LTreeLtxtqueryMatch` | ltxtquery label expressions (`@`, `&`/`|`/`!`, no dots) | lquery patterns with dots/wildcards (`__match`) |
+| `nlevel` | `from tortoise_extended import nlevel` | annotate the number of labels in a path | already stored `depth` column / Python-side counting |
+| `subltree` | `from tortoise_extended import subltree` | annotate labels `[start, end)` (0-based) | slicing by offset/length without an end (`subpath`) |
+| `subpath` | `from tortoise_extended import subpath` | annotate a path from an offset with optional length | when PostgreSQL's `invalid positions` error for out-of-range offsets is not acceptable |
+| `lca` | `from tortoise_extended import lca` | annotate the longest common ancestor of 2–8 scalar paths | the `ltree[]` array overload (not wrapped); outside 2–8 paths (`ValueError`) |
+| `ltree2text` | `from tortoise_extended import ltree2text` | annotate/convert a path to `text` | when you can keep it as an ltree |
+| `text2ltree` | `from tortoise_extended import text2ltree` | parse a `text` value into an ltree | invalid ltree syntax (PostgreSQL raises) |
+| `get_trigram_filters` | `from tortoise_extended import get_trigram_filters` | low-level: inspect the trigram filter map | normal model fields |
+| `TrigramSimilarity` / `__trigram_similarity` | `from tortoise_extended import TrigramSimilarity` | whole-string trigram similarity above the session GUC threshold (`%`) | exact matching or non-text columns; columns excluded by design (`PathField`, `LTreeField`, vector) |
+| `WordSimilarity` / `__word_similarity` | `from tortoise_extended import WordSimilarity` | whole value vs best extent of the pattern (`<%`) | symmetric comparison (`__trigram_similarity`) |
+| `WordSimilarityCommutator` / `__word_similarity_commutator` | `from tortoise_extended import WordSimilarityCommutator` | pattern contained in the column (`%>`) | whole-value matching (`__word_similarity`) |
+| `StrictWordSimilarity` / `__strict_word_similarity` | `from tortoise_extended import StrictWordSimilarity` | matched extent must span whole words (`<<%`) | fuzzy substring matching (`__word_similarity`) |
+| `SimilarityDistance` / `__similarity_distance` | `from tortoise_extended import SimilarityDistance` | explicit threshold form `[pattern, threshold]` over `1 - similarity` (`<->`) | boolean-filter form with GUC thresholds |
+| `WordSimilarityDistance` / `__word_similarity_distance` | `from tortoise_extended import WordSimilarityDistance` | explicit threshold word-similarity distance (`<<->`) | boolean filters |
+| `WordSimilarityDistanceCommutator` / `__word_similarity_distance_commutator` | `from tortoise_extended import WordSimilarityDistanceCommutator` | explicit threshold commutator distance (`<->>`) | boolean filters |
+| `StrictWordSimilarityDistance` / `__strict_word_similarity_distance` | `from tortoise_extended import StrictWordSimilarityDistance` | explicit threshold strict-word distance (`<<<->`) | boolean filters |
+| `StrictWordSimilarityDistanceCommutator` / `__strict_word_similarity_distance_commutator` | `from tortoise_extended import StrictWordSimilarityDistanceCommutator` | explicit threshold strict-word commutator distance (`<->>>`) | boolean filters |
+| `similarity` | `from tortoise_extended import similarity` | annotate the numeric trigram similarity score for explicit thresholds/ranking | boolean filter only (`__trigram_similarity`) |
+| `word_similarity` | `from tortoise_extended import word_similarity` | annotate asymmetric word-similarity score (value vs pattern) | replacing symmetric `similarity()` |
+| `strict_word_similarity` | `from tortoise_extended import strict_word_similarity` | annotate whole-word similarity score | fuzzy substring scoring |
+| `show_trgm` | `from tortoise_extended import show_trgm` | inspect the trigram set of a value (debugging/index checks) | production ranking |
+
+### Graph, vector search and pathfinding
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `RecursiveCTE` | `from tortoise_extended import RecursiveCTE` | custom `WITH RECURSIVE` SQL the helpers do not cover | an existing `GraphTraversal`/pathfinding helper fits; deep unbounded traversals without `LIMIT` |
+| `GraphTraversal` | `from tortoise_extended import GraphTraversal` | CTE-based ancestors/descendants/neighbors with typed edge filters over an edge table | FK-parent trees where `NodeMixin` helpers suffice; models without `source_id`/`target_id` columns |
+| `TraversalNode` | `from tortoise_extended import TraversalNode` | typed result of `ancestors()`/`descendants()` | raw rows wanted instead (query the CTE yourself) |
+| `NeighborNode` | `from tortoise_extended import NeighborNode` | typed result of `neighbors()` | raw rows wanted |
+| `GraphVectorSearch` | `from tortoise_extended import GraphVectorSearch` | vector-similar AND graph-reachable in one recursive CTE | two-step queries are fine; vector fields without pgvector |
+| `GraphVectorHit` | `from tortoise_extended import GraphVectorHit` | typed hit from `GraphVectorSearch` (`node`, `distance`, `hops`) | passing to fusion without a metric tag — use `scores_from_hybrid_rows` instead of inventing a conversion |
+| `Graph` | `from tortoise_extended import Graph` | model-class facade over traversal, pathfinding and graph-scoped vector search | you prefer the explicit low-level helper calls |
+| `shortest_path` | `from tortoise_extended import shortest_path` | BFS shortest path between two nodes | all-paths enumeration (`all_paths`) or reachability only |
+| `all_paths` | `from tortoise_extended import all_paths` | enumerate every simple path (bounded by `max_hops`) | dense graphs where the path count explodes; only the shortest path is needed |
+| `find_cycles` | `from tortoise_extended import find_cycles` | integrity checks / cycle detection on an edge table | queries on a guaranteed tree (`BaseHierarchyModel` enforces a path, cycles are impossible) |
+| `NodeTree` | `from tortoise_extended import NodeTree` | materialized forest element returned by `NodeMixin.to_tree` | flat `QuerySet` results (use the models directly) |
+
+### Models, mixins and querysets
+
+See [Which Model Base?](#which-model-base) for the decision table; the remaining model-layer
+types are:
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `BaseModel` | `from tortoise_extended import BaseModel` | 64-bit `BigInt` primary key | stacking with another pk-bearing base |
+| `UnifiedIdModel` | `from tortoise_extended import UnifiedIdModel` | BigInt pk + UUID7 `uid` for cross-table refs | plain BigInt pk (`BaseModel`) |
+| `TimestampMixin` | `from tortoise_extended import TimestampMixin` | `created_at` / `updated_at` columns | you need `created_at` + caller-managed `ended_at` (`TimestampEndMixin`) |
+| `TimestampEndMixin` | `from tortoise_extended import TimestampEndMixin` | `created_at` + caller-managed `ended_at` (never auto-rewritten) | you want automatic `updated_at` |
+| `VersionMixin` | `from tortoise_extended import VersionMixin` | optimistic locking (`version` + guarded `save()` raising `VersionMismatchError`) | append-only tables or unconditional updates |
+| `BaseSoftDeleteModel` | `from tortoise_extended import BaseSoftDeleteModel` | soft delete (`deleted_at`, auto-filtered) | physical deletion is required; or the model already has its own delete semantics |
+| `SoftDeleteQuerySet` | `from tortoise_extended import SoftDeleteQuerySet` | paired queryset (`with_deleted()`, `only_deleted()`, `restore()`, `hard_delete()`) | non-soft-delete models |
+| `BaseSoftDeleteNode` | `from tortoise_extended import BaseSoftDeleteNode` | soft-deleting tree (instance and queryset deletes hide the live subtree) | stacking `BaseSoftDeleteModel` + `NodeMixin` yourself |
+| `SoftDeleteNodeQuerySet` | `from tortoise_extended import SoftDeleteNodeQuerySet` | subtree-aware `delete()`/`restore()`, `hard_delete()` | non-tree models |
+| `BaseUnifiedNode` | `from tortoise_extended import BaseUnifiedNode` | `UnifiedIdModel` + `NodeMixin`: integer `parent_id`, UUID7 `uid` | UUID pk trees (`BaseNode`) |
+| `NodeMixin` | `from tortoise_extended import NodeMixin` | pk-free adjacency-list mixin stackable with any identity base | standalone without an identity base |
+| `BaseNode` | `from tortoise_extended import BaseNode` | primary graph-node base (UUID7 identity, no FK on edges) | ltree trees; stacking an identity base |
+| `BaseGraphNodeModel` | `from tortoise_extended import BaseGraphNodeModel` | old code only — deprecated alias of `BaseNode` | new code |
+| `BaseGraphEdgeModel` | `from tortoise_extended import BaseGraphEdgeModel` | typed/weighted edges between heterogeneous nodes | strict trees (`BaseHierarchyModel`) |
+| `BaseHierarchyModel` | `from tortoise_extended import BaseHierarchyModel` | ltree hierarchy (`path`, `name`, `parent_id`, `depth`, `namespace`) with `move_to()` | arbitrary graphs; direct `parent_id` changes via `save()` |
+| `SampleMixin` | `from tortoise_extended import SampleMixin` | pk-free TimescaleDB stream mixin for a custom identity base | alone or on tables that are not hypertables |
+| `BaseSample` | `from tortoise_extended import BaseSample` | append-heavy stream tables + typed rollups (`setup()`, `bulk_insert`) | tables whose time column is not covered by a PK/unique index |
+| `BaseTimeSeriesModel` | `from tortoise_extended import BaseTimeSeriesModel` | time-series subclass of `BaseSample` (identical behaviour, non-deprecated name) | old `BaseEventStreamModel`/`BaseLiveStreamModel` imports (removed) |
+| `BaseCacheableModel` | `from tortoise_extended import BaseCacheableModel` | model-level Redis caching after `RedisCache.init()` | no Redis extra configured; rows that must never be stale |
+| `CachedFieldsMixin` | `from tortoise_extended import CachedFieldsMixin` | refresh `CachedField`/`RedisPrimaryField` keys on `save()`/`delete()` — outermost base | models without cached fields |
+| `BaseUserModel` | `from tortoise_extended import BaseUserModel` | Django-style email/password auth (argon2id hashing in a thread) | OAuth/external identity or username-only login |
+
+### Time-series, TimescaleDB and migrations
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `HypertableManager` | `from tortoise_extended.timescale import HypertableManager` | create/list/drop hypertables, chunk operations (`move_chunk`, `reorder_chunk`, `merge_chunks`, `split_chunk`, `attach_chunk`, `detach_chunk`) and settings (`set_chunk_time_interval`, `set_number_partitions`, `set_integer_now_func`) | plain PostgreSQL tables (not TimescaleDB); non-empty tables without `migrate_data=True` |
+| `HypertableInfo` | `from tortoise_extended.timescale import HypertableInfo` | row returned by `HypertableManager.list_hypertables` | plain dict expected |
+| `CompressionManager` | `from tortoise_extended.timescale import CompressionManager` | enable/disable chunk compression, add compression policy, inspect stats | tables that are not hypertables |
+| `CompressionStats` | `from tortoise_extended.timescale import CompressionStats` | result of `CompressionManager.get_stats` | — |
+| `RetentionPolicy` | `from tortoise_extended.timescale import RetentionPolicy` | auto-drop old chunks (`drop_after`) / `set_retention` | keeping full history (use compression instead) |
+| `RetentionPolicyInfo` | `from tortoise_extended.timescale import RetentionPolicyInfo` | result row from `RetentionPolicy.list`/inspection | — |
+| `ContinuousAggregateManager` | `from tortoise_extended.timescale import ContinuousAggregateManager` | auto-refresh materialized aggregations; queries must use `time_bucket()` | one-off reports; queries without `time_bucket()` (rejected at validation) |
+| `ContinuousAggregateInfo` | `from tortoise_extended.timescale import ContinuousAggregateInfo` | result of `ContinuousAggregateManager.list` | — |
+| `JobsManager` | `from tortoise_extended import JobsManager` | TimescaleDB user-defined jobs: `add_job`, `alter_job`, `delete_job`, `run_job`, `list_jobs`, `delete_jobs_for_hypertable` | application-side scheduling (use an external worker); databases without TimescaleDB |
+| `JobInfo` | `from tortoise_extended import JobInfo` | one row from `JobsManager.list_jobs` | — |
+| `TimeBucketRow` | `from tortoise_extended import TimeBucketRow` | row from `time_series()`/`downsample()` (stream_id, bucket, value, count) | plain bucket rows (use `.values()`) |
+| `Aggregate` | `from tortoise_extended.timescale import Aggregate` | typed rollup aggregate (count/avg/sum/min/max/first/last) passed to `time_series()` | raw SQL for one-off aggregates |
+| `CreateHypertable` | `from tortoise_extended.migrations.operations import CreateHypertable` | hypertable conversion through the migration tool (Aerich) | runtime-only setups (`HypertableManager.create_hypertable`/`setup()`) |
+| `CreateContinuousAggregate` | `from tortoise_extended.migrations.operations import CreateContinuousAggregate` | continuous aggregate via migration writer | runtime-only setups |
+
+### Caching (Redis)
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `RedisCache` | `from tortoise_extended import RedisCache` | initialize the Redis backend (`RedisCache.init(url=…)`), get/close backend | no `redis` extra installed or no Redis server |
+| `RedisCacheBackend` | `from tortoise_extended import RedisCacheBackend` | concrete backend used by `RedisCache` | implementing a custom backend (`CacheBackend` protocol) |
+| `CachedQuerySet` | `from tortoise_extended import CachedQuerySet` | cache a QuerySet result (`CachedQuerySet(Model).filter(...).cache(ttl=…)`) | plain `Model.filter()` (it returns a standard QuerySet without `.cache()`) |
+| `cached` | `from tortoise_extended import cached` | cache an async function result by arguments | functions with side effects or non-serializable results |
+| `cached_method` | `from tortoise_extended import cached_method` | cache an instance method result | unhashable instance state |
+| `invalidate` | `from tortoise_extended import invalidate` | invalidate `@cached` keys by namespace-relative pattern | manually deleting keys in Redis |
+| `CacheBackend` | `from tortoise_extended.cache import CacheBackend` | implement a custom cache backend against the protocol | normal `RedisCache` use |
+| `CacheKey` | `from tortoise_extended.cache import CacheKey` | build/normalize cache keys (length-prefixed parts) | string concatenation of keys |
+| `CacheNamespace` | `from tortoise_extended.cache import CacheNamespace` | scope keys to a namespace | — |
+| `Serializer` | `from tortoise_extended.cache import Serializer` | implement a custom serializer | default JSON serializer suffices |
+| `JSONSerializer` | `from tortoise_extended.cache import JSONSerializer` | default JSON serialization | binary objects requiring pickle (opt in deliberately) |
+| `NullSerializer` | `from tortoise_extended.cache import NullSerializer` | store bytes/str unchanged without serialization | arbitrary Python objects |
+| `PickleSerializer` | `from tortoise_extended.cache import PickleSerializer` | legacy/complex objects — only with trusted writers (pickle is code execution) | untrusted cache content |
+
+### Query helpers, windows, fusion and full-text
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `paginate` | `from tortoise_extended import paginate` | offset pagination over a QuerySet → `PageInfo` | cursor/keyset pagination over huge tables (deep offsets get expensive) |
+| `PageInfo` | `from tortoise_extended import PageInfo` | page result metadata (`items`, `total`, `total_pages`, `has_next`, `has_prev`) | you only need `.limit()/.offset()` without counts |
+| `QuerySet.paginate` | method on any `QuerySet` | inline pagination without a free function | same as `paginate` |
+| `random_ordering` | `from tortoise_extended import random_ordering` | `QuerySet.random()` — `ORDER BY RANDOM()` | large tables where sorting everything is too expensive |
+| `distinct_on` | `from tortoise_extended import distinct_on` | `DISTINCT ON` with bound `where`/`params` → hydrated instances, one per group | portable SQL across backends (PostgreSQL-only) |
+| `bulk_insert` | `from tortoise_extended import bulk_insert` / `Model.bulk_insert` | asyncpg `COPY` ingestion for any model; explicit primary keys required | models with relations (refused) or DB-generated pks |
+| `row_number` | `from tortoise_extended import row_number` | window `ROW_NUMBER()` through `annotate()` | simple aggregates (use `count()`) |
+| `rank` / `dense_rank` / `ntile` | `from tortoise_extended import rank, dense_rank, ntile` | ranking window functions via the builder API | window clauses unsupported by the package (frame clauses are out of scope — see Windows page) |
+| `sum_over` / `avg_over` / `count_over` / `min_over` / `max_over` | `from tortoise_extended import sum_over` | windowed aggregates annotated next to each row | `GROUP BY` aggregates over the whole result |
+| `HybridSearch` | `from tortoise_extended import HybridSearch` | weighted vector + full-text (`ts_rank_cd`) ranking in one statement | keyword-only search (use upstream FTS) or vector-only search (distance filters) |
+| `reciprocal_rank_fusion` | `from tortoise_extended import reciprocal_rank_fusion` | merge ranked lists without comparable scores (RRF) | lists already on one comparable score scale (`weighted_score_fusion`) |
+| `weighted_score_fusion` | `from tortoise_extended import weighted_score_fusion` | merge lists with explicit weights over comparable scores | mixed metrics whose distances are not comparable (see `scores_from_hybrid_rows`) |
+| `diversity_rerank` | `from tortoise_extended import diversity_rerank` | MMR diversity re-ranking over embeddings | no diversity requirement (pure relevance ranking) |
+| `ranking_from_hits` | `from tortoise_extended import ranking_from_hits` | turn ordered hits into a fusion ranking list | — |
+| `scores_from_hybrid_rows` | `from tortoise_extended import scores_from_hybrid_rows` | build score maps from `HybridSearch` rows (known scoring formula) | raw `GraphVectorHit` (distance has no metric tag — that is why `scores_from_hits` is deliberately absent) |
+| `TSVectorField` | `from tortoise.contrib.postgres.fields import TSVectorField` | generated `tsvector` column (**upstream**; `config=` is mandatory) | — |
+| `SearchQuery` / `SearchRank` / `SearchHeadline` / `Lexeme` | `from tortoise.contrib.postgres.search import ...` | `tsquery` matching, `ts_rank`/`ts_rank_cd`, headlines (**upstream**) | building `ts_rank_cd` next to a vector distance — `HybridSearch` does that |
+
+### pgcrypto, lifecycle, plumbing and errors
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `Digest` / `DigestHex` | `from tortoise_extended import Digest, DigestHex` | raw / hex hash digest in the database (`pgcrypto`) | you need keyed hashing (`HMACDigest`) or application-side hashing whose input must stay out of SQL |
+| `HMACDigest` | `from tortoise_extended import HMACDigest` | keyed HMAC digest in the database | plain unkeyed hashes (`Digest`) |
+| `PGPSymEncrypt` / `PGPSymDecrypt` | `from tortoise_extended import PGPSymEncrypt, PGPSymDecrypt` | OpenPGP symmetric ciphertext/decryption in-database | ciphertext you plan to filter/index (`PGPEncryptedField` is not indexable); algorithms outside the allowlist (`PgCryptoError`) |
+| `PgCryptoError` | `from tortoise_extended import PgCryptoError` | catch an unsupported pgcrypto algorithm (raised at construction) | — |
+| `ensure_extensions` | `from tortoise_extended import ensure_extensions` | `CREATE EXTENSION IF NOT EXISTS` for the seven required extensions | databases where the role lacks privilege (surface `SetupError`/failure) |
+| `setup` | `from tortoise_extended import setup` | startup fan-out: extensions → schemas → each stream model's `setup()` | when you manage schemas/migrations externally |
+| `SetupReport` | `from tortoise_extended import SetupReport` | inspect what `setup()` ensured (extensions, stream tables, schemas) | — |
+| `SetupError` | `from tortoise_extended import SetupError` | catch startup failures (privilege, uninitialised Tortoise) | — |
+| `patch` | `from tortoise_extended import patch` | re-apply the idempotent monkey-patches manually (normally import does it) | relying on late import after `Tortoise.init()` (it raises instead) |
+| `TortoiseExtendedError` | `from tortoise_extended import TortoiseExtendedError` | base class for every domain error (catch-all) | catching a specific failure — use the subclass listed on the Exceptions page |
+
+**Exceptions** (all derive from `TortoiseExtendedError`; raised-when details on the
+[Exceptions](../api/exceptions.md) page): `CacheError` → `CacheKeyError`,
+`CacheSerializationError`, `CacheDataError`, `CacheBackendNotInitializedError`,
+`RedisCacheError`; `FieldDefinitionError`, `VectorFieldError`, `LTreeFieldError`,
+`IndexDefinitionError`; `GraphError` → `GraphTraversalError`, `HierarchyError`,
+`RecursiveCTEError`, `HybridSearchError`; `PgCryptoError`; `TimescaleError`,
+`MigrationOperationError`; `PatchConflictError`; `SetupError`; `TortoiseVersionError`;
+`VersionMismatchError`.
 
 ## Filter Syntax Cheat Sheet
 

@@ -43,7 +43,7 @@
 - **[Guides](guides/)**
   - [Caching — CachedField / RedisPrimaryField](guides/caching.md)
   - [Development & Testing](guides/development.md)
-  - [LLM Reference — When to Use What](guides/llm-reference.md)
+  - [LLM Reference — When to Use What (use / not-use matrix for every export)](guides/llm-reference.md)
   - [Migration Guide](guides/migration.md)
   - [Project-to-File-Tree Wiring](guides/project-file-tree.md)
   - [Performance Tuning](guides/performance.md)
