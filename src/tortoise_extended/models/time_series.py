@@ -1,20 +1,20 @@
-"""TimescaleDB event-stream base model with typed, ORM-style query helpers.
+"""TimescaleDB time-series base model with typed, ORM-style query helpers.
 
 Turns any subclass into a multi-stream time-series table:
 
-* **DDL** — :meth:`BaseLiveStreamModel.setup` idempotently creates the
+* **DDL** — :meth:`BaseTimeSeriesModel.setup` idempotently creates the
   hypertable, adds a space dimension on the stream column, installs the
   composite ``(stream, time DESC)`` index, and optionally wires compression
   and retention policies.
-* **Ingestion** — :meth:`BaseLiveStreamModel.bulk_insert` loads model
+* **Ingestion** — :meth:`BaseTimeSeriesModel.bulk_insert` loads model
   instances through asyncpg ``COPY`` (3-10x faster than ``bulk_create`` for
-  high-rate streams).
+  high-rate series).
 * **Queries** — the ORM-style helpers wrap the raw SQL that Tortoise cannot
   express (``DISTINCT ON``, ``time_bucket``, ``first``/``last``):
 
-  - :meth:`BaseLiveStreamModel.latest_per_stream` — newest event per stream.
-  - :meth:`BaseLiveStreamModel.time_series` — typed per-stream rollups.
-  - :meth:`BaseLiveStreamModel.in_range` — pure-ORM time/stream filter.
+  - :meth:`BaseTimeSeriesModel.latest_per_stream` — newest event per stream.
+  - :meth:`BaseTimeSeriesModel.time_series` — typed per-stream rollups.
+  - :meth:`BaseTimeSeriesModel.in_range` — pure-ORM time/stream filter.
 
 Requires: TimescaleDB extension
 
@@ -36,9 +36,9 @@ Usage::
 
     import tortoise_extended  # noqa: F401 — apply patches
     from tortoise import fields
-    from tortoise_extended.models import BaseLiveStreamModel
+    from tortoise_extended.models import BaseTimeSeriesModel
 
-    class Event(BaseLiveStreamModel):
+    class Event(BaseTimeSeriesModel):
         created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
         stream_id = fields.IntField()
         value = fields.FloatField()
@@ -72,7 +72,7 @@ Usage::
 from tortoise_extended.models.sample import BaseSample
 
 
-class BaseLiveStreamModel(BaseSample):
+class BaseTimeSeriesModel(BaseSample):
     """Abstract base for multi-stream time-series tables.
 
     Subclasses declare their own fields and **must** set

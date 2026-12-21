@@ -29,8 +29,8 @@ convention and lives under ``tortoise_extended.models``:
 * :class:`~tortoise_extended.models.sample.SampleMixin` +
   :class:`~tortoise_extended.models.sample.BaseSample` — pk-free TimescaleDB
   multi-stream mixin and BigInt-identity sample base.
-* :class:`~tortoise_extended.models.live_stream.BaseLiveStreamModel` —
-  live stream base subclassing ``BaseSample``.
+* :class:`~tortoise_extended.models.time_series.BaseTimeSeriesModel` —
+  time-series base subclassing ``BaseSample``.
 * :class:`~tortoise_extended.models.unified.UnifiedIdModel` — BigInt pk +
   UUID7 ``uid`` for cross-table / external references.
 * :class:`~tortoise_extended.models.unified_node.BaseUnifiedNode` — the
@@ -49,12 +49,12 @@ from .cached_mixin import CachedFieldsMixin
 from .graph_edge import BaseGraphEdgeModel
 from .graph_node import BaseGraphNodeModel
 from .hierarchy_model import BaseHierarchyModel
-from .live_stream import BaseLiveStreamModel
 from .mixins import TimestampEndMixin, TimestampMixin
 from .node import BaseNode, NodeMixin, NodeTree
 from .sample import BaseSample, SampleMixin
 from .soft_delete import BaseSoftDeleteModel, SoftDeleteQuerySet
 from .soft_delete_node import BaseSoftDeleteNode, SoftDeleteNodeQuerySet
+from .time_series import BaseTimeSeriesModel
 from .unified import UnifiedIdModel
 from .unified_node import BaseUnifiedNode
 from .versioned import VersionMixin
@@ -65,12 +65,12 @@ __all__ = [
     "BaseGraphEdgeModel",
     "BaseGraphNodeModel",
     "BaseHierarchyModel",
-    "BaseLiveStreamModel",
     "BaseModel",
     "BaseNode",
     "BaseSample",
     "BaseSoftDeleteModel",
     "BaseSoftDeleteNode",
+    "BaseTimeSeriesModel",
     "BaseUnifiedNode",
     "BaseUserModel",
     "CachedFieldsMixin",

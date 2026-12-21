@@ -5,11 +5,11 @@ Provides:
 - CompressionManager: Enable and manage compression
 - RetentionPolicy: Automatic data retention
 - ContinuousAggregateManager: Manage continuous aggregates
-- Aggregate / TimeBucketRow: typed helpers for the event-stream model (see
+- Aggregate / TimeBucketRow: typed helpers for the time-series model (see
   ``timescale.stream``)
 
 The multi-stream hypertable model itself lives in
-``tortoise_extended.models.live_stream`` (``BaseLiveStreamModel``) and
+``tortoise_extended.models.time_series`` (``BaseTimeSeriesModel``) and
 uses the helpers exported here.
 
 Usage (illustrative; needs async context + configured DB)::
