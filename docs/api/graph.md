@@ -33,14 +33,17 @@ Primary graph-node base `Node(NodeMixin, Model, TimestampMixin)`: the plain
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | `UUID7Field` | Primary key (time-ordered, index-friendly) |
-| `name` | `CharField(100)` | Node name |
 | `parent_id` | `UUIDField(null=True)` | Parent node ID (bare column, no FK) |
+| `name` | `CharField(100)` | Node name |
 | `depth` | `IntField(default=0)` | Hierarchy depth (root=0) |
 | `is_root` | `BooleanField(default=False)` | True if root node |
 | `child_count` | `IntField(default=0)` | Denormalized child count |
 | `namespace` | `CharField(100, default="default")` | Multi-tenant namespace |
 | `metadata_json` | `JSONField(default=dict)` | Arbitrary metadata |
 | `created_at` / `updated_at` | `DatetimeField` | From `TimestampMixin` |
+
+Listed in effective column order (pinned by root `Model`; see
+[Models → Column Order](models.md#column-order--pinned-on-root-model)).
 
 Traversal methods (`children()`, `descendants()`, `ancestors()`, `siblings()`,
 `path_to_root()`, `subtree()`, `is_leaf`) are the same as listed below.

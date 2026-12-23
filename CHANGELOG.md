@@ -6,6 +6,16 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ## [Unreleased]
 
+### Changed
+
+- Column order is now pinned for every model inheriting `tortoise_extended.models.Model`
+  (abstract and concrete, shipped bases included): primary key first, then the class's own
+  declared fields in class-body order, then inherited groups in declared base order — e.g.
+  `class Account(Model, TimestampMixin): name, age` is now `id, name, age, created_at,
+  updated_at`. Applied by a private `ModelMeta` subclass directly on the root `Model` —
+  plain `tortoise.models.Model` models keep Tortoise's order. Existing PostgreSQL tables
+  keep their column order; only new tables, `describe()` and generated column lists change.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added

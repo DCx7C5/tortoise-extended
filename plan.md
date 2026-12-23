@@ -4121,3 +4121,58 @@ paths.
 implementation scope (now states design-note-only immediate acceptance + rule-8-gated slices),
 and row 4935 `Files` listed `docs/api/indexes.md` outside the `if approved` gate (now
 `Files: plan.md (design note only); if approved: … docs/api/indexes.md, CHANGELOG.md`).
+
+## AE. Model column-order mechanism — rows 4939–4941 (2026-12-23)
+
+**Request:** `class MyModel(Model, TimestampMixin)` emitted `created_at` / `updated_at`
+before the class's own columns (Tortoise walks `reversed(cls.__mro__)`); user asked for a
+mechanism in our root `Model` that orders columns in relation to the inheritance order.
+
+**Q&A answers (2026-12-23, batched `question`):**
+- Target order: primary key first, then the class's own declared fields, then inherited
+  groups in declared base order.
+- Activation: only for models inheriting our root `Model` — no global Tortoise patch
+  ("we would recursively fuck things up").
+- Shipped bases (`Node`, `Edge`, `UserModel`, …) follow the same rule.
+
+**Rows:** 4939 `MODEL-FIELD-ORDER-MECHANISM` (high, completed), 4940
+`MODEL-FIELD-ORDER-TESTS` (high, depends 4939), 4941 `MODEL-FIELD-ORDER-DOCS` (medium,
+depends 4939; planner-direct).
+
+**Rule (implemented 4939):** private `_ModelMeta(ModelMeta)` metaclass on root `Model`
+(`src/tortoise_extended/models/base.py`): `_meta.pk_attr` first; own declared fields from
+class-body `attrs` in body order; inherited groups per declared base (model base →
+`_meta.fields_map` order; plain mixin → reverse-MRO ancestor `__dict__` Field order),
+first occurrence wins, remaining appended. `fields_map` and `fields_db_projection`
+reordered in place (dict identity preserved); `fields_db_projection_reverse`,
+`generated_db_fields`, `db_default_db_columns` recomputed. Field objects, filters,
+indexes, SQL untouched; relation fields appended later by Tortoise `Apps` stay appended;
+plain `tortoise.models.Model` models keep Tortoise order.
+
+**Measured orders (probe 2026-12-23, ALL_OK):** `MyModel(Model, TimestampMixin)` →
+`id, name, age, created_at, updated_at`; `Reverse(TimestampMixin, Model)` → `id, name,
+created_at, updated_at`; `Node` → `id, parent_id, name, depth, is_root, child_count,
+namespace, metadata_json, created_at, updated_at`; `Edge` → `id, source_id, target_id,
+edge_type, weight, properties, namespace, is_bidirectional, created_at, updated_at`;
+`UnifiedNode` → `id, parent_id, depth, is_root, child_count, namespace, metadata_json,
+uid`; `SoftDeleteNode` → `id, depth, is_root, child_count, namespace, metadata_json,
+deleted_at`; `SoftDeleteModel` → `id, deleted_at`; `UnifiedIdModel` → `id, uid`;
+`UserModel` → `id, email, password_hash, is_active, is_staff, is_superuser, last_login`;
+`HierarchyModel` unchanged (`id, path, name, parent_id, depth, namespace, created_at,
+updated_at`); concrete `Cat(Node)` → `id, code, parent_id, name, …`.
+
+**Files:** `src/tortoise_extended/models/base.py` (4939), `tests/test_field_order.py`
+(4940 — pure unit tests, no PG dependency), `docs/api/models.md`,
+`docs/api/graph.md`, `docs/architecture/design-decisions.md`, `CHANGELOG.md` (`[Unreleased]`
+→ Changed), this section (4941).
+
+**Verification:** 4939 — `css_type_check_and_lint_files` + `css_ide_lint_files` clean on
+`base.py`; probe ALL_OK; `uv run pytest tests/test_node_mixin.py tests/test_sample_mixin.py
+tests/test_exports.py -q` 386 passed. 4940 — `tests/test_field_order.py` 61 tests passed
+(pure metadata, no DB/skips; covers the 10 cases incl. dict identity, `source_field`
+mapping, derived tuples, plain Tortoise model untouched); combined run with adjacent
+suites 447 passed; `uv run ruff check --diff` clean; note `generated_db_fields` includes
+the generated auto pk `id` on extended models (matches Tortoise `finalise_fields()`,
+asserted as such). 4941 — docs edits applied (`docs/api/models.md` Column Order section,
+`docs/api/graph.md` Node field table aligned, `docs/architecture/design-decisions.md`
+section, `CHANGELOG.md` Unreleased/Changed); anchors/links checked.

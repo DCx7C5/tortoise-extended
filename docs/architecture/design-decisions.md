@@ -133,6 +133,45 @@ Provide small, well-indexed abstract base models:
 **Decision:** Reusable, minimal base classes save setup time without
 dictating the application schema.
 
+## Why Pinned Column Order on Our Root Model?
+
+### The Problem
+
+Tortoise ORM builds `fields_map` by walking `reversed(cls.__mro__)`, so for
+`class Account(Model, TimestampMixin)` the inherited `Model` fields and the mixin
+timestamps land before the class's own columns: `id, created_at, updated_at, name`.
+Columns appear in an order that reverses how the bases are written and shifts with base
+order (`(TimestampMixin, Model)` even puts the pk after the timestamps), which is
+surprising in DDL, `describe()` and COPY column lists.
+
+### Our Solution
+
+A private `_ModelMeta(ModelMeta)` metaclass on the root `tortoise_extended.models.Model`
+rewrites `_meta` after Tortoise builds it:
+
+1. the primary key first;
+2. the class's own declared fields in class-body order;
+3. inherited groups per declared base, left to right (model base `fields_map` order;
+   plain mixin reverse-MRO field order).
+
+`fields_map` and `fields_db_projection` are reordered in place (dict identity kept),
+`fields_db_projection_reverse`, `generated_db_fields` and `db_default_db_columns` are
+recomputed. Only metadata order changes — field objects, filters, indexes and SQL are
+untouched, and plain `tortoise.models.Model` models keep Tortoise's default order (no
+global monkey-patch).
+
+### Trade-offs
+
+- Existing PostgreSQL tables keep their column order (no `ALTER TABLE` reorder); only
+  new tables, `describe()` and generated column lists use the pinned order
+- Relation fields added later by Tortoise's app registry stay appended after the static
+  order
+- A subclass's own fields precede its parent's fields, so column order no longer mirrors
+  pre-order MRO position — documented in `docs/api/models.md`
+
+**Decision:** Pin column order inside our root `Model`'s metaclass only; Tortoise stays
+untouched.
+
 ## Why Raw SQL for Graph Expressions?
 
 ### The Problem

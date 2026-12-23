@@ -83,7 +83,71 @@ from tortoise_extended.models import (
 > `class X(CachedFieldsMixin, CacheableModel)`. Field-only mixins
 > (`TimestampMixin`, `TimestampEndMixin`, `PolymorphicRefMixin`,
 > `TemporalMemoryMixin`, `ProvenanceMixin`) may follow the base:
-> `class X(Model, TimestampMixin)`.
+> `class X(Model, TimestampMixin)`. Base order still decides method resolution and the
+> grouping order of inherited fields — field order itself is pinned separately (see
+> [Column Order](#column-order--pinned-on-root-model)).
+
+## Column Order — pinned on root `Model`
+
+Every model that inherits `tortoise_extended.models.Model` (abstract or concrete,
+including the shipped bases) gets a deterministic field / column order applied by a
+private `ModelMeta` metaclass:
+
+1. the primary key (`_meta.pk_attr`) first, when present;
+2. the class's own declared fields in class-body order;
+3. inherited fields per declared base, left to right — a model base contributes its
+   `_meta.fields_map` order, a plain mixin contributes Tortoise's collection order
+   (reverse-MRO ancestor classes first, then the mixin's own fields).
+
+Duplicate names keep their first position; any remaining fields are appended at the end.
+Only metadata order is rewritten (`fields_map`, `fields_db_projection`,
+`fields_db_projection_reverse`, `generated_db_fields`, `db_default_db_columns`); field
+objects, `source_field` column names, indexes and query behaviour are unchanged. Plain
+`tortoise.models.Model` models keep Tortoise's default order — there is no global patch.
+Relation fields (`ForeignKeyField`, `ManyToManyField`, backward relations) are appended
+later by Tortoise's app registry, after this static order.
+
+```python
+from tortoise import fields
+from tortoise_extended.models import Model, TimestampEndMixin, TimestampMixin
+
+class Account(Model, TimestampMixin):
+    name = fields.CharField(max_length=64)
+    age = fields.IntField(default=0)
+
+# fields_map / CREATE TABLE order: id, name, age, created_at, updated_at
+
+class Reversed(TimestampMixin, Model):
+    name = fields.CharField(max_length=64)
+
+# id, name, created_at, updated_at  — pk stays first regardless of base order
+
+class Multi(Model, TimestampMixin, TimestampEndMixin):
+    name = fields.CharField(max_length=64)
+
+# id, name, created_at, updated_at, ended_at  — duplicate created_at kept once
+```
+
+Shipped base orders (concrete columns, before any subclass fields):
+
+| Base | Field order |
+|------|-------------|
+| `Node` | `id`, `parent_id`, `name`, `depth`, `is_root`, `child_count`, `namespace`, `metadata_json`, `created_at`, `updated_at` |
+| `Edge` | `id`, `source_id`, `target_id`, `edge_type`, `weight`, `properties`, `namespace`, `is_bidirectional`, `created_at`, `updated_at` |
+| `UnifiedNode` | `id`, `parent_id`, `depth`, `is_root`, `child_count`, `namespace`, `metadata_json`, `uid` |
+| `SoftDeleteNode` | `id`, `depth`, `is_root`, `child_count`, `namespace`, `metadata_json`, `deleted_at` |
+| `SoftDeleteModel` | `id`, `deleted_at` |
+| `UnifiedIdModel` | `id`, `uid` |
+| `UserModel` | `id`, `email`, `password_hash`, `is_active`, `is_staff`, `is_superuser`, `last_login` |
+
+A concrete subclass adds its own declared fields directly after the pk and before its
+parent's inherited group — e.g. `class Category(Node): code = ...` starts
+`id, code, parent_id, name, …`.
+
+**Migrations / existing tables.** PostgreSQL keeps an existing table's column order —
+`ALTER TABLE` does not reorder columns. Only newly created tables (`generate_schemas`,
+fresh migrations), `describe()` and generated column lists (e.g. the `bulk_insert` COPY
+column list) follow the pinned order.
 
 ---
 
