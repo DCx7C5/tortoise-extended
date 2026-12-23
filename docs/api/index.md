@@ -15,18 +15,22 @@ API documentation for the public modules.
 - **[Graph Vector Search](graph-vector-search.md)** — single-query vector + graph compositor with typed results
 - **[Pathfinding](pathfinding.md)** — Shortest path, all paths, cycle detection
 - **[Hybrid Search](hybrid-search.md)** — Vector + FTS weighted scoring
+- **[Hybrid Retriever](hybrid-retriever.md)** — one-call retrieval over hybrid search + graph branches, fused and hydrated into typed `RetrieverHit` structs
 - **[Full-Text Search](full-text-search.md)** — upstream `TSVectorField`, `SearchQuery`, `SearchRank`, `SearchHeadline`, `Lexeme` — and the four traps
 - **[Fusion](fusion.md)** — RRF, weighted score fusion, MMR diversity re-ranking (pure Python)
+- **[Decay & Recency Scoring](decay.md)** — pure deterministic `decay_score` / `recency_score` exponential half-life helpers (no DB, no embeddings)
+- **[Optional Adapter Protocols](../guides/adapters.md)** — optional structural protocols for specialized graph engines, BM25/keyword rankers, external re-rankers (composes with the `HybridRetriever` reranker hook) and in-database embedding/LLM adapters; no hard dependencies
 - **[Window Functions](windows.md)** — `row_number`, `rank`, `dense_rank`, `ntile` and `sum_over`/`avg_over`/`count_over`/`min_over`/`max_over` analytics builders for `annotate()`
 - **[Pagination](pagination.md)** — `QuerySet.paginate(page, page_size)` and the `PageInfo` metadata
 - **[QuerySet helpers](queryset.md)** — `QuerySet.random()` (random ordering) and `distinct_on()` (`DISTINCT ON`, hydrated instances)
-- **[pgcrypto](pgcrypto.md)** — pgcrypto query helpers (Digest, DigestHex, HMACDigest, PGPSymEncrypt, PGPSymDecrypt)
-- **[Graph (Node/Edge/Hierarchy)](graph.md)** — BaseNode, BaseGraphEdgeModel, BaseHierarchyModel base classes (BaseGraphNodeModel is the deprecated alias)
-- **[Model Bases](models.md)** — BaseModel, UnifiedIdModel, BaseUserModel, BaseSoftDeleteModel + SoftDeleteQuerySet, TimestampMixin
+- **[pgcrypto](pgcrypto.md)** — pgcrypto query helpers (Digest, DigestHex, HMACDigest)
+- **[Graph (Node/Edge/Hierarchy)](graph.md)** — `Node`, `Edge`, `HierarchyModel` base classes
+- **[Model Bases](models.md)** — root `Model`, `UnifiedIdModel`, `UserModel`, `SoftDeleteModel` + `SoftDeleteQuerySet`, plain mixins (`NodeMixin`, `SampleMixin`, `CachedFieldsMixin`, `VersionMixin`, `PolymorphicRefMixin`), field-only `TimestampMixin`, `TimestampEndMixin`
+- **[Memory Primitives](memory.md)** — field-only `TemporalMemoryMixin` (`valid_from` / `valid_to` / `recorded_at`) and `supersede` helper (timestamp retirement, never hard DELETE); field-only `ProvenanceMixin` (`source` / `confidence` / `extraction_metadata`) with `ExtractionMetadata` contract
 - **[TimescaleDB](timescale.md)** — HypertableManager (hypertables, chunks, settings), CompressionManager, RetentionPolicy, JobsManager, ContinuousAggregateManager
-- **[Time-Series Models](time-series.md)** — BaseSample + BaseTimeSeriesModel (time-series subclass): hypertables, COPY ingestion, typed rollups
-- **[Cache (Redis)](cache.md)** — RedisCache, BaseCacheableModel, CachedQuerySet, decorators
-- **[Exceptions](exceptions.md)** — domain error hierarchy (all derive from `TortoiseExtendedError`)
+- **[Time-Series Models](time-series.md)** — SampleModel + TimeSeriesModel (time-series subclass): hypertables, COPY ingestion, typed rollups
+- **[Cache (Redis)](cache.md)** — RedisCache, CacheableModel, CachedQuerySet, decorators
+- **[Exceptions](exceptions.md)** — domain error hierarchy (all derive from `TortoiseExtendedError`, incl. `PolymorphicRefError`)
 - **[Migrations](migrations.md)** — CreateHypertable, CreateContinuousAggregate migration operations
 
 ## Quick Reference
@@ -51,7 +55,12 @@ from tortoise_extended import L1Distance, L2Distance, CosineDistance, InnerProdu
 from tortoise_extended import similarity, word_similarity, strict_word_similarity, show_trgm
 from tortoise_extended import nlevel, subltree, subpath, lca, ltree2text, text2ltree
 from tortoise_extended import GraphTraversal, GraphVectorSearch, HybridSearch, Graph
+from tortoise_extended import HybridRetriever, RetrieverHit
 from tortoise_extended import shortest_path, all_paths, find_cycles
+from tortoise_extended import (
+    decay_score,
+    recency_score,
+)
 from tortoise_extended import (
     reciprocal_rank_fusion,
     weighted_score_fusion,
@@ -64,28 +73,49 @@ from tortoise_extended import (
 ### Graph
 
 ```python
-from tortoise_extended import (
-    BaseNode,
+from tortoise_extended.models import (
+    Edge,
+    HierarchyModel,
+    Node,
     NodeMixin,
-    BaseGraphEdgeModel,
-    BaseHierarchyModel,
-    BaseGraphNodeModel,  # deprecated alias of BaseNode
-    BaseUnifiedNode,     # UnifiedIdModel + NodeMixin (integer parent_id)
-    BaseSoftDeleteNode,  # BaseSoftDeleteModel + NodeMixin (subtree soft delete)
+    SoftDeleteNode,  # SoftDeleteModel + NodeMixin (subtree soft delete)
     SoftDeleteNodeQuerySet,
+    UnifiedNode,     # UnifiedIdModel + NodeMixin (integer parent_id)
 )
 ```
 
 ### Model Bases
 
 ```python
-from tortoise_extended import (
-    BaseModel,
-    UnifiedIdModel,
-    TimestampMixin,
-    BaseSoftDeleteModel,
+from tortoise_extended.models import (
+    CacheableModel,
+    CachedFieldsMixin,
+    Edge,
+    ExtractionMetadata,
+    HierarchyModel,
+    Model,
+    Node,
+    NodeMixin,
+    NodeTree,
+    PolymorphicRefMixin,
+    ProvenanceMixin,
+    SampleMixin,
+    SampleModel,
+    SoftDeleteModel,
+    SoftDeleteNode,
+    SoftDeleteNodeQuerySet,
     SoftDeleteQuerySet,
-    BaseUserModel,
+    TemporalMemoryMixin,
+    TimeSeriesModel,
+    TimestampEndMixin,
+    TimestampMixin,
+    UnifiedIdModel,
+    UnifiedNode,
+    UserModel,
+    VersionMixin,
+    ref_label,
+    resolve_ref_model,
+    supersede,
 )
 ```
 
@@ -98,8 +128,24 @@ from tortoise_extended.timescale import (
     ContinuousAggregateManager,
     JobsManager,
 )
-from tortoise_extended import BaseSample, BaseTimeSeriesModel, TimeBucketRow, JobInfo, JobsManager  # BaseTimeSeriesModel is a time-series subclass of BaseSample
+from tortoise_extended import TimeBucketRow, JobInfo, JobsManager
+from tortoise_extended.models import SampleModel, TimeSeriesModel  # TimeSeriesModel subclasses SampleModel
 ```
+
+### Adapter protocols
+
+```python
+from tortoise_extended import (
+    BaseGraphEngineAdapter,
+    BaseBM25RankerAdapter,
+    BaseRerankerAdapter,
+    BaseEmbeddingAdapter,
+    BaseLLMAdapter,
+)
+```
+
+Optional structural `typing.Protocol` contracts; implementations stay outside core — see
+[Optional Engine & Model Adapters](../guides/adapters.md).
 
 ### Lifecycle
 
@@ -115,21 +161,18 @@ extensions → schemas (when requested) → each stream model's `setup()`. See
 ```python
 from tortoise_extended import (
     RedisCache,
-    BaseCacheableModel,
     CachedQuerySet,
     cached,
     cached_method,
     invalidate,
 )
+from tortoise_extended.models import CacheableModel
 ```
 
 ### pgcrypto
 ```python
-from tortoise_extended.expressions.pgcrypto import (
-    Digest, DigestHex, HMACDigest,
-    PGPSymEncrypt, PGPSymDecrypt,
-)
-# or from the package root: from tortoise_extended import Digest, DigestHex, HMACDigest, PGPSymEncrypt, PGPSymDecrypt
+from tortoise_extended.expressions.pgcrypto import Digest, DigestHex, HMACDigest
+# or from the package root: from tortoise_extended import Digest, DigestHex, HMACDigest
 ```
 
 ### Pagination
@@ -163,6 +206,7 @@ from tortoise_extended import (
     GraphError,
     GraphTraversalError,
     HierarchyError,
+    PolymorphicRefError,
     RecursiveCTEError,
     HybridSearchError,
     PgCryptoError,

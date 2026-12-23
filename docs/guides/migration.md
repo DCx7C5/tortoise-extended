@@ -7,7 +7,7 @@
 There is no PyPI release yet, so install from git and pin a release tag:
 
 ```bash
-uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.4.0"
+uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.5.0"
 ```
 
 ### Step 2: Import Before Tortoise
@@ -228,17 +228,30 @@ for node in nodes:
         description=node["n"]["description"],
     )
 
-# Import relationships
+# Import relationships (Edge columns: source_id / target_id / edge_type)
 for rel in rels:
     source = await Entity.get(title=rel["a"]["name"])
     target = await Entity.get(title=rel["b"]["name"])
+    # With Edge-based models these are plain UUID identifier columns
+    # (no FK): pass node identifiers, not model instances.
     await Relationship.create(
-        source=source,
-        target=target,
-        type=rel["r"]["type"],
+        source_id=source.pk,
+        target_id=target.pk,
+        edge_type=rel["r"]["type"],
         weight=rel["r"].get("weight", 1.0),
     )
 ```
+
+> **Graph model contract:** `Relationship` declared as `class Relationship(Edge)`
+> takes `source_id` / `target_id` / `edge_type` (not `source=` / `target=` /
+> `type=`) and must redeclare `Meta.indexes` — the abstract base's indexes are
+> not inherited. For a `Node`-style model, endpoints are UUID identifiers
+> (UUID7 pk, or `uid` for `UnifiedIdModel`/`UnifiedNode`); a bare
+> `SoftDeleteNode` has a BigInt pk, so stack it with `Node`. If endpoints are
+> non-UUID columns, keep the identifiers' types matching the declared fields.
+> The same endpoint rule applies to `NodeMixin.connect()` / `neighbours()`:
+> UUID endpoint columns resolve to `uid` when declared, else the UUID pk, and
+> require a persisted node; integer-keyed endpoint models keep the pk.
 
 ### Step 3: Replace Cypher Queries
 

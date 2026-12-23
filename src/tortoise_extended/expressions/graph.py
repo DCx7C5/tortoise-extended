@@ -9,11 +9,21 @@ the pathfinding helpers (:func:`~tortoise_extended.expressions.pathfinding.short
 The facade itself adds no SQL — every query is one of those builders, or an
 ordinary Tortoise queryset used to hydrate returned rows into model instances.
 
-Node models must satisfy the builders' shared schema contract: an ``id``
-primary-key column, a ``name`` text column and an integer ``depth`` column.
-Edge models declare ``source_id`` / ``target_id`` (customizable), and
-``is_bidirectional`` when directed traversal is used; ``edge_type`` /
-``weight`` / ``namespace`` are optional and written only when declared.
+Node models must satisfy the builders' shared schema contract: a ``name``
+text column and an integer ``depth`` column, plus the joined node key field —
+the primary-key attribute by default, selectable with the ``node_key``
+constructor keyword (for example ``node_key="uid"`` on a ``UnifiedNode``-style
+model whose UUID is not its BigInt primary key). Edge models declare
+``source_id`` / ``target_id`` (customizable), and ``is_bidirectional`` when
+directed traversal is used; ``edge_type`` / ``weight`` / ``namespace`` are
+optional and written only when declared.
+
+The facade reads endpoint values (``link`` / ``unlink`` / ``neighbours`` /
+``shortest_path`` / ``find_cycles``) and the vector-search seed from the
+resolved node key field, and hydrates results by it. Unlike ``NodeMixin`` edge
+sugar, ``node_key`` is never auto-selected to ``uid``: a UUID-endpoint edge
+model paired with a non-UUID node key raises ``GraphTraversalError`` (a
+``GraphError`` subclass) until ``node_key="uid"`` is passed.
 
 Usage::
 
@@ -35,6 +45,10 @@ from tortoise.models import Model
 
 from tortoise_extended._types import CacheValue, RowValue
 from tortoise_extended.exceptions import GraphError
+from tortoise_extended.expressions._edge_filter import (
+    namespace_field as _namespace_field,
+)
+from tortoise_extended.expressions._node_key import node_key_column as _node_key_column
 from tortoise_extended.expressions.graph_traversal import GraphTraversal
 from tortoise_extended.expressions.graph_vector_search import (
     GraphVectorHit,
@@ -54,31 +68,41 @@ class Graph[ModelT: Model]:
     """Graph operations bound to one node model and one edge model.
 
     The constructor validates the edge field names once, so every method can
-    assume the configured columns exist. The node model must declare ``id``,
-    ``name`` and ``depth`` (the recursive-CTE contract of
+    assume the configured columns exist. The node model must declare ``name``
+    and ``depth`` plus the resolved node key field (the pk attribute by default,
+    or the ``node_key`` field — the recursive-CTE contract of
     :class:`GraphTraversal` and the pathfinding helpers); the edge model must
     declare the configured source/target fields.
 
     Namespace scoping: :meth:`link` and :meth:`unlink` write and filter the
     edge ``namespace`` column when the edge model declares one, and every
     node passed to the facade must belong to the facade's namespace when the
-    node model declares a ``namespace`` column. The recursive-CTE builders are
-    table-wide (they have no namespace predicate), so :meth:`neighbours`
-    scopes its hydrated result to the facade namespace while
-    :meth:`shortest_path` / :meth:`find_cycles` remain namespace-agnostic —
-    filtering a path's nodes would break its contiguity.
+    node model declares a ``namespace`` column. The facade forwards its
+    namespace to the composed :class:`GraphTraversal`, pathfinding helpers and
+    :class:`GraphVectorSearch`, so the recursive CTEs filter on the projected
+    ``namespace`` column when the relevant model declares one (models without
+    the column keep their SQL byte-identical), and hydration stays inside the
+    facade namespace.
 
     Args:
         node_model: Tortoise ORM model for graph nodes.
         edge_model: Tortoise ORM model for graph edges.
-        namespace: Namespace written to edges and required of every node.
+        namespace: Namespace written to edges, required of every node, and
+            passed to the traversal / pathfinding / vector-search builders as
+            their namespace predicate.
         source_field: Edge field holding the source node id.
         target_field: Edge field holding the target node id.
         edge_type_field: Edge field holding the relationship type.
+        node_key: Node field to join on (default: the model's primary-key
+            attribute). Must be projectable and, for UUID-endpoint edge
+            models, a UUID field (pass ``node_key="uid"`` for a
+            ``UnifiedNode``-style model). Never auto-selected to ``uid``.
 
     Raises:
         GraphError: If the edge model does not declare
-            ``source_field`` / ``target_field`` / ``edge_type_field``.
+            ``source_field`` / ``target_field`` / ``edge_type_field``,
+            ``namespace`` is blank, or ``node_key`` is not a valid join key
+            (raised as ``GraphTraversalError``, a ``GraphError`` subclass).
 
     Usage (illustrative; needs async context + configured DB)::
 
@@ -100,6 +124,7 @@ class Graph[ModelT: Model]:
         source_field: str = "source_id",
         target_field: str = "target_id",
         edge_type_field: str = "edge_type",
+        node_key: str | None = None,
     ) -> None:
         edge_fields = edge_model._meta.fields_map
         for name in (source_field, target_field, edge_type_field):
@@ -109,12 +134,24 @@ class Graph[ModelT: Model]:
                     f"missing the {name!r} field. "
                     f"Declared fields: {', '.join(sorted(edge_fields))}."
                 )
+        if not namespace.strip():
+            raise GraphError(f"namespace must be a non-empty string; got {namespace!r}")
         self._node_model = node_model
         self._edge_model = edge_model
         self._namespace = namespace
         self._source_field = source_field
         self._target_field = target_field
         self._edge_type_field = edge_type_field
+        # Resolve the node join key once: validates the field against the
+        # node model projection and requires a UUID field when the edge
+        # endpoints are UUID-derived (GraphTraversalError, a GraphError).
+        self._node_key_field, _ = _node_key_column(
+            node_model,
+            node_key,
+            edge_model=edge_model,
+            source_field=source_field,
+            target_field=target_field,
+        )
         # Built once: GraphTraversal validates the fields again and quotes the
         # table/column identifiers for its recursive CTEs.
         self._traversal = GraphTraversal(
@@ -122,6 +159,8 @@ class Graph[ModelT: Model]:
             edge_model,
             source_field=source_field,
             target_field=target_field,
+            node_key=self._node_key_field,
+            namespace=namespace,
         )
 
     # ------------------------------------------------------------------
@@ -138,7 +177,8 @@ class Graph[ModelT: Model]:
 
         Raises:
             GraphError: If the node's class is not the facade node model, the
-                node belongs to another namespace, or the node is unpersisted.
+                node belongs to another namespace, the node is unpersisted, or
+                the resolved node key field has no value.
         """
         if not isinstance(node, self._node_model):
             raise GraphError(
@@ -146,8 +186,9 @@ class Graph[ModelT: Model]:
                 f"{self._node_model.__name__}: this Graph is bound to "
                 f"{self._node_model.__name__} nodes."
             )
-        if "namespace" in self._node_model._meta.fields_map:
-            node_namespace = getattr(node, "namespace", None)
+        node_namespace_field = _namespace_field(self._node_model)
+        if node_namespace_field is not None:
+            node_namespace = getattr(node, node_namespace_field, None)
             if node_namespace != self._namespace:
                 raise GraphError(
                     f"{role} is in namespace {node_namespace!r}; this Graph is "
@@ -155,6 +196,15 @@ class Graph[ModelT: Model]:
                 )
         if node.pk is None:
             raise GraphError(f"{role} is unpersisted: save it before using it.")
+        # An unsaved Node already carries a generated UUID7 pk, so the pk
+        # check alone is not enough; the resolved key value must exist too.
+        if node._saved_in_db is not True:
+            raise GraphError(f"{role} is unpersisted: save it before using it.")
+        if getattr(node, self._node_key_field, None) is None:
+            raise GraphError(
+                f"{role} is unpersisted or has no {self._node_key_field!r} "
+                "value: save it before using it."
+            )
 
     # ------------------------------------------------------------------
     # Hydration
@@ -169,7 +219,8 @@ class Graph[ModelT: Model]:
         """Load model instances for *ids*, preserving the input order.
 
         Args:
-            ids: Primary keys in result order; duplicates are collapsed.
+            ids: Node key values in result order (the resolved ``node_key``
+                field); duplicates are collapsed.
             scoped: Filter the loaded rows to the facade namespace when the
                 node model declares a ``namespace`` column.
 
@@ -180,15 +231,17 @@ class Graph[ModelT: Model]:
         if not ids:
             return []
         filters: dict[str, RowValue | list[RowValue]] = {
-            "pk__in": cast(list[RowValue], list(ids)),
+            f"{self._node_key_field}__in": cast(list[RowValue], list(ids)),
         }
-        if scoped and "namespace" in self._node_model._meta.fields_map:
-            filters["namespace"] = self._namespace
+        node_namespace_field = _namespace_field(self._node_model)
+        if scoped and node_namespace_field is not None:
+            filters[node_namespace_field] = self._namespace
         nodes = await self._node_model.filter(**filters)
-        by_pk: dict[int | str | UUID, ModelT] = {
-            cast(int | str | UUID, node.pk): node for node in nodes
+        by_key: dict[int | str | UUID, ModelT] = {
+            cast(int | str | UUID, getattr(node, self._node_key_field)): node
+            for node in nodes
         }
-        return [by_pk[key] for key in ids if key in by_pk]
+        return [by_key[key] for key in ids if key in by_key]
 
     # ------------------------------------------------------------------
     # Writes
@@ -240,8 +293,9 @@ class Graph[ModelT: Model]:
                 "pass only fields the edge model declares."
             )
         payload: dict[str, CacheValue] = dict(attrs)
-        if "namespace" in edge_fields:
-            payload["namespace"] = self._namespace
+        edge_namespace_field = _namespace_field(self._edge_model)
+        if edge_namespace_field is not None:
+            payload[edge_namespace_field] = self._namespace
         if edge_type is not None:
             if self._edge_type_field not in edge_fields:
                 raise GraphError(
@@ -257,8 +311,12 @@ class Graph[ModelT: Model]:
                     "omit weight or use an edge model that declares it."
                 )
             payload["weight"] = weight
-        payload[self._source_field] = cast(CacheValue, source.pk)
-        payload[self._target_field] = cast(CacheValue, target.pk)
+        payload[self._source_field] = cast(
+            CacheValue, getattr(source, self._node_key_field)
+        )
+        payload[self._target_field] = cast(
+            CacheValue, getattr(target, self._node_key_field)
+        )
         return await self._edge_model.create(using_db=None, **payload)
 
     async def unlink(
@@ -292,11 +350,12 @@ class Graph[ModelT: Model]:
         self._require_node(target, role="target")
         edge_fields = self._edge_model._meta.fields_map
         filters: dict[str, RowValue | list[RowValue]] = {
-            self._source_field: cast(RowValue, source.pk),
-            self._target_field: cast(RowValue, target.pk),
+            self._source_field: cast(RowValue, getattr(source, self._node_key_field)),
+            self._target_field: cast(RowValue, getattr(target, self._node_key_field)),
         }
-        if "namespace" in edge_fields:
-            filters["namespace"] = self._namespace
+        edge_namespace_field = _namespace_field(self._edge_model)
+        if edge_namespace_field is not None:
+            filters[edge_namespace_field] = self._namespace
         if edge_type is not None:
             if self._edge_type_field not in edge_fields:
                 raise GraphError(
@@ -322,9 +381,10 @@ class Graph[ModelT: Model]:
         """Return the direct neighbours of *node* as model instances.
 
         Delegates to :meth:`GraphTraversal.neighbors` (one hop) and hydrates
-        the returned rows through the node model. When the node model
-        declares a ``namespace`` column the hydrated result is scoped to the
-        facade namespace; the CTE walk itself has no namespace predicate.
+        the returned rows through the node model. The traversal carries the
+        facade namespace, so the CTE filters on a projected ``namespace``
+        column when the node or edge model declares one, and hydration is
+        scoped to the facade namespace as well.
 
         Args:
             node: Starting node (facade node model, facade namespace,
@@ -334,6 +394,12 @@ class Graph[ModelT: Model]:
 
         Returns:
             Hydrated neighbour nodes, closest first (ties by name).
+
+        Warns:
+            UserWarning: Through :meth:`GraphTraversal.neighbors` if the
+                traversal actually reaches the depth threshold (5 hops) — a
+                one-hop call normally does not. The facade does not add a
+                second warning.
 
         Raises:
             GraphError: If *node* fails validation, ``edge_type`` is requested
@@ -349,7 +415,7 @@ class Graph[ModelT: Model]:
                 f"with edge_type_field={self._edge_type_field!r}."
             )
         rows = await self._traversal.neighbors(
-            node.pk,
+            cast(int | str | UUID, getattr(node, self._node_key_field)),
             direction=direction,
             edge_type=edge_type,
             max_depth=1,
@@ -367,8 +433,9 @@ class Graph[ModelT: Model]:
 
         Delegates to :func:`~tortoise_extended.expressions.pathfinding.shortest_path`
         and loads the path rows into model instances in path order. The
-        builder has no namespace predicate, so the path may cross nodes of
-        other namespaces; filtering would break contiguity.
+        facade namespace is passed to the builder, which filters the walk on
+        a projected ``namespace`` column when the node or edge model declares
+        one (keeping the path contiguous); hydration is scoped as well.
 
         Args:
             source: Starting node (facade node model, facade namespace,
@@ -381,6 +448,11 @@ class Graph[ModelT: Model]:
             Nodes from *source* to *target* inclusive, or an empty list when
             no path exists.
 
+        Warns:
+            UserWarning: Through the delegated pathfinding builder when the
+                returned path's hop count reaches the depth threshold (5);
+                the facade does not add a second warning.
+
         Raises:
             GraphError: If a node has the wrong class, belongs to another
                 namespace or is unpersisted.
@@ -391,16 +463,18 @@ class Graph[ModelT: Model]:
         rows = await _shortest_path(
             self._node_model,
             self._edge_model,
-            from_id=source.pk,
-            to_id=target.pk,
+            from_id=cast(int | str | UUID, getattr(source, self._node_key_field)),
+            to_id=cast(int | str | UUID, getattr(target, self._node_key_field)),
             max_hops=max_hops,
             source_field=self._source_field,
             target_field=self._target_field,
+            node_key=self._node_key_field,
+            namespace=self._namespace,
         )
         if not rows:
             return []
-        ids = [cast(int | str | UUID, row["id"]) for row in rows]
-        return await self._hydrate(ids)
+        ids = [row["id"] for row in rows]
+        return await self._hydrate(ids, scoped=True)
 
     async def find_cycles(self) -> list[list[ModelT]]:
         """Return every simple cycle in the graph, hydrated.
@@ -408,10 +482,17 @@ class Graph[ModelT: Model]:
         Delegates to :func:`~tortoise_extended.expressions.pathfinding.find_cycles`
         with the builder defaults (maximum depth 10, at most 100 cycles) and
         loads each cycle's nodes into model instances. Cycles do not repeat
-        their closing node.
+        their closing node. The facade namespace scopes the walk on a
+        projected ``namespace`` column when the node or edge model declares
+        one; hydration is scoped as well.
 
         Returns:
             One node list per cycle; empty when the graph is acyclic.
+
+        Warns:
+            UserWarning: Through the delegated pathfinding builder when the
+                longest returned cycle reaches the depth threshold (5 nodes /
+                hops); the facade does not add a second warning.
 
         Raises:
             GraphError: If the edge model no longer declares the configured
@@ -422,9 +503,11 @@ class Graph[ModelT: Model]:
             self._edge_model,
             source_field=self._source_field,
             target_field=self._target_field,
+            node_key=self._node_key_field,
+            namespace=self._namespace,
         )
         return [
-            await self._hydrate([cast(int | str | UUID, row["id"]) for row in cycle])
+            await self._hydrate([row["id"] for row in cycle], scoped=True)
             for cycle in cycles
         ]
 
@@ -444,7 +527,9 @@ class Graph[ModelT: Model]:
         graph from the seed and ranks the reached nodes by their distance to
         *vector*. ``seed`` is required — a graph + vector search has no
         meaning without a start node, and the facade does not invent a
-        vector-only mode.
+        vector-only mode. The facade namespace is forwarded, so the CTE walk
+        and the returned hits are scoped to it when the node or edge model
+        declares a ``namespace`` column.
 
         Args:
             vector: Query embedding (a float sequence or a pgvector literal
@@ -461,6 +546,11 @@ class Graph[ModelT: Model]:
             Typed hits ordered by similarity (best first); each hit wraps a
             hydrated node instance plus ``distance`` and ``hops``.
 
+        Warns:
+            UserWarning: Through :meth:`GraphVectorSearch.search` when the
+                maximum ``hops`` among the returned hits reaches the depth
+                threshold (5); the facade does not add a second warning.
+
         Raises:
             GraphError: If *seed* has the wrong class, belongs to another
                 namespace or is unpersisted; or if the node model lacks the
@@ -471,11 +561,13 @@ class Graph[ModelT: Model]:
             node_model=self._node_model,
             edge_model=self._edge_model,
             query_vector=list(vector),
-            seed_id=seed.pk,
+            seed_id=cast(int | str | UUID, getattr(seed, self._node_key_field)),
             max_hops=max_hops,
             distance_metric=metric,
             max_results=k,
             min_distance=min_distance,
             source_field=self._source_field,
             target_field=self._target_field,
+            node_key=self._node_key_field,
+            namespace=self._namespace,
         ).search()

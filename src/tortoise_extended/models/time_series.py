@@ -2,19 +2,19 @@
 
 Turns any subclass into a multi-stream time-series table:
 
-* **DDL** — :meth:`BaseTimeSeriesModel.setup` idempotently creates the
+* **DDL** — :meth:`TimeSeriesModel.setup` idempotently creates the
   hypertable, adds a space dimension on the stream column, installs the
   composite ``(stream, time DESC)`` index, and optionally wires compression
   and retention policies.
-* **Ingestion** — :meth:`BaseTimeSeriesModel.bulk_insert` loads model
+* **Ingestion** — :meth:`TimeSeriesModel.bulk_insert` loads model
   instances through asyncpg ``COPY`` (3-10x faster than ``bulk_create`` for
   high-rate series).
 * **Queries** — the ORM-style helpers wrap the raw SQL that Tortoise cannot
   express (``DISTINCT ON``, ``time_bucket``, ``first``/``last``):
 
-  - :meth:`BaseTimeSeriesModel.latest_per_stream` — newest event per stream.
-  - :meth:`BaseTimeSeriesModel.time_series` — typed per-stream rollups.
-  - :meth:`BaseTimeSeriesModel.in_range` — pure-ORM time/stream filter.
+  - :meth:`TimeSeriesModel.latest_per_stream` — newest event per stream.
+  - :meth:`TimeSeriesModel.time_series` — typed per-stream rollups.
+  - :meth:`TimeSeriesModel.in_range` — pure-ORM time/stream filter.
 
 Requires: TimescaleDB extension
 
@@ -36,9 +36,9 @@ Usage::
 
     import tortoise_extended  # noqa: F401 — apply patches
     from tortoise import fields
-    from tortoise_extended.models import BaseTimeSeriesModel
+    from tortoise_extended.models import TimeSeriesModel
 
-    class Event(BaseTimeSeriesModel):
+    class Event(TimeSeriesModel):
         created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
         stream_id = fields.IntField()
         value = fields.FloatField()
@@ -69,10 +69,10 @@ Usage::
     await Event.in_range(now - timedelta(hours=1), now, stream_ids=[1]).all()
 """
 
-from tortoise_extended.models.sample import BaseSample
+from tortoise_extended.models.sample import SampleModel
 
 
-class BaseTimeSeriesModel(BaseSample):
+class TimeSeriesModel(SampleModel):
     """Abstract base for multi-stream time-series tables.
 
     Subclasses declare their own fields and **must** set

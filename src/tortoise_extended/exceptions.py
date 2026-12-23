@@ -11,6 +11,8 @@ onto the feature areas:
 - :class:`FieldDefinitionError` — field types (``VectorField``, ``LTreeField``)
 - :class:`IndexDefinitionError` — index types (``HNSWIndex``, ``IVFFlatIndex``)
 - :class:`GraphError` — graph models and traversals
+- :class:`PolymorphicRefError` — polymorphic cross-table references and
+  ``app.Model`` label resolution
 - :class:`RecursiveCTEError` — recursive CTE builders
 - :class:`HybridSearchError` — hybrid vector + FTS search
 - :class:`PgCryptoError` — a pgcrypto hash/HMAC helper received an algorithm
@@ -87,6 +89,10 @@ class GraphTraversalError(GraphError):
 
 class HierarchyError(GraphError):
     """Invalid hierarchy (ltree path) operation."""
+
+
+class PolymorphicRefError(TortoiseExtendedError):
+    """Invalid polymorphic cross-table reference or ``app.Model`` label."""
 
 
 class RecursiveCTEError(TortoiseExtendedError):

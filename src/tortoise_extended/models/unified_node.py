@@ -4,9 +4,9 @@ Combines :class:`~tortoise_extended.models.unified.UnifiedIdModel` (a 64-bit
 ``id`` primary key plus a time-ordered UUID7 ``uid``) with
 :class:`~tortoise_extended.models.node.NodeMixin` (the adjacency-list fields
 and traversal helpers) — the BigInt-keyed hybrid ``NodeMixin`` documents but
-:class:`~tortoise_extended.models.node.BaseNode` does not ship.
+:class:`~tortoise_extended.models.node.Node` does not ship.
 
-What it buys over :class:`~tortoise_extended.models.node.BaseNode`: the
+What it buys over :class:`~tortoise_extended.models.node.Node`: the
 primary key and every ``parent_id`` link stay 64-bit integers, so adjacency
 lookups and JOINs are compact and index-friendly.  What it costs: every insert
 also writes the ``uid`` unique index, and each row carries two identities —
@@ -17,9 +17,9 @@ Requires: PostgreSQL + Tortoise ORM
 
 Usage::
 
-    from tortoise_extended.models.unified_node import BaseUnifiedNode
+    from tortoise_extended.models.unified_node import UnifiedNode
 
-    class Category(BaseUnifiedNode):
+    class Category(UnifiedNode):
         class Meta:
             table = "categories"
             indexes = (("namespace", "depth"),)
@@ -38,7 +38,7 @@ from .node import NodeMixin
 from .unified import UnifiedIdModel
 
 
-class BaseUnifiedNode(UnifiedIdModel, NodeMixin):
+class UnifiedNode(NodeMixin, UnifiedIdModel):
     """Abstract base: BigInt pk + UUID7 ``uid`` + adjacency-list traversal.
 
     Layers :class:`~tortoise_extended.models.node.NodeMixin` (adjacency-list
@@ -56,7 +56,7 @@ class BaseUnifiedNode(UnifiedIdModel, NodeMixin):
     subclasses never repeat it.
 
     Attributes:
-        id: 64-bit auto-increment primary key (inherited from ``BaseModel``).
+        id: 64-bit auto-increment primary key (inherited from ``Model``).
         uid: Time-ordered UUID7, unique + indexed (inherited from
             ``UnifiedIdModel``); use it for cross-table / external references.
         parent_id: 64-bit parent key (``NULL`` for a root), indexed for

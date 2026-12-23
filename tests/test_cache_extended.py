@@ -26,7 +26,7 @@ from tortoise_extended.cache.base import (
     NullSerializer,
     PickleSerializer,
 )
-from tortoise_extended.models.cacheable_model import BaseCacheableModel
+from tortoise_extended.models.cacheable_model import CacheableModel
 from tortoise_extended.cache.queryset import CachedQuerySet
 from tortoise_extended.cache.redis import RedisCache, RedisCacheBackend
 from tortoise_extended._types import CacheValue, RowValue
@@ -805,11 +805,11 @@ class TestRedisCacheBackend:
 
 
 # ---------------------------------------------------------------------------
-# BaseCacheableModel — fake-backend tests (PostgreSQL, no Redis)
+# CacheableModel — fake-backend tests (PostgreSQL, no Redis)
 # ---------------------------------------------------------------------------
 
 
-class CacheThing(BaseCacheableModel):
+class CacheThing(CacheableModel):
     """Cacheable model used by the fake-backend tests."""
 
     _cache_ttl = 300
@@ -831,7 +831,7 @@ class CacheCategory(models.Model):
         table = "cache_categories"
 
 
-class CacheArticle(BaseCacheableModel):
+class CacheArticle(CacheableModel):
     """Cacheable model with a ForeignKey to exercise the pk-reduction branch."""
 
     _cache_ttl = 300
@@ -891,7 +891,7 @@ async def _clean_tables() -> AsyncGenerator[None, None]:  # pyright: ignore[repo
 
 
 class TestCacheableModel:
-    """BaseCacheableModel get_cached / filter_cached / invalidation paths."""
+    """CacheableModel get_cached / filter_cached / invalidation paths."""
 
     def setup_method(self) -> None:
         self.backend = MockRedisBackend(default_ttl=300)
@@ -1456,7 +1456,7 @@ class TestCachedQuerySet:
 
 
 class TestCacheDefaultBackend:
-    """BaseCacheableModel/CachedQuerySet default-backend branches."""
+    """CacheableModel/CachedQuerySet default-backend branches."""
 
     @pytest.fixture(autouse=True)
     def _fake_redis(self, monkeypatch):

@@ -293,7 +293,7 @@ class Category(models.Model):
 CREATE INDEX "gist_categories_path" ON categories USING gist (path);
 ```
 
-`BaseHierarchyModel` already declares `GiSTIndex(fields=("path",))` on its
+`HierarchyModel` already declares `GiSTIndex(fields=("path",))` on its
 abstract `Meta` — subclass it instead of re-declaring the index.
 
 ### Requirements
@@ -362,6 +362,10 @@ is smaller and cheaper to build and supports KNN distance ordering (`<->`).
 Neither needs anything from this package — tortoise-orm 1.1.x ships both, and `Meta.indexes`
 accepts them next to `HNSWIndex` / `IVFFlatIndex` / `GiSTIndex` / `TrigramIndex`.
 
+Expression indexes are **`Index(*expressions)`** — the indexed key is the expression itself;
+there is no `WHERE` predicate (`extra` stays empty). `PartialIndex` is the one that carries the
+predicate, through its equality-only `condition` dict.
+
 ```python
 from pypika_tortoise import functions
 from pypika_tortoise.terms import Field
@@ -407,6 +411,33 @@ These compose with the index types above by position in `Meta.indexes`, not by i
 `PartialIndex` and `HNSWIndex` both write the trailing `extra` clause, so one object cannot be
 both.
 
+### Soft-delete partial index (`WHERE deleted_at IS NULL`)
+
+Upstream `PartialIndex` **cannot** express `IS NULL`: its `condition` dict is rendered as
+equality comparisons, and `None` becomes the literal `null`. Measured:
+
+```python
+PartialIndex(fields=["title"], condition={"deleted_at": None}).extra
+# ' WHERE deleted_at = null'   ← never true; the index would be empty
+```
+
+`Index(*expressions)` covers expression keys only — no predicate. Create a soft-delete partial
+index with raw SQL DDL instead, via a migration `RunSQL` operation or
+`connections.get("default").execute_query(...)`:
+
+```sql
+CREATE INDEX CONCURRENTLY ix_documents_live_title
+ON documents (title) WHERE deleted_at IS NULL;
+```
+
+`CONCURRENTLY` cannot run inside a transaction block. Queries only use the partial index when
+their predicate carries the same `deleted_at IS NULL` clause — `SoftDeleteModel` /
+`SoftDeleteQuerySet` default queries do; `with_deleted()` / `only_deleted()` deliberately do not
+match it.
+
+For `tsvector` full-text search, upstream `GinIndex` is documented in
+[Full-Text Search](full-text-search.md) (import at line 19, usage at line 43).
+
 ---
 
 ## Comparison
@@ -420,6 +451,19 @@ both.
 | Write performance | Lower | Higher |
 | Best for | Read-heavy | Write-heavy |
 | Index size | ~2x data | ~1x data |
+
+Choice notes and rebuild triggers live in
+[Performance Tuning → Choosing HNSW or IVFFlat](../guides/performance.md#choosing-hnsw-or-ivfflat).
+
+## Rebuild guidance
+
+| Index | Maintained on writes? | When to rebuild | How |
+|-------|----------------------|-----------------|-----|
+| `HNSWIndex` | Yes — new rows enter the graph on insert/update/delete | Not for new data; only when changing `m` / `ef_construction` (baked into the built graph) | `DROP INDEX` + `CREATE INDEX` (`CONCURRENTLY` on live tables) |
+| `IVFFlatIndex` | No — `lists` centroids are trained at build time | After a large bulk load or a major distribution shift; any change to `lists` | `DROP INDEX` + `CREATE INDEX` after data exists |
+
+`CREATE INDEX CONCURRENTLY` / `DROP INDEX CONCURRENTLY` avoid blocking writes but cannot run
+inside a transaction block.
 
 ## Creating Indexes
 

@@ -7,7 +7,7 @@ Advanced Redis caching for Tortoise ORM models, queries, and functions.
 The cache module provides:
 
 - **RedisCache** — Singleton connection manager with connection pooling
-- **BaseCacheableModel** — Abstract base for model-level caching; defined in
+- **CacheableModel** — Abstract base for model-level caching; defined in
   `tortoise_extended.models` and re-exported from the package root
 - **CachedQuerySet** — QuerySet with automatic caching
 - **@cached** — Function-level caching decorator
@@ -19,7 +19,7 @@ The cache module provides:
 There is no PyPI release yet, so install from git with the `redis` extra:
 
 ```bash
-uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.4.0"
+uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.5.0"
 ```
 
 Or manually:
@@ -33,7 +33,7 @@ uv add 'redis[hiredis]'
 ```python
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise import Tortoise, fields
-from tortoise_extended import BaseCacheableModel
+from tortoise_extended.models import CacheableModel
 from tortoise_extended.cache import RedisCache, cached
 
 # Initialize Redis
@@ -47,7 +47,7 @@ await Tortoise.init(
 
 
 # Use cached model
-class Entity(BaseCacheableModel):
+class Entity(CacheableModel):
     _cache_ttl = 600
     title = fields.CharField(max_length=512)
 
@@ -106,7 +106,7 @@ backend = RedisCache.get_backend(
 await RedisCache.close()
 ```
 
-## BaseCacheableModel
+## CacheableModel
 
 Abstract base for model-level caching. Extends `Model` directly — subclass it
 and add your own columns.
@@ -125,10 +125,11 @@ and add your own columns.
 
 ```python
 from tortoise import fields
-from tortoise_extended import BaseCacheableModel, VectorField
+from tortoise_extended import VectorField
+from tortoise_extended.models import CacheableModel
 
 
-class Entity(BaseCacheableModel):
+class Entity(CacheableModel):
     _cache_ttl = 600
     _cache_fields = ["title", "entity_type"]
 
@@ -326,8 +327,33 @@ class MemcachedBackend(CacheBackend):
 | Serializer | Use Case | Safety |
 |------------|----------|--------|
 | `JSONSerializer` | Default, human-readable | Safe |
-| `PickleSerializer` | Fast, supports more types | Unsafe with untrusted data |
+| `MsgPackSerializer` | Compact binary format that preserves `bytes`; opt-in | Safe (no code execution); decodes and validates only `CacheValue` shapes |
+| `PickleSerializer` | Fast, supports more types | Unsafe with untrusted data (restricted unpickler; trusted writers only) |
 | `NullSerializer` | Raw bytes passthrough | N/A |
+
+`MsgPackSerializer` is built on `msgspec.msgpack` (already a required dependency — no new
+package). `dumps` preserves `bytes`; `loads` rejects payloads larger than `max_size` (default
+16 MiB, matching `PickleSerializer.max_pickle_size`) and walks decoded values iteratively,
+rejecting anything outside `CacheValue` (non-`str` mapping keys, MessagePack extension values,
+...) with `CacheSerializationError`. MessagePack integers are limited to the 64-bit range
+`[-2**63, 2**64 - 1]`; `dumps` lets msgspec's `OverflowError` propagate for larger ints — use
+`JSONSerializer` for arbitrary-precision ints.
+
+It is accepted wherever a `Serializer` is: `RedisCache.get_backend(serializer=...)`,
+`RedisCacheBackend(pool=..., serializer=...)`, a custom `CacheBackend` constructor,
+`CacheableModel._cache_serializer`, and cached-field `serializer=` (`CachedField` /
+`RedisPrimaryField`). `RedisCache.init` takes no serializer — pass it via `get_backend` or the
+model/field.
+
+```python
+from tortoise_extended.cache import MsgPackSerializer, RedisCache
+
+backend = RedisCache.get_backend(
+    namespace="blobs",
+    default_ttl=300,
+    serializer=MsgPackSerializer(),  # or MsgPackSerializer(max_size=...)
+)
+```
 
 ## Key Patterns
 

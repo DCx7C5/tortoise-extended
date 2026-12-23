@@ -232,7 +232,7 @@ for agg in aggregates:
 
 ## Stream helpers (`SampleMixin`)
 
-`SampleMixin` (and its identity base `BaseSample`) carries four ergonomic
+`SampleMixin` (and its identity base `SampleModel`) carries four ergonomic
 classmethods for the single-row / single-stream cases. They are documented in
 full on [Models → SampleMixin](models.md#samplemixin); the signatures:
 
@@ -249,7 +249,7 @@ start`, or `field` is not a numeric column. `Model.latest(*orderings)` is still
 the ORM helper — the stream lookup is `latest_for_stream()`.
 
 ```python
-from tortoise_extended import BaseSample
+from tortoise_extended.models import SampleModel
 
 buckets = await Event.gapfill(
     "1 hour", method="locf", field="value",

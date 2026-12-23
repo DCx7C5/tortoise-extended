@@ -2666,3 +2666,1237 @@ somewhere in docs and should have a pointer reference directly after the feature
 `README.md` §When to use what tables removed (content already in `docs/guides/llm-reference.md`,
 token check: no README-only name); replaced by a 4-line pointer directly after the feature list
 to the LLM Reference matrix + `docs/README.md`. `README.md` now 101 lines, feature-centred.
+
+---
+
+## V. Remove the symmetric pgcrypto pair (`PGPSymEncrypt` / `PGPSymDecrypt`) — 2026-12-22
+
+**Trigger (user, 2026-12-22):** "remove the features symmetric de and encryption from pgcrypt" —
+clarified: "we only need some functions like digest etc and the EncryptedField".
+
+**Scope ruling (user, 2026-12-22).** Keep `Digest`, `DigestHex`, `HMACDigest` and
+`PGPEncryptedField`. Remove the symmetric-encryption wrappers `PGPSymEncrypt` /
+`PGPSymDecrypt` and their pypika terms (`_PGPSymFunction`, `_PGPSymEncryptFunction`,
+`_PGPSymDecryptFunction`). Removal is **outright, no alias/deprecation shim**, recorded under
+`CHANGELOG.md` `[Unreleased]` `### Removed` as **Breaking:** — same protocol as §P (PD4) and
+§R (RD3).
+
+**Nothing else changes:** `lifecycle.EXTENSIONS` keeps `pgcrypto` (digest/hmac still need it),
+`PgCryptoError` stays (algorithm allowlist), `PGPEncryptedField` stays a `bytea` storage column
+and is still registered in `fields/_cache_codec.py` (field list, untouched).
+
+**Parts** (`Depends on` is the row-level dependency; disjoint file cells may run in parallel):
+
+| Part | TODO | Depends on | Files |
+|---|---|---|---|
+| code | `PGCRYPTO-REMOVE-CODE` (`css-developer-sub`) | — | `src/tortoise_extended/expressions/pgcrypto.py`, `src/tortoise_extended/expressions/__init__.py`, `src/tortoise_extended/__init__.py`, `src/tortoise_extended/fields/pgcrypto.py` |
+| tests | `PGCRYPTO-REMOVE-TESTS` (`css-tester-sub`) | code | `tests/test_pgcrypto.py`, `tests/test_pgp_encrypted_field.py` |
+| docs | `PGCRYPTO-REMOVE-DOCS` (planner-direct `.md`) | code, tests | `docs/api/pgcrypto.md`, `docs/api/fields.md`, `docs/api/index.md`, `docs/architecture/overview.md`, `docs/guides/llm-reference.md`, `README.md`, `AGENTS.md`, `CHANGELOG.md` |
+| skill | `PGCRYPTO-REMOVE-SKILL` (`css-factory-sub`, rule 11) | — | `.opencode/skills/devel-lib/libraries/tortoise/references/model-bases-and-fields.md:65`, `monkey-patches.md:11–13` (gitignored tree — on disk only) |
+| plan | `PGCRYPTO-REMOVE-PLAN` | all | this §V status (planner-direct) |
+
+**Contract — code:**
+
+- `expressions/pgcrypto.py`: delete `_PGPSymFunction`, `_PGPSymEncryptFunction`,
+  `_PGPSymDecryptFunction`, `PGPSymEncrypt`, `PGPSymDecrypt` (lines 216–328); `__all__` becomes
+  `["Digest", "DigestHex", "HMACDigest"]`. Digest/HMAC classes, `_validate_algorithm`,
+  `KeyArg`/`DataArg`, `_PGCRYPTO_ALGORITHMS` unchanged. (`app.encryption_key` stays as the
+  example HMAC GUC name.)
+- `expressions/__init__.py`: drop the `PGPSymDecrypt` / `PGPSymEncrypt` imports (lines 44–45)
+  and `__all__` entries (96–97). `__init__.py`: drop the same two imports (140–141) and `__all__`
+  entries (848–849). Both `__all__` lists stay sorted (top-level count drops by 2).
+- `fields/pgcrypto.py` (docstrings + error message only, class contract unchanged):
+  module docstring drops the `PGPSymEncrypt`/`PGPSymDecrypt` update/annotate example and the
+  `Requires: … pgp_sym_* helpers need CREATE EXTENSION pgcrypto` sentence; class docstring pairs
+  the field with an application-side encryptor (blind index via `HMACDigest` stays); the
+  `to_db_value` `str` refusal message drops `PGPSymEncrypt(...)` and keeps the substring
+  `stores ciphertext bytes, not str` (asserted by `test_str_is_refused_by_name`).
+
+**Contract — tests:**
+
+- `tests/test_pgcrypto.py`: module docstring `(hash/digest + symmetric PGP)` → `(hash/digest)`;
+  drop the two `PGPSym*` imports and the two `_PGPSym*Function` imports; delete the six SQL
+  tests (`test_pgp_sym_encrypt_renders_function_and_arguments`,
+  `test_pgp_sym_encrypt_omits_options_when_none`, `test_pgp_sym_decrypt_renders_function`,
+  `test_pgp_sym_key_expression_renders_verbatim`,
+  `test_pgp_sym_string_key_escapes_embedded_quote`,
+  `test_pgp_sym_outer_classes_render_through_function_chain`) and the two integration tests
+  (`test_pgp_sym_encrypt_decrypt_roundtrip`, `test_pgp_sym_decrypt_wrong_key_raises`). The
+  digest/HMAC/allowlist tests stay green untouched.
+- `tests/test_pgp_encrypted_field.py`: drop the `PGPSym*` import; module docstring
+  "decryption" → "ciphertext storage"; delete `test_pairs_with_pgp_sym_helpers`; rewrite
+  `test_ciphertext_is_not_reversible_by_comparison` and `test_encrypt_into_the_column_then_decrypt`
+  to application-side ciphertext bytes (no raw `pgp_sym_*` SQL, no pgcrypto calls) so the field
+  still proves bytea round-trip + opaque bytes; drop the now-unused `plain_text` model field.
+- Negative assertions: `not hasattr(tortoise_extended, "PGPSymEncrypt")` /
+  `"PGPSymDecrypt"` and absent from `tortoise_extended.expressions.__all__` + root `__all__`;
+  `tests/test_exports.py` stays green.
+
+**Contract — docs:**
+
+- `docs/api/pgcrypto.md`: title blurb "hash/digest and symmetric-encryption" → "hash/digest";
+  overview drops "and the symmetric PGP family (`pgp_sym_encrypt`, `pgp_sym_decrypt`)"; Import
+  block lists three names ("All three"); delete the `## PGPSymEncrypt` and `## PGPSymDecrypt`
+  sections; Security Notes keep HMAC key guidance; Storage type paragraph keeps
+  `PGPEncryptedField` without any pgp_sym wording.
+- `docs/api/fields.md` (`## PGPEncryptedField`, 741–808): drop "(or by the `pgp_sym_*` helpers)";
+  Usage example uses an application-side encryptor producing bytes; closing line says
+  "Requires nothing beyond `bytea`".
+- `docs/api/index.md:23` pgcrypto bullet → `(Digest, DigestHex, HMACDigest)`; import block
+  126–133 drops the two names and the root-import comment.
+- `docs/architecture/overview.md:110` → `Digest`, `DigestHex`, `HMACDigest`.
+- `docs/guides/llm-reference.md`: decision-tree row 42 → `pgcrypto Digest / HMACDigest +
+  PGPEncryptedField`; row 130 `PGPEncryptedField` drops `(`PGPSymEncrypt`)` and says
+  application-supplied ciphertext bytes; delete row 302 (`PGPSymEncrypt` / `PGPSymDecrypt`).
+- `README.md:36` → `Digest`, `DigestHex`, `HMACDigest` (feature list `:33` keeps
+  `PGPEncryptedField`).
+- `AGENTS.md:31–33` drops "and `PGPSymEncrypt` / `PGPSymDecrypt`"; `:243` comment →
+  `# digest/hmac SQL wrappers`.
+- `CHANGELOG.md` `[Unreleased]` new `### Removed` — **Breaking:** `PGPSymEncrypt` /
+  `PGPSymDecrypt` (and their pypika terms) removed from `expressions/pgcrypto.py`,
+  `tortoise_extended.expressions` and the package root; keep `Digest` / `DigestHex` /
+  `HMACDigest` / `PGPEncryptedField`.
+
+**Contract — skill (factory):** `model-bases-and-fields.md:65` devel-lib tortoise reference
+drops the `PGPSymEncrypt`/`PGPSymDecrypt` clause; `monkey-patches.md:11–13` root re-export list
+drops the pair. `PgCryptoError` row stays (allowlist).
+
+**Acceptance / verify:**
+
+- `grep -rn "PGPSym\|pgp_sym"` over `src/ docs/ README.md AGENTS.md` = **0**; the only matches
+  in the tree are `tests/test_exports.py` negative-assertion rows (`TestRemovedPGPSymWrappers`,
+  5 lines); `CHANGELOG.md` keeps the historical 0.3.0 entries and `plan.md` keeps historical notes.
+- `tests/test_exports.py` green; CLI gate: `uv run ruff format --check src tests` ·
+  `uv run ruff check src tests` · `uv run basedpyright` (0 errors) · `uv run pytest tests/ -q`
+  with `postgres-ext` up on 127.0.0.1:5434 (unset `VIRTUAL_ENV PYTHONPATH
+  UV_PROJECT_ENVIRONMENT`; re-measure the count, never copy).
+
+**Status:** done 2026-12-22 — code (todo 4815), skill (4818), tests (4816) and docs (4817)
+landed. Verified gate (worked from `.venv` directly): `ruff format --check src tests` → 170
+files formatted; `ruff check src tests` → All checks passed; `basedpyright` → 0 errors, 0
+warnings, 0 notes; `pytest tests/ -q` → **2692 passed, 35 skipped** (1 aggregator + 34
+live-Redis tests AUTH-gated without `--env-file`); `pytest tests/test_pgcrypto.py
+tests/test_pgp_encrypted_field.py tests/test_exports.py -q` → 351 passed (PG live tests
+executed against `postgres-ext` on 127.0.0.1:5434). Commit pending — git proxy is bound to
+`GIT_BASE_DIR=/home/daen/Projects/mcp-development/css-mcp` and rejects this repo path.
+
+---
+
+## W. Opt-in `MsgPackSerializer` (`msgspec.msgpack`) — 2026-12-22
+
+**Trigger (user, 2026-12-22):** asked "what about msgpack"; confirmed planning an opt-in
+`MsgPackSerializer` via `msgspec.msgpack`, documented alongside the three existing serializers.
+
+**Context (verified 2026-12-22, msgspec 0.22.0 in `.venv`):** `cache/base.py` holds
+`Serializer` ABC + `JSONSerializer` (default), `PickleSerializer` (restricted unpickler,
+`max_pickle_size = 16 MiB`), `NullSerializer`; defaults to `JSONSerializer()` live in
+`CacheBackend.__init__`, `RedisCache.get_backend` and `RedisCacheBackend.__init__`
+(`RedisCache.init` takes **no** `serializer` — its `**kwargs` go to `aioredis.from_url`).
+`CacheValue`
+(`_types.py`) = `str | int | float | bool | bytes | None | list[CacheValue] | dict[str, CacheValue]`.
+`msgspec.msgpack` ships inside the required `msgspec` dependency — **no new dependency**.
+Probe results: `encode`/`decode` round-trip all `CacheValue` shapes incl. `bytes` (bin), with
+ints bounded to `[-2**63, 2**64 - 1]` (out-of-range ints raise `OverflowError: can't serialize
+ints < -2**63 or > 2**64 - 1` at encode); `Decoder(type=CacheValue)` fails with `TypeError:
+Type unions may not contain more than one str-like type …` (recursive alias); untyped `decode`
+also accepts non-`CacheValue` shapes (msgpack map `{1: "x"}` decodes to `{1: 'x'}`, array key →
+tuple key); malformed/truncated input raises `msgspec.DecodeError` (runtime MRO `DecodeError ->
+MsgspecError -> ValueError`, verified by probe 2026-12-22 — the installed `__init__.pyi` omits
+`ValueError`; same family as `json.JSONDecodeError`); `b"\xdd\xff\xff\xff\xff"` raises
+`DecodeError: Input data was truncated` without allocating; decoding deep nesting works in C
+(`b"\x91" * 5000 + b"\xc0"` decodes fine, and `b"\x91" * 2000 + b"\xd4\x05\x00"` decodes to a
+nested list whose leaf is `msgspec.msgpack.Ext`).
+
+**Non-goals:** change default (`JSONSerializer`) in any constructor; change
+`fields/_cache_codec.py` tagged JSON envelope; add `msgpack` package; change `CacheValue`; add a
+root `tortoise_extended` re-export (serializers live only in `tortoise_extended.cache`).
+
+**Decisions (user answers, 2026-12-22):**
+
+- **WD1 — decode validation: strict validator.** `loads` walks the decoded value with an
+  iterative validator and rejects anything outside `CacheValue` (non-`str` map keys, ext leaves,
+  etc.) with `CacheSerializationError`, so the `Serializer -> CacheValue` contract holds on
+  untrusted cache bytes.
+- **WD2 — payload size cap: 16 MiB default.** `__init__(max_size: int = 16 * 1024 * 1024)`;
+  `loads` rejects `len(data) > max_size` with `CacheSerializationError` (mirrors
+  `PickleSerializer`'s `max_pickle_size`).
+
+**Parts (code/test/doc cells; depends-on is row dependency):**
+
+| Part | TODO | Owner | Depends on | Files |
+|---|---|---|---|---|
+| code | `MSGPACK-SERIALIZER-CODE` | `css-developer-sub` | — | `src/tortoise_extended/cache/base.py`, `src/tortoise_extended/cache/__init__.py` |
+| tests | `MSGPACK-SERIALIZER-TESTS` | `css-tester-sub` | code | `tests/test_cache.py` |
+| docs | `MSGPACK-SERIALIZER-DOCS` | planner-direct `.md` | code, tests | `docs/api/cache.md`, `docs/guides/llm-reference.md`, `CHANGELOG.md` |
+| plan | `MSGPACK-SERIALIZER-PLAN` | planner-direct `.md` | all | this §W status |
+
+**Contract — code:**
+
+- `cache/base.py`: `import msgspec.msgpack` (top-level, third-party group);
+  `from tortoise_extended.exceptions import CacheError, CacheKeyError, CacheSerializationError`
+  (add the third import). New `class MsgPackSerializer(Serializer)` placed after
+  `JSONSerializer`:
+  - `__init__(self, max_size: int = 16 * 1024 * 1024) -> None` (WD2; positional like
+    `PickleSerializer(max_pickle_size=…)`), stores `self.max_size`; stateless otherwise.
+  - `@override def dumps(self, value: CacheValue) -> bytes:` `msgspec.msgpack.encode(value)`;
+    `OverflowError` for ints outside `[-2**63, 2**64 - 1]` propagates (mirrors
+    `JSONSerializer` letting `json` encode errors escape).
+  - `@override def loads(self, data: bytes) -> CacheValue:` if `len(data) > self.max_size` →
+    `CacheSerializationError(f"msgpack payload too large: {len(data)} > {self.max_size}")`;
+    `raw = cast("CacheValue", msgspec.msgpack.decode(data))`; **iterative** validator (explicit
+    stack, no Python recursion — hostile nesting must not hit `RecursionError`): leaf types
+    `str | int | float | bool | bytes | None`, `list` → each element, `dict` → widen the
+    mapping with `widened = cast("dict[CacheValue, CacheValue]", node)` before iterating (per
+    `fields/_cache_codec.py` lines ~343–352 — a `str`-typed key would make `isinstance(k, str)`
+    a `reportUnnecessaryIsInstance` error under basedpyright strict), then every key
+    `isinstance(k, str)` and each value; anything else (int/tuple keys, `msgspec.msgpack.Ext`
+    leaves, extras) → `CacheSerializationError`; malformed/truncated bytes keep raising
+    `msgspec.DecodeError` uncaught.
+  - Module docstring line 7 `- Serializer: Serialization strategies (JSON, Pickle, Null)` →
+    include `MsgPack`.
+  - No `Any` / `object` annotations (AGENTS.md `Any` policy; use `cast()`).
+- `cache/__init__.py`: import `MsgPackSerializer` from `cache.base`; add `"MsgPackSerializer"`
+  to `__all__` (sorted: `JSONSerializer`, `MsgPackSerializer`, `NullSerializer`, …).
+
+**Contract — tests (`tests/test_cache.py`):** imports needed: `import msgspec`,
+`import msgspec.msgpack`, add `CacheSerializationError` to the existing
+`tortoise_extended.exceptions` import, add `MsgPackSerializer` to the
+`tortoise_extended.cache.base` import block; add `class TestMsgPackSerializer` next to
+`TestJSONSerializer`:
+
+- `test_roundtrip` — nested `CacheValue` (`str/int/float/bool/None/list/dict[str,…]/bytes`);
+  `bytes` stays `bytes` (e.g. `b"\x00\x01\xff"`), not str/JSON-escaped.
+- `test_dumps_returns_bytes` — `isinstance(s.dumps({...}), bytes)`.
+- `test_out_of_range_int_raises_overflow` — `s.dumps({"huge": 2**64})` raises `OverflowError`
+  (msgspec's documented int bound; JSON stays the serializer for arbitrary-precision ints).
+- `test_payload_over_max_size_rejected` — `MsgPackSerializer(max_size=64)`;
+  `pytest.raises(CacheSerializationError, match="payload too large")`.
+- `test_malformed_payload_raises_decode_error` — `loads(b"\xc1")` and trailing-garbage payload
+  both raise `msgspec.DecodeError` (catch the explicit type — do not rely on `ValueError`).
+- `test_non_string_map_keys_rejected` (WD1) — `loads(msgspec.msgpack.encode({1: "x"}))` and
+  nested `{"a": {2: "b"}}` raise `CacheSerializationError`.
+- `test_non_cachevalue_leaf_rejected` (WD1) — raw payloads `b"\xd4\x05\x00"` (fixext1 type 5 →
+  `msgspec.msgpack.Ext`) and `b"\x91\xd4\x05\x00"` (nested) raise `CacheSerializationError`.
+- `test_deep_nesting_validated_iteratively` — two raw-byte payloads: `loads(b"\x91" * 2000 +
+  b"\xc0")` returns a 2000-deep nested list without `RecursionError` (verify depth with an
+  iterative walk in the test; no Python recursion), and `loads(b"\x91" * 2000 + b"\xd4\x05\x00")`
+  raises `CacheSerializationError` (not `RecursionError`) — proves the validator is iterative.
+- `test_exists_in_cache_package` — `from tortoise_extended.cache import MsgPackSerializer`;
+  in `cache.__all__`.
+- Backend wiring: `CacheBackend(serializer=MsgPackSerializer())` (or existing mock backend
+  subclass in `tests/test_cache.py`) `serialize`/`deserialize` round-trip uses it.
+
+**Contract — docs:**
+
+- `docs/api/cache.md` §Serializers table (~line 324–330): add row
+  `| MsgPackSerializer | Compact binary, preserves bytes, strict CacheValue validation, 16 MiB cap; opt-in | Safe (no code execution); decodes only CacheValue shapes; ints limited to 64-bit msgpack range |`
+  plus a short example using `RedisCache.get_backend(namespace=..., default_ttl=...,
+  serializer=MsgPackSerializer())` or `RedisCacheBackend(serializer=MsgPackSerializer())` — NOT
+  `RedisCache.init(serializer=...)` (that method takes no serializer; its `**kwargs` go to
+  `aioredis.from_url`). State it is accepted wherever a `Serializer` is: `CacheBackend.__init__`,
+  `RedisCache.get_backend`, `RedisCacheBackend.__init__`, `BaseCacheableModel._cache_serializer`
+  (via `_get_backend`), cached-field `serializer=` (`CachedField`/`RedisPrimaryField`). Note the
+  64-bit int range (out-of-range ints raise `OverflowError` from `dumps`; use JSON for
+  arbitrary-precision ints).
+- `docs/guides/llm-reference.md` serializers table (~line 269–272): add
+  `| MsgPackSerializer | from tortoise_extended.cache import MsgPackSerializer | compact binary serialization for bytes-heavy/large payloads | human-readable or cross-language cache payloads — JSON |`.
+- `CHANGELOG.md` `[Unreleased]` new `### Added`: `MsgPackSerializer` — opt-in MessagePack
+  `Serializer` built on `msgspec.msgpack` (no new dependency), exported from
+  `tortoise_extended.cache`; `JSONSerializer` stays the default.
+
+**Acceptance / verify:** `uv run ruff format --check src tests` clean; `uv run ruff check src
+tests` clean; `uv run basedpyright` 0 errors/0 warnings/0 notes; `pytest tests/test_cache.py -q`
+green; full suite re-measured (never copied); `grep -rn "MsgPackSerializer"` covers code, tests,
+docs.
+
+**Status:** landed 2026-12-22 (ready confirmed by user; Track 3 batch review returned GO for CODE
+with corrections applied — dict widening cast, corrected docs entry points, raw-bytes
+deep-nesting tests, `OverflowError` int-range contract, runtime-verified `DecodeError` MRO).
+TODOs 4821 CODE (`css-developer-sub` session `ses_d615c3f5effefS9Ymg0VyfNwGJ`), 4822 TESTS
+(`css-tester-sub` session `ses_d6159b7e4ffe9fPm0sZRwGLeFX`), 4823 DOCS (planner-direct)
+completed; 4824 = this record. Changes: `cache/base.py` (`MsgPackSerializer` + module docstring),
+`cache/__init__.py` (export), `tests/test_cache.py` (`TestMsgPackSerializer`, 14 test items incl.
+the boundary `payload_at_max_size` case), `docs/api/cache.md`, `docs/guides/llm-reference.md`,
+`CHANGELOG.md`. Gate 2026-12-22: `ruff format --check src tests` → 170 files formatted; `ruff
+check src tests` → All checks passed; `basedpyright` → 0 errors, 0 warnings, 0 notes; `pytest
+tests/test_cache.py tests/test_exports.py -q` → 387 passed; full suite `pytest tests/ -q` →
+**2706 passed, 35 skipped** (1 aggregator + 34 live-Redis AUTH-gated without env-file).
+
+---
+
+## X. Release 0.5.0 — pgcrypto cleanup + opt-in MsgPackSerializer (2026-12-22)
+
+**Trigger (user, 2026-12-22):** "also bump version" after §V and §W landed.
+
+**Decision.** Cut the accumulated `[Unreleased]` content as `0.5.0` (minor: new public API
+`MsgPackSerializer`, with one documented `**Breaking:**` entry: `PGPSymEncrypt` / `PGPSymDecrypt`
++ pypika terms removed). Same protocol as §T: `pyproject.toml` 0.4.0 → 0.5.0, `uv.lock`
+`tortoise-extended` version line, `[Unreleased]` cut as `## [0.5.0] - 2026-12-22` and reopened
+empty, install pins moved `v0.4.0` → `v0.5.0` in six files (`README.md`, `docs/api/cache.md`,
+`docs/getting-started/installation.md` ×3, `docs/guides/migration.md`, `docs/guides/caching.md`).
+Annotated tag `v0.5.0` on the release commit, then push `origin main --tags`.
+
+**Gate (2026-12-22, working tree).** `ruff format --check src tests` → 170 files already
+formatted · `ruff check src tests` → All checks passed · `basedpyright` → 0 errors, 0 warnings,
+0 notes · `pytest tests/ -q` → **2706 passed, 35 skipped** (1 aggregator + 34 live-Redis
+AUTH-gated without env-file; `postgres-ext` on 127.0.0.1:5434 up).
+
+---
+
+## Y. Model primitive taxonomy redesign — design (2026-12-22)
+
+**Trigger (user, 2026-12-22):** "I have Nodes (graph), Models (persistence storage), etc and
+export BaseNode, BaseModel, etc. thats a dumb design. lets do q&a for better design".
+
+**Intake answers (user, 2026-12-22):**
+1. **Pains (all):** naming chaos (`Base*` vs `UnifiedIdModel` vs `NodeMixin(Model)` vs
+   `NodeTree` in `models/`); graph vs storage conflation in one flat package/chain; root export
+   flood (22 primitives in `__all__`); overlapping bases (`BaseNode`/`BaseUnifiedNode`/
+   `BaseSoftDeleteNode`/`BaseSample`/`BaseTimeSeriesModel`); mixin-vs-base split.
+2. **Naming rule:** drop `Base*`. New root primitive: alias Tortoise's `Model` (real module is
+   `tortoise.models`, user wrote `tortoise.model`) as `_BaseModel`, add BigInt pk, expose
+   `class Model(_BaseModel)` (abstract); every other model base inherits from it — "should be
+   always bigint pk".
+3. **Mixins:** plain classes (no `Model` parent) if it doesn't hurt the graph. Probe 2026-12-22:
+   Tortoise `ModelMeta` scans plain base classes and collects their `Field` attributes
+   (`class B(A, PlainMixin)` → fields `extra`, `id`, `x`), so field-bearing plain mixins are
+   viable; `NodeMixin.__init_subclass__` / `SampleMixin` call sites still need a check before
+   executing.
+4. **Exports:** one import path — `tortoise_extended.models`; prune model primitives from root
+   `tortoise_extended.__all__`.
+5. **Scope:** design in plan.md first; no code edits until a later approval round.
+6. **Compatibility:** clean removal (Breaking), no aliases.
+
+**Pk inconsistency found (verified 2026-12-22):** bases inheriting Tortoise `Model` directly get
+the implicit `IntField` pk (`BaseSoftDeleteModel`, `BaseCacheableModel`, `CachedFieldsMixin`,
+`VersionMixin`); `BaseModel`/`UnifiedIdModel`/`BaseSample`/`BaseTimeSeriesModel`/`BaseHierarchyModel`
+are BigInt; `BaseNode` is UUID7; `BaseGraphEdgeModel` is UUID4; `BaseGraphNodeModel` (deprecated)
+is UUID4. The new `Model` root removes the implicit-Int class of problems.
+
+**Proposed inventory map (all renames BREAKING, no aliases — `Base*` prefix gone):**
+
+| Today | Proposed | Pk today | Pk after |
+|---|---|---|---|
+| `BaseModel` | `Model` — new root in `models/base.py` (`id = BigIntField(primary_key=True)`, abstract) | BigInt | BigInt |
+| `BaseUserModel` | `UserModel` | BigInt | BigInt |
+| `UnifiedIdModel` | `UnifiedId` (drops duplicate `id`; inherits `Model`; keeps `uid`) | BigInt + `uid` UUID7 | BigInt + `uid` |
+| `BaseNode` | `Node` | UUID7 | **Q1** |
+| `BaseGraphNodeModel` | — removed (deprecated alias) | UUID4 | — |
+| `BaseGraphEdgeModel` | `Edge` / `GraphEdge` | UUID4 | **Q1** |
+| `BaseHierarchyModel` | `Hierarchy` / `HierarchyModel` | BigInt | BigInt |
+| `BaseCacheableModel` | `CacheableModel` | implicit Int | BigInt |
+| `BaseSoftDeleteModel` | `SoftDeleteModel` | implicit Int | BigInt |
+| `BaseSoftDeleteNode` | `SoftDeleteNode` | UUID7 (`NodeMixin`) | **Q1** |
+| `BaseSample` | `Sample` | BigInt | BigInt |
+| `BaseTimeSeriesModel` | `TimeSeriesModel` | BigInt | BigInt |
+| `BaseUnifiedNode` | `UnifiedNode` | BigInt + `uid` | **Q1** (overlaps `Node`) |
+| `NodeMixin` | `NodeMixin` (plain class) | — | — |
+| `SampleMixin` | `SampleMixin` (plain class) | — | — |
+| `CachedFieldsMixin` | `CachedFieldsMixin` (plain class) | — | — |
+| `VersionMixin` | `VersionMixin` (plain class) | — | — |
+| `TimestampMixin`, `TimestampEndMixin` | unchanged (plain) | — | — |
+| `SoftDeleteQuerySet`, `SoftDeleteNodeQuerySet` | unchanged | — | — |
+| `NodeTree` | not a model — **Q4** | — | — |
+
+**Round-2 answers (user, 2026-12-22):** BigInt default with graph opt-out (UUID); two naming
+families — `*Model` storage + bare graph; all four mixins plain; prune all model names from root;
+`NodeTree` questioned ("sounds like it should be a field?" — pending clarification).
+
+**Resolved mapping (all renames BREAKING, no aliases):**
+
+| Today | New name | Pk after | Base chain after |
+|---|---|---|---|
+| `BaseModel` | `Model` (new root, `models/base.py`) | BigInt (default) | `tortoise.models.Model` |
+| `BaseUserModel` | `UserModel` | BigInt | `Model` |
+| `UnifiedIdModel` | `UnifiedIdModel` (inherits new root `Model`; keeps `uid` UUID7 — no duplicate `id` to drop) | BigInt + `uid` | `Model` |
+| `BaseSoftDeleteModel` | `SoftDeleteModel` | BigInt (was implicit Int) | `Model` |
+| `BaseCacheableModel` | `CacheableModel` | BigInt (was implicit Int) | `Model` |
+| `BaseHierarchyModel` | `HierarchyModel` | BigInt | `Model` |
+| `BaseSample` | `SampleModel` | BigInt | `SampleMixin, Model` |
+| `BaseTimeSeriesModel` | `TimeSeriesModel` | BigInt | `SampleModel` |
+| `BaseNode` | `Node` (graph family, bare) | UUID7 (overrides `Model.id`) | `NodeMixin, Model, TimestampMixin` |
+| `BaseGraphEdgeModel` | `Edge` (graph family, bare) | UUID4 (overrides `Model.id`) | `Model` |
+| `BaseUnifiedNode` | `UnifiedNode` (stays separate) | BigInt + `uid` | `NodeMixin, UnifiedIdModel` |
+| `BaseSoftDeleteNode` | `SoftDeleteNode` | inherits `SoftDeleteModel` BigInt; concrete stack `Node` after for UUID7 as today | `NodeMixin, SoftDeleteModel` |
+| `BaseGraphNodeModel` | removed (deprecated alias) | — | — |
+| `NodeMixin`, `SampleMixin`, `CachedFieldsMixin`, `VersionMixin` | plain classes (no `Model` parent) | — | — |
+| `TimestampMixin`, `TimestampEndMixin` | unchanged (plain) | — | — |
+| `SoftDeleteQuerySet`, `SoftDeleteNodeQuerySet` | unchanged | — | — |
+| `NodeTree` | custom lean slotted generic class (see round 3) | — | — |
+
+Verified probe: overriding an inherited abstract `id` field works — `class N(Base)` with
+`id = UUIDField(primary_key=True)` yields `N._meta.pk_attr == "id"` and a concrete subclass gets
+the UUID field (so `Node`/`Edge` can opt out of the BigInt root cleanly).
+
+**Open decision:** resolved round 3 — see below.
+
+**Round-3 answers (user, 2026-12-22):**
+- **NodeTree:** "custom, more lean class? if applicable" → replace the `msgspec.Struct` with a
+  plain generic slotted class in `models/node.py`:
+  `class NodeTree[ModelT]: __slots__ = ("node", "children")` with
+  `__init__(self, node: ModelT, children: list[NodeTree[ModelT]] | None = None)` defaulting
+  `children` to a fresh `[]`. Drop the `msgspec` import from `models/node.py`. Still exported
+  from `tortoise_extended.models` (return element of `NodeMixin.to_tree`).
+- **Execute approved** (2026-12-22): file TODOs, Track 3 review, implement as Breaking, no aliases.
+
+**Execution spec (revised after Track 3 review, 2026-12-22):**
+
+### A. Root model, renames, pk outcomes
+
+- `models/base.py` → new root `Model`: `from tortoise.models import Model as _TortoiseModel`;
+  `class Model(_TortoiseModel): id = fields.BigIntField(primary_key=True, description=...)`,
+  `class Meta: abstract = True`. All model bases inherit from it. Modules that need both the
+  raw Tortoise model and the new root alias the raw one as `TortoiseModel`.
+- `models/graph_node.py` — deleted (deprecated `BaseGraphNodeModel` alias removed).
+- Class renames (module files stay as today unless deleted): `BaseModel`→`Model`,
+  `BaseUserModel`→`UserModel`, `UnifiedIdModel` (unchanged name; inherits new root `Model`
+  BigInt id, keeps `uid` UUID7 — it has no duplicate `id` declaration today, do not search for
+  one), `BaseSoftDeleteModel`→`SoftDeleteModel`, `BaseSoftDeleteNode`→`SoftDeleteNode`,
+  `BaseCacheableModel`→`CacheableModel`, `BaseHierarchyModel`→`HierarchyModel`,
+  `BaseSample`→`SampleModel`, `BaseTimeSeriesModel`→`TimeSeriesModel`, `BaseNode`→`Node`,
+  `BaseGraphEdgeModel`→`Edge`, `BaseUnifiedNode`→`UnifiedNode`; `NodeMixin`, `SampleMixin`,
+  `CachedFieldsMixin`, `VersionMixin` become plain classes (no `Model` parent);
+  `TimestampMixin`, `TimestampEndMixin`, `SoftDeleteQuerySet`, `SoftDeleteNodeQuerySet`
+  unchanged. `HierarchyModel` removes its now-redundant `id = fields.BigIntField(...)`
+  declaration and inherits root `Model.id`.
+- Pk outcomes: root `Model` and storage bases (`UserModel`, `UnifiedIdModel`,
+  `SoftDeleteModel`, `CacheableModel`, `HierarchyModel`, `SampleModel`, `TimeSeriesModel`,
+  `UnifiedNode`) → BigInt; `Node` overrides `id = UUID7Field(...)` and `parent_id` UUID;
+  `Edge` overrides `id = UUIDField(default=uuid4)` (UUID4, source_id/target_id UUID);
+  `SoftDeleteNode(NodeMixin, SoftDeleteModel)` inherits `SoftDeleteModel`'s BigInt id and a
+  concrete node class stacks an identity base after it as today — `class SoftNode(SoftDeleteNode,
+  Node)` yields the later `Node`'s UUID7 `id` (Tortoise abstract-base field merge; pinned by
+  `tests/test_soft_delete_node.py`). Verified probe: overriding an inherited abstract `id`
+  works — `N._meta.pk_attr == "id"`.
+
+### B. Plain-mixin base-tuple order rule (BLOCKING — from Track 3 CRITICAL #1)
+
+A plain mixin that defines/overrides any `Model` method or `__init_subclass__`
+(`NodeMixin`, `SampleMixin`, `VersionMixin`, `CachedFieldsMixin`) **must precede the identity
+base in the bases tuple**; otherwise `Model` comes first in C3 and shadows the mixin's
+`save`/`delete`/`bulk_*` overrides and `super()` skips the mixin's intended successor.
+`NodeMixin`/`VersionMixin`/`CachedFieldsMixin` have `super().save()`/`super(NodeMixin,
+self).save()` calls that require the next MRO entry to be the identity base or its MRO's
+`Model.save`.
+
+Required internal chains (replacing the base-first chains earlier in this section):
+
+| Class | Bases tuple (exact order) |
+|---|---|
+| `UserModel` | `(Model)` |
+| `UnifiedIdModel` | `(Model)` |
+| `SoftDeleteModel` | `(Model)` |
+| `CacheableModel` | `(Model)` |
+| `HierarchyModel` | `(Model)` |
+| `SampleModel` | `(SampleMixin, Model)` |
+| `TimeSeriesModel` | `(SampleModel)` |
+| `Node` | `(NodeMixin, Model, TimestampMixin)` |
+| `Edge` | `(Model)` |
+| `UnifiedNode` | `(NodeMixin, UnifiedIdModel)` |
+| `SoftDeleteNode` | `(NodeMixin, SoftDeleteModel)` |
+| mixins | `class NodeMixin(_MixinBase)` etc., `_MixinBase` = `object` at runtime (see C) |
+
+- `NodeMixin`'s `super(NodeMixin, self).save(...)` / `.delete(...)` and the
+  `super(NodeMixin, instance).save(...)` call in `bulk_add_children` resolve to the identity
+  base next in the concrete MRO — keep the explicit two-arg `super(NodeMixin, ...)` calls.
+- `CachedFieldsMixin` remains **outermost** when stacked over `VersionMixin` /
+  `CacheableModel` (its own docstring already requires this): `class Entity(CachedFieldsMixin,
+  CacheableModel)`, `class Entity(CachedFieldsMixin, VersionMixin, Model)`; ordering among
+  `VersionMixin`, `NodeMixin`, `SampleMixin` follows the same first-position rule.
+- Field-only mixins (`TimestampMixin`, `TimestampEndMixin`) do **not** override methods and may
+  stay after the base: `class Account(Model, TimestampMixin)` remains valid, as does
+  `class Doc(VersionMixin, Model, TimestampMixin)`.
+- **Never list root `Model` alongside a base that already inherits it** — that is either an
+  invalid MRO (`TypeError: Cannot create a consistent method resolution order`, e.g.
+  `class Account(Model, SoftDeleteModel)`) or redundant. Use the specific base alone or the
+  sibling/mixin-first tuple (`class FullyStampedThing(SoftDeleteModel, TimestampMixin)`).
+- Repo doctrine update: the blanket "base first, mixin after" rule in
+  `.opencode/skills/devel-lib/references/tortoise.md` + the four devel-lib reference files and
+  docs examples is replaced by "**method-overriding mixins first, then the identity base;
+  field-only mixins after**". Examples to fix include `docs/api/graph.md` `class
+  HybridNode(NodeMixin, Model)`, `docs/api/models.md` `class Document(VersionMixin, Model,
+  TimestampMixin)` and `class Doc(CachedFieldsMixin, VersionMixin, Model)`, `docs/guides/
+  llm-reference.md` `class Order(SoftDeleteModel, TimestampMixin)` (drop the double identity
+  bases — `SoftDeleteModel` already carries the BigInt pk), test models `class
+  UnitHybridNode(NodeMixin, Model)`, `class HybridNode(NodeMixin, Model)`, `class
+  Doc(VersionMixin, Model, TimestampMixin)`, `class Plain(VersionMixin, Model)`,
+  `class RequiredPlain(VersionMixin, Model)`, `class SoftNode(SoftDeleteNode, Node)`,
+  `class LifecycleStream(SampleMixin, Model)`. `CachedFieldsMixin` examples drop the redundant
+  explicit `models.Model`: `class Entity(CachedFieldsMixin, CacheableModel)`. Also fix the
+  base-first/invalid-MRO example sites flagged in the 2026-12-22 re-review: `docs/api/models.md`
+  `:441` `class Account(BaseModel, BaseSoftDeleteModel)` → `(SoftDeleteModel)`, `:53-56`
+  ("do not combine them with BaseModel (two id definitions)") and `:206-207` ("real model base
+  goes first, mixins after") wording; module docstrings in CORE scope: `models/soft_delete.py:33`
+  `class Account(BaseModel, BaseSoftDeleteModel)` → `(SoftDeleteModel)`,
+  `models/versioned.py:14` `class Document(BaseModel, VersionMixin)` →
+  `(VersionMixin, Model, TimestampMixin)` or `(VersionMixin, Model)`,
+  `models/soft_delete_node.py:11` bypass example; skills `references/tortoise.md:294` and
+  `model-bases-and-fields.md:35-36` (VersionMixin is method-overriding → first). CORE
+  acceptance: no `(Model, X)` tuple where `X` inherits root `Model`; docstring examples obey B.
+
+### C. Plain-mixin typing strategy (BLOCKING — from Track 3 CRITICAL #2)
+
+Each converted mixin keeps its full static `Model` surface without inheriting the Tortoise
+metaclass at runtime. Verified 2026-12-22 with `.venv/bin/basedpyright` in this repo's stub
+config (0 errors):
+
+```python
+if TYPE_CHECKING:
+    from tortoise.models import Model as _MixinBase
+else:
+    _MixinBase = object
+
+class NodeMixin(_MixinBase):    # same pattern for SampleMixin / VersionMixin / CachedFieldsMixin
+    ...
+```
+
+- Static base `_MixinBase` gives the mixins `_meta`, `pk`, `_saved_in_db`, `_partial`, the
+  manager classmethods (`filter`/`exclude`/`get`/...), and `super().save()`/`delete()`
+  resolution; at runtime the class inherits `object` (plain class, no `_meta` of its own).
+- Keep `@override` on `NodeMixin.save/delete/bulk_create/bulk_update`, `SampleMixin.__str__`,
+  `VersionMixin.save`, `CachedFieldsMixin.save/delete` — their existing signatures match
+  `stubs/tortoise-stubs/models/__init__.pyi` exactly (save 5-param keyword signature, bulk
+  signatures verbatim). If the gate reports an incompatibility, align with the stub signature;
+  do not drop the override contract.
+- `NodeMixin` keeps its `if TYPE_CHECKING: id: UUID | int` declaration; `pk` comes from the
+  static base. `to_tree`'s `node.pk` type-checks via `TortoiseModel.pk`.
+- `NodeMixin.__init_subclass__`: immediately after `super().__init_subclass__(**kwargs)`, add
+  `if getattr(cls, "_meta", None) is None: return` so a plain non-model subclass of the mixin
+  does not raise `AttributeError`; document the mixin as for Tortoise Model classes. The
+  existing Meta/indexes/`parent_id` guards stay after that.
+- Generic/duck-typed annotation rule: keep raw Tortoise `Model` (aliased `TortoiseModel` when
+  new root `Model` is also imported) for **every raw Tortoise `Model` annotation except
+  concrete base declarations and `Self`-typed model bases** — including generic TypeVar bounds
+  (`SoftDeleteQuerySet[MODELT: TortoiseModel]`, `SoftDeleteNodeQuerySet[MODELT: TortoiseModel]`)
+  and duck-typed parameters (`edge_model: ClassVar[type[TortoiseModel] | None]`,
+  `_require_edge_model() -> type[TortoiseModel]`, `connect(...) -> awaitable[Model]` at
+  `node.py:682`, `_descendant_ids(model: type[TortoiseModel], ...)`, `NodeMixin.bulk_create`/
+  `bulk_update` `objects: Iterable[TortoiseModel]` at `node.py:595,630` — root `Model` would
+  fail the stub override widening — and existing raw annotations in `hierarchy_model.py:716,747`,
+  `cacheable_model.py:198`); use the new root `Model` only for concrete base declarations and
+  `Self`-typed model bases.
+- `lifecycle.py`: no rename (`SampleMixin` unchanged); only verify the type-check after plain
+  conversion (`stream_models: list[type[SampleMixin]]`, `issubclass(model, SampleMixin)`
+  narrowing, `stream_model.setup()`); adjust with an explicit narrowing/cast only if the gate
+  reports an error.
+- Root `src/tortoise_extended/__init__.py` docstring line 11 (names `BaseGraphNodeModel /
+  BaseGraphEdgeModel / BaseHierarchyModel`) is part of SRC.
+
+### D. NodeTree (round 3)
+
+Replace `msgspec.Struct` in `models/node.py` with a plain generic slotted class:
+`class NodeTree[ModelT]: __slots__ = ("node", "children")`, `__init__(self, node: ModelT,
+children: list[NodeTree[ModelT]] | None = None)` defaulting `children` to a fresh `[]` per
+instance; supports `NodeTree(node=n)` and positional `NodeTree(n, [...])`; drop the `msgspec`
+import. Still exported from `tortoise_extended.models` and returned by `NodeMixin.to_tree`.
+
+### E. Exports, root prune, docs
+
+- `models/__init__.py` `__all__` (21): `CacheableModel`, `CachedFieldsMixin`, `Edge`,
+  `HierarchyModel`, `Model`, `Node`, `NodeMixin`, `NodeTree`, `SampleMixin`, `SampleModel`,
+  `SoftDeleteModel`, `SoftDeleteNode`, `SoftDeleteNodeQuerySet`, `SoftDeleteQuerySet`,
+  `TimeSeriesModel`, `TimestampEndMixin`, `TimestampMixin`, `UnifiedIdModel`, `UnifiedNode`,
+  `UserModel`, `VersionMixin`. Module docstring rewritten to match (alphabetical, current
+  names, no `msgspec.Struct` / `Base*` text).
+- Root `src/tortoise_extended/__init__.py`: remove the `from tortoise_extended.models import
+  (...)` block and all model primitive names from `__all__` (one import path:
+  `tortoise_extended.models`); update its module docstring.
+- `CHANGELOG.md` `[Unreleased]` `### Changed` / `### Removed` Breaking entries: rename map
+  (no aliases), plain mixins + base-order rule, root export pruning, `BaseGraphNodeModel`
+  removed, `NodeTree` no longer a `msgspec.Struct`, BigInt pk on `SoftDeleteModel`/
+  `CacheableModel` (and `HierarchyModel` removing its redundant declaration), `Model` root.
+
+### F. Parts (TODOs `MODEL-REDESIGN-*`)
+
+| Part | Owner | Depends on | Exact files |
+|---|---|---|---|
+| umbrella `MODEL-REDESIGN` | planner | — | — |
+| `-CORE-1` root + storage bases | `css-developer-sub` | — | `models/base.py` (new root `Model`), `models/user.py`, `models/unified.py`, `models/soft_delete.py`, `models/cacheable_model.py`, `models/hierarchy_model.py` |
+| `-CORE-2` sample/time-series | `css-developer-sub` | CORE-1 (`Model` exists) | `models/sample.py`, `models/time_series.py` |
+| `-CORE-3` node primitive | `css-developer-sub` | CORE-1 | `models/node.py` (plain `NodeMixin` + typing/guard, `Node(NodeMixin, Model, TimestampMixin)`, slotted `NodeTree`) |
+| `-CORE-4` graph bases | `css-developer-sub` | CORE-1 | `models/graph_edge.py` (`Edge`), `models/unified_node.py` (`UnifiedNode`), `models/soft_delete_node.py` (`SoftDeleteNode`) |
+| `-CORE-5` plain mixins | `css-developer-sub` | CORE-1 | `models/cached_mixin.py`, `models/versioned.py` |
+| `-CORE-6` package exports | `css-developer-sub` | CORE-1..5 | `models/__init__.py` (21-name `__all__`, docstring), delete `models/graph_node.py` |
+| `-SRC` root + non-model src | `css-developer-sub` | CORE-6 (names fixed) | `__init__.py` (import block, `__all__`, docstring line 11), `cache/__init__.py`, `cache/_coerce.py`, `expressions/distinct_on.py`, `expressions/_soft_delete.py`, `fields/cached.py`, `timescale/__init__.py`, `timescale/stream.py`, `exceptions.py`, `lifecycle.py` (type-check only), `bulk.py` |
+| `-TESTS` | `css-tester-sub` | CORE-6, SRC | 27 test modules (listed below) |
+| `-DOCS` | planner-direct `.md` | CORE-6, SRC | 27 docs/README/AGENTS files (listed below) + `CHANGELOG.md` |
+| `-SKILLS` | `css-factory-sub` | CORE-6, SRC | 11 `.opencode/skills/devel-lib/**` files (listed below) |
+| `-PLAN` | planner-direct `.md` | all | this §Y status |
+
+CORE acceptance criteria: every module imports without `msgspec`/`Base*` leftovers; each
+internal class has the exact bases tuple from section B and inherits `models.base.Model`
+(except the four plain mixins, which inherit `object` at runtime and statically `_MixinBase`);
+`issubclass(X, Model)` true for all bases; `Node._meta.fields_map["id"]` is `UUID7Field`,
+`Edge`'s is `UUIDField(default=uuid4)`, `Model`/storage bases are `BigIntField`; the four
+mixins have no `_meta` attribute; `NodeTree` is a slotted class with no `msgspec`; `models.__all__`
+is the 21 names sorted; `models/graph_node.py` deleted and no `Base*` names remain in `models/`.
+
+`-TESTS` module list (27 — all reference renamed/removed names, mixin-as-model behaviour or
+root exports): `tests/test_base_models.py`, `tests/test_cacheable_live.py`,
+`tests/test_cacheable_model.py`, `tests/test_cached_field.py`, `tests/test_cached_field_live.py`
+(imports `CachedFieldsMixin` from root today — move to `tortoise_extended.models`; its models
+are already mixin-first), `tests/test_cache_extended.py`,
+`tests/test_cache_live.py`, `tests/test_cache.py`, `tests/test_exports.py`, `tests/test_graph.py`,
+`tests/test_graph_edge_queries.py`, `tests/test_graph_node_integration.py`,
+`tests/test_hierarchy_integration.py`, `tests/test_lifecycle.py`, `tests/test_node_mixin.py`,
+`tests/test_node_mixin_integration.py`, `tests/test_pg_integration.py`,
+`tests/test_sample_helpers.py`, `tests/test_sample_mixin.py`, `tests/test_soft_delete_node.py`,
+`tests/test_stream_hybrid.py`, `tests/test_timescale_integration.py`,
+`tests/test_timescale_live_errors.py`, `tests/test_unified_id_model.py`,
+`tests/test_unified_node.py`, `tests/test_user_model.py`, `tests/test_versioned.py`.
+Required test changes / new assertions:
+- MRO rules per §Y B: never list root `Model` alongside a base inheriting it — fix
+  `tests/test_node_mixin.py:38` `TwoIdentityBases(BaseModel, BaseNode)` → rework (e.g. two
+  sibling identity bases such as `(Node, SoftDeleteModel)`/`(SoftDeleteModel, Node)` or pin
+  `SoftNode(SoftDeleteNode, Node)` instead; assertions at :126/:128 follow) and
+  `tests/test_base_models.py:69` `FullyStampedThing(BaseModel, BaseSoftDeleteModel,
+  TimestampMixin)` → `(SoftDeleteModel, TimestampMixin)` (`:47` `SoftThing(SoftDeleteModel)`);
+  all `(Model, NodeMixin)` tuples → `(NodeMixin, Model)`; `Doc(VersionMixin, Model,
+  TimestampMixin)`; `Plain(VersionMixin, Model)`, `RequiredPlain(VersionMixin, Model)`;
+  `LifecycleStream(SampleMixin, Model)`; `SoftNode(SoftDeleteNode, Node)`;
+  `_CacheableCached(CachedFieldsMixin, CacheableModel)`.
+- rewrite old-name imports/assertions to new names (no aliases); root `__all__`/attributes must
+  NOT contain model primitives; `models.__all__` equals the 21-name set; add removed-name
+  assertions mirroring `TestRemovedAlias` for `BaseGraphNodeModel` and every renamed `Base*`
+  name (absent from root + `models` packages and their `__all__`);
+- `test_node_mixin.py`: drop msgspec/`__struct_fields__` assertions → assert `NodeTree` is a
+  plain class (not `msgspec.Struct`) with `__slots__ == ("node","children")` and fresh default
+  list; `NodeMixin` has no `_meta`; plain mixin is not a `Model` subclass; `Node` is
+  `issubclass(Node, Model)` with `UUID7Field` pk; remove `BaseGraphNodeModel` alias tests;
+  reorder all `(BaseModel, NodeMixin)` test models to `(NodeMixin, Model)`;
+- `test_node_mixin_integration.py`, `test_sample_mixin.py`, `test_versioned.py`,
+  `test_lifecycle.py`: remove `NodeMixin._meta`/`SampleMixin._meta`/`VersionMixin._meta`
+  assertions or move them to concrete subclasses; `class Plain(VersionMixin, Model)` and
+  `class RequiredPlain(VersionMixin, Model)`; `class LifecycleStream(SampleMixin, Model)`;
+  `class Doc(VersionMixin, Model, TimestampMixin)`;
+- `test_cached_field.py`: update MRO/shape assertions (`CachedFieldsMixin` plain + outermost,
+  `class _CacheableCached(CachedFieldsMixin, CacheableModel)`);
+- `test_exports.py`: remove `BaseTimeSeriesModel` root assertions (root prune) and update the
+  expected `models.__all__`; add root-absence + models-presence test for `TimeSeriesModel`;
+- `test_base_models.py`: assert root `Model` abstract + BigInt pk; `SoftDeleteModel` and
+  `CacheableModel` now BigInt pk; `UnifiedNode` BigInt + `uid`; `Edge` UUID4 override of
+  `Model.id`; `SoftDeleteNode` chain + `SoftNode(SoftDeleteNode, Node)` UUID7 pk; all bases
+  `issubclass(..., Model)`.
+
+`-DOCS` file list: `AGENTS.md`, `README.md`, `docs/api/cache.md`, `docs/api/exceptions.md`,
+`docs/api/fields.md`, `docs/api/graph.md`, `docs/api/graph-traversal.md`,
+`docs/api/graph-vector-search.md`, `docs/api/indexes.md`, `docs/api/index.md`,
+`docs/api/ltree-field.md`, `docs/api/models.md`, `docs/api/pathfinding.md`,
+`docs/api/queryset.md`, `docs/api/timescale.md`, `docs/api/time-series.md`,
+`docs/architecture/design-decisions.md`, `docs/architecture/graph-traversal.md`,
+`docs/architecture/overview.md`, `docs/architecture/schema.md`,
+`docs/getting-started/installation.md`, `docs/getting-started/quickstart.md`,
+`docs/guides/caching.md`, `docs/guides/llm-reference.md`, `docs/guides/performance.md`,
+`docs/guides/project-file-tree.md`, `docs/guides/troubleshooting.md`; plus `CHANGELOG.md`
+(`[Unreleased]` entries only, never rewrite historical sections). All old names → new names;
+examples obey the base-order rule (B), including the flagged sites: `docs/api/models.md:441`
+`class Account(BaseModel, BaseSoftDeleteModel)` → `(SoftDeleteModel)`, `docs/api/models.md:53-56`
+and `:206-207` "BaseModel needed / base first" wording, `docs/api/graph.md:235` →
+`(NodeMixin, Model)`, `docs/api/models.md:220` → `(VersionMixin, Model, TimestampMixin)`,
+`docs/guides/llm-reference.md:700` → `(SoftDeleteModel, TimestampMixin)`; never list root
+`Model` alongside a base that inherits it; root import examples move to
+`from tortoise_extended.models import ...`; verify no old-name reference remains in these 27
+files except deliberate historical/decision text in `design-decisions.md` (if retained, mark
+as historical).
+
+`-SKILLS` file list (11): `.opencode/skills/devel-lib/references/tortoise.md` and
+`.opencode/skills/devel-lib/libraries/tortoise/references/`:
+`caching-and-soft-delete.md`, `config-and-lifespan.md`, `graph-and-hierarchies.md`,
+`managers.md`, `model-bases-and-fields.md`, `model-relations.md`, `review-addendum.md`,
+`review-checklist.md`, `time-series.md`, `troubleshooting.md`. Rewrite old names, root import
+paths, and the "base first, mixin after" doctrine per B (including `references/tortoise.md:294`
+and `model-bases-and-fields.md:35-36` where `VersionMixin` is method-overriding → first; drop
+the "two id definitions" wording that assumed `Model` was optional/stackable); keep files
+concise, no duplication.
+
+**Status:** ✅ **implemented 2026-12-22** (umbrella 4825; CORE-1..6 = 4826/4832–4836,
+SRC 4827, TESTS 4828, DOCS 4829, SKILLS 4830, PLAN 4831). Track 3 review findings
+(2026-12-22) were addressed in the execution spec above and execution was authorized the
+same day; `-DOCS` (27 files + `CHANGELOG.md` `[Unreleased]`) and `-SKILLS` (10 files edited,
+11th clean, `verify-agent.py` PASS) landed. `-TESTS` updated all 27 modules and surfaced one
+product regression: plain mixins keep their `Field` objects as class attributes, so
+`hasattr(self, "version")` in `versioned.py` was true on a partial instance and passed a
+`BigIntField` into the guard; fixed planner-direct (`models/versioned.py` now uses instance
+`__dict__` presence checks). Broader plain-mixin partial-instance audit tracked as TODO 4837.
+`test_lifecycle.py` keeps raw `tortoise.models.Model` for `LifecycleStream(SampleMixin,
+Model)` deliberately (`created_at` must stay the sole pk; extended `Model` would add a
+second). **Gate 2026-12-22 (post-fix):** `ruff format --check src tests` — 169 files
+formatted; `ruff check src tests` — clean; `basedpyright` — 0 errors / 0 warnings / 0 notes;
+`pytest tests/ -q` — 2726 passed, 35 skipped (34 live-Redis AUTH-gated + 1 aggregator).
+**Commit pending:** §V/§W/0.5.0 (4814/4820) and §Y are in the working tree; the git proxy is
+still bound to `/home/daen/Projects/mcp-development/css-mcp`
+(`Path resolves outside GIT_BASE_DIR`), so nothing is committed or tagged yet.
+
+## Z. Cross-relations layer — design draft (2026-12-22)
+
+**Trigger (user, 2026-12-22):** "is everything prepared for cross relations? graph, model,
+etc". Audit found direct Tortoise relations work across every extended base, but the
+graph/edge layer is still single-identity-family. User chose **plan the cross-relations
+round**: draft this section; no code until approved.
+
+### Z.1 Readiness audit (verified 2026-12-22, live PG 18)
+
+Probe: throwaway models on the current tree, `Tortoise.init` + `generate_schemas` +
+create/prefetch + drop (tables `probe_*`).
+
+**Works today:**
+- Tortoise FK/M2M across bases regardless of pk type — the `<fk>_id` backing field copies
+  the target pk field (`field_type`): `Model` → `Node` subclass (UUID7 pk), `Model` →
+  `SoftDeleteModel`/`Model` (BigInt), a `Node` subclass → `Model` FK, M2M `Model` → `Node`.
+- FK to `UnifiedIdModel` via `to_field="uid"` (unique UUID7) works.
+- So storage ↔ graph relations via normal Tortoise relations are usable today; only the
+  graph helpers below do not participate.
+
+**Gaps:**
+1. **Edge endpoints** (`models/graph_edge.py`): `source_id`/`target_id` are bare
+   `UUIDField(...)` columns — no FK/relation, no endpoint-type column, no cascade. Only UUID
+   identifiers fit: `Node` UUID7 pk, a `SoftDeleteNode` subclass stacked with `Node` (bare
+   `SoftDeleteNode` inherits `SoftDeleteModel`'s BigInt pk), or a `UnifiedIdModel` /
+   `UnifiedNode` `uid` written by hand. Cannot reference BigInt-pk bases (`Model`,
+   `SoftDeleteModel`, `CacheableModel`, `HierarchyModel`, `SampleModel`, `UnifiedNode.id`).
+2. **Traversal contract** (`expressions/graph_traversal.py`, `expressions/pathfinding.py`):
+   SQL hardcodes `n.id`, `n.name`, `n.depth` and joins `e.<source> = n.id`. `UnifiedNode`
+   (BigInt `id`, UUID7 `uid`) or a `UnifiedIdModel` cannot be traversed; `NodeMixin` declares
+   no `name` column (`Node` adds it) and `UnifiedNode` subclasses inherit `depth` from
+   `NodeMixin`, so only `name` is missing (they declare it). `GraphVectorSearch` uses
+   `node_model._meta.db_pk_column` for the node join (so only pk-keyed edges work) and
+   requires no `name`/`depth`.
+3. **`Graph` facade** (`expressions/graph.py`): binds one node model (`isinstance(node,
+   self._node_model)`) and reads/writes `node.pk`; no endpoint-key choice, no mixed node
+   types.
+4. **Polymorphic cross-table refs:** `UnifiedIdModel.uid` is the documented carrier and §F
+   sketches `ref_uid` + `ref_type`, but nothing is shipped (no field/mixin/helper/registry).
+5. **Adjacency** (`Node.parent_id` UUID; `HierarchyModel.parent_id` and
+   `UnifiedNode.parent_id` BigInt): bare columns, no FK; same-family parent only.
+6. **Time-series:** `SampleModel`/`TimeSeriesModel` require a composite PK covering time +
+   stream via raw DDL (`models/sample.py`, `models/time_series.py`), so a normal FK to `id`
+   has no unique target; FK *into* a hypertable is effectively unsupported (outbound FK from
+   a stream table to a storage model is ordinary).
+7. **Tests:** none mixes `Edge` endpoints with `UnifiedNode`/`UnifiedIdModel`, traversal join
+   keys, or cross-domain FK matrices.
+8. Incidental: `models/graph_edge.py` docstring Usage shows
+   `Relationship.create(source=node1, target=node2)` while `Edge` declares only
+   `source_id`/`target_id`.
+
+### Z.2 Decisions (settled by user, 2026-12-22)
+
+- **D1 → A — UUID endpoint rule.** `Edge.source_id` / `target_id` stay bare UUID columns (no
+  FK, no cascade). An endpoint stores a UUID identifier: a `Node` UUID7 pk, a
+  `SoftDeleteNode` subclass stacked with `Node` (UUID7 pk; a bare `SoftDeleteNode` is BigInt
+  and is not a UUID endpoint), or a `UnifiedIdModel` / `UnifiedNode.uid`. Mixed-type graphs
+  add a discriminator explicitly (`edge_type`, or endpoint-type columns). Matches §F: `id`
+  internal FK target, `uid` cross-table reference. **Endpoint resolution helper**
+  (`models/node.py`): inspect the edge model's endpoint columns (`source_id`/`target_id`).
+  When **both** configured endpoint fields (`source_field` / `target_field`, default
+  `source_id` / `target_id`) are UUID-derived (`tortoise.fields.UUIDField`), endpoint field
+  = `uid` when the node model declares `uid`, else `pk`, and the endpoint value must be a
+  `UUID` or `GraphError` is raised; when either endpoint is non-UUID (a mixed-endpoint edge
+  model, or the duck-typed `BigInt`/`Int` edge models `NodeMixin` already supports, e.g.
+  `HybridNode`/`HybridEdge`), resolve `pk` unchanged (existing pk-type-agnostic contract
+  preserved). The predicate is centralized in `tortoise_extended/_endpoint.py`
+  (`is_uuid_field(field)` / `has_uuid_endpoints(edge_model, source_field, target_field)`)
+  and shared with the D2 validator. The endpoint helper requires the node to be persisted
+  (`node._saved_in_db is True`, else `GraphError` whose message contains `unpersisted`,
+  matching existing `match="unpersisted"` tests) — an unsaved `Node` already carries a
+  non-`None` auto-UUID7 pk, so a `pk is None` check is insufficient. Applied consistently by
+  `NodeMixin.connect` / `disconnect` / `neighbours` / `delete_edges`: `connect`/`disconnect`
+  write and filter by the endpoint value, `neighbours` filters edges and hydrates peers by
+  the resolved field (`uid__in` when declared and endpoints UUID, else `pk__in`). A
+  BigInt-only node against UUID endpoints therefore raises `GraphError` instead of writing
+  integers into UUID columns. `NodeMixin` edge sugar resolves `uid` automatically;
+  traversal, pathfinding, `Graph` and `GraphVectorSearch` do not — D2 requires an explicit
+  `node_key` for the same model (deliberate behavioral asymmetry).
+- **D2 → A — `node_key` join key.** `node_key: str | None = None` parameter on
+  `GraphTraversal`, `shortest_path` / `all_paths` / `find_cycles`, `GraphVectorSearch` and
+  `Graph`; default field = the node model's pk attr (`getattr(_meta, "pk_attr", "id")` —
+  the fallback keeps lightweight model doubles that omit `pk_attr` working); resolves through
+  a shared validator to `(field_name, quoted_db_column)` from
+  `node_model._meta.fields_db_projection` (`missing`/relation/generated names raise
+  `GraphTraversalError` listing declared projectable fields). **UUID type guard (scoped to
+  UUID-endpoint edge models):** when both configured edge endpoints satisfy
+  `has_uuid_endpoints(edge_model, source_field, target_field)` (real `Edge`/UUID edge
+  models; a mixed-endpoint model is non-UUID), the resolved node key field must also derive
+  from `tortoise.fields.UUIDField`; a concrete non-UUID field (e.g. `UnifiedNode`'s BigInt
+  `id` default) raises `GraphTraversalError` telling the caller to pass `node_key="uid"` (or
+  a UUID field). Integer/duck-typed edge models (`SdEdge`/`PlainEdge`/`VecEdge`/`RenamedEdge`
+  in tests) keep the unrestricted default (`pk_attr`), so existing integer-keyed
+  traversal/pathfinding/vector-search tests stay green. Duck-typed doubles with `None` field
+  entries skip the type check. Traversal outputs keep the `id` struct field / CTE alias (now
+  holding the key value). `name` / `depth` stay required columns; `NodeMixin` supplies
+  `depth`, so a `UnifiedNode` subclass declares only `name`. `Graph` reads endpoint values
+  from the `node_key` field and hydrates by it. `Graph.__init__` passes `node_key` into the
+  `GraphTraversal` it builds and delegates `shortest_path` / `find_cycles` / `search` with
+  the same `node_key` (seed id read from the resolved field); unlike `NodeMixin` edge sugar,
+  `node_key` is never auto-selected to `uid` — a `UnifiedNode`-style model requires
+  `node_key="uid"`.
+- **D3 → B — `PolymorphicRefMixin`.** New plain mixin (`models/polymorphic.py`) with fixed
+  columns `ref_type` (nullable `CharField(max_length=64)`, TEXT) and `ref_uid` (nullable
+  `tortoise.fields.UUIDField(db_index=True)` — base `UUIDField`, not `UUID7Field`, so no
+  auto-generated value on rows without a ref), one ref per model, helpers
+  `set_ref(target | None)` / `async get_ref()`; app-qualified label `"{app}.{ModelName}"`
+  (Tortoise `_meta.app` + class name) resolved via `Tortoise.apps`; `ref_uid` holds the
+  target's `uid` when declared, else its UUID pk (D1 rule); errors raise a new
+  `PolymorphicRefError(TortoiseExtendedError)` in `exceptions.py`. Typing follows the
+  existing strict pattern: `if TYPE_CHECKING` value annotations (`ref_type: str | None`,
+  `ref_uid: UUID | None`) with runtime `Field` objects in the `else` branch (so basedpyright
+  sees the value type, not `Field`). `set_ref` rejects unpersisted targets
+  (`target._saved_in_db is not True`, which covers auto-generated UUID7 identities on
+  unsaved `Node`/`UnifiedNode` instances) and targets whose selected identifier is `None`
+  with `PolymorphicRefError`. `resolve_ref_model` requires
+  exactly one non-empty `"app.Model"` pair and guards `Tortoise.apps is None`; malformed,
+  uninitialized, missing-app or missing-model labels raise `PolymorphicRefError`. Concrete
+  models redeclare the compound `(ref_type, ref_uid)` index in `Meta.indexes` (Tortoise does
+  not propagate abstract `Meta.indexes`). Exported from `tortoise_extended.models` and
+  `PolymorphicRefError` from the root `tortoise_extended` (exception convention).
+- **D4 → A + B + C.** Support and document **both** patterns: (1) node wrapper + Tortoise FK
+  (`Node` / `UnifiedNode` subclass holds an FK to the storage row; edges point at the node
+  UUID / `uid`), and (2) polymorphic refs on nodes (`PolymorphicRefMixin` before the node
+  base).
+- **D5 → A — orphans + cleanup helpers.** Keep orphan-by-default (no Edge FK, opt-in
+  `_block_orphan_delete` unchanged) and add helpers without DB cascades:
+  `Edge.for_node(...)` / `Edge.delete_for_node(...)` (query / delete edges whose
+  `source_field` or `target_field` equals a node identifier; optional `edge_type` /
+  `namespace` filters; custom `source_field` / `target_field` names supported), and
+  `NodeMixin.delete_edges(edge_model=None, *, edge_type=None, using_db=None) -> int`
+  (uses the configured `edge_model`; endpoint resolution follows D1's edge-column rule —
+  `uid` when the node model declares it and the edge endpoints are UUID-derived, else `pk`;
+  UUID endpoints validate the value as `UUID` or raise `GraphError`; namespace-scoped when
+  the edge model declares `namespace`).
+- Constraints: none.
+
+### Z.3 Execution spec (2026-12-22)
+
+**Files / parts (TODO rows filed; Track 2 + Track 3 review before implementation):**
+
+| Part | Owner | Depends on | Scope | Files |
+|---|---|---|---|---|
+| `CROSSREL` | umbrella | `CROSSREL-PLAN` | §Z cross-relations layer | — |
+| `CROSSREL-REVIEW` | `css-reviewer-sub` | — | Track 2 (plan §Z) + Track 3 (TODO batch) pre-impl review | read-only |
+| `CROSSREL-TRAVERSE-BUILDERS` | `css-developer-sub` | `CROSSREL-REVIEW` | D2 `node_key` shared validator + shared endpoint predicate (`_endpoint.py`) + traversal / pathfinding CTE builders (`PathNode` return types) | `_endpoint.py` (new), `expressions/_node_key.py` (new), `expressions/graph_traversal.py`, `expressions/pathfinding.py` |
+| `CROSSREL-TRAVERSE-FACADE` | `css-developer-sub` | `CROSSREL-TRAVERSE-BUILDERS` | D2 `node_key` for vector search + `Graph` facade (forwarding to all delegates) | `expressions/graph_vector_search.py`, `expressions/graph.py` |
+| `CROSSREL-POLYMORPHIC` | `css-developer-sub` | `CROSSREL-REVIEW` | D3 `PolymorphicRefMixin` + label/resolver helpers + `PolymorphicRefError` + `models`/root exports + `tests/test_exports.py` update in the same change | `models/polymorphic.py` (new), `exceptions.py`, `models/__init__.py`, `__init__.py`, `tests/test_exports.py` |
+| `CROSSREL-ORPHAN` | `css-developer-sub` | `CROSSREL-REVIEW`, `CROSSREL-TRAVERSE-BUILDERS` | D1 / D5 endpoint resolution helper (apply to `connect`/`disconnect`/`neighbours`; shared `_endpoint.py` predicate; `_saved_in_db` guard) + cleanup helpers + docstrings (incl. stale `Edge` Usage example fix: `source_id`/`target_id`/`edge_type` and redeclared `Meta.indexes`; auto-`uid` vs explicit-`node_key` note) | `models/graph_edge.py`, `models/node.py` |
+| `CROSSREL-TESTS` | `css-tester-sub` | `CROSSREL-TRAVERSE-BUILDERS`, `CROSSREL-TRAVERSE-FACADE`, `CROSSREL-POLYMORPHIC`, `CROSSREL-ORPHAN` | PG live tests for `node_key`, `PolymorphicRefMixin`, cleanup, endpoint matrix (incl. mixed-endpoint, unsaved UUID7 `Node`, `Graph` forwarding) | `tests/test_cross_relations.py` (new), `tests/test_graph_facade.py`, `tests/test_node_mixin_integration.py`, `tests/test_unified_node.py` |
+| `CROSSREL-DOCS` | planner-direct | `CROSSREL-TRAVERSE-BUILDERS`, `CROSSREL-TRAVERSE-FACADE`, `CROSSREL-POLYMORPHIC`, `CROSSREL-ORPHAN` | D1 / D4 rules, `node_key`, mixin, cleanup, both linking patterns, module map/index + repo tree (entries for `_endpoint.py`, `expressions/_node_key.py`, `models/polymorphic.py`) + `README.md` model-bases bullet, `PathNode` shape, `NodeMixin` auto-`uid` vs explicit-`node_key` asymmetry, stale `_meta.db_pk_column` note in `docs/api/graph-vector-search.md`, `CHANGELOG.md` `[Unreleased]` Added, migration-guide example fix (`source_id`/`target_id`/`edge_type`, not `source`/`target`/`type`; note `Meta.indexes`) | `docs/api/models.md`, `docs/api/graph.md`, `docs/api/graph-traversal.md`, `docs/api/pathfinding.md`, `docs/api/graph-vector-search.md`, `docs/api/exceptions.md`, `docs/api/index.md`, `docs/guides/migration.md`, `docs/guides/llm-reference.md`, `docs/architecture/overview.md`, `AGENTS.md`, `README.md`, `CHANGELOG.md` |
+| `CROSSREL-SKILLS` | `css-factory-sub` | `CROSSREL-DOCS` | devel-lib tortoise guides update + factory gate | `.opencode/skills/devel-lib/references/tortoise.md`, `.opencode/skills/devel-lib/libraries/tortoise/references/graph-and-hierarchies.md`, `.opencode/skills/devel-lib/libraries/tortoise/references/model-bases-and-fields.md` (`review-addendum.md` only if its deterministic checks need updating) |
+| `CROSSREL-PLAN` | planner-direct | `CROSSREL-TESTS`, `CROSSREL-DOCS`, `CROSSREL-SKILLS` | plan.md §Z status + measured gate counts | `plan.md` |
+
+**Type contracts:**
+
+- **`node_key` (all four modules; BUILDERS then FACADE).**
+  `node_key: str | None = None` keyword on
+  `GraphTraversal.__init__` (after `target_field`), appended keyword parameter on
+  `shortest_path`, `all_paths`, `find_cycles`, `GraphVectorSearch.__init__`,
+  `Graph.__init__`. New top-level shared predicate module
+  `src/tortoise_extended/_endpoint.py` (imports only `tortoise.fields` and a `TYPE_CHECKING`
+  `Model` — cycle-free, like `_quote.py`): `is_uuid_field(field) -> bool` and
+  `has_uuid_endpoints(edge_model, source_field="source_id", target_field="target_id") ->
+  bool` = **both** configured endpoint fields present and `isinstance(field,
+  tortoise.fields.UUIDField)`. Imported by `expressions/_node_key.py` and
+  `models/node.py`, so one predicate governs both call sites (a mixed-endpoint model is
+  non-UUID in both). Shared validator
+  `node_key_column(node_model, node_key=None, *, edge_model=None, source_field="source_id",
+  target_field="target_id") -> tuple[str, str]` in `expressions/_node_key.py` (BUILDERS):
+  default field = `getattr(node_model._meta, "pk_attr", "id")`; validate the name against
+  `node_model._meta.fields_db_projection` (reject unknown / relation / non-projectable names
+  with `GraphTraversalError` listing projectable fields; relation field names such as
+  `parent` are absent from `fields_db_projection` — only their projected column name is
+  present — so the membership check rejects them; each builder validates the edge
+  source/target fields before calling the helper so a missing endpoint field keeps its
+  existing error); return
+  `(field_name, quote_ident(fields_db_projection[field_name]))`. **UUID type guard (scoped
+  to UUID-endpoint edge models):** when `edge_model` is provided and
+  `has_uuid_endpoints(edge_model, source_field, target_field)` is True, require the resolved
+  node key field to satisfy `is_uuid_field(...)`; a concrete non-UUID field (e.g.
+  `UnifiedNode`'s BigInt `id` default) raises `GraphTraversalError` naming the model and
+  directing the caller to `node_key="uid"` or a UUID field. Integer/duck-typed edge models
+  (`SdEdge`/`PlainEdge`/`VecEdge`/`RenamedEdge`) keep the unrestricted default so existing
+  integer-keyed tests stay green; doubles with `None` field entries skip the type check.
+  `PathRow.path_ids` widens to `list[int | str | UUID]` (uses the already-imported `UUID`,
+  updates `_as_path_row` docstring/cast) since UUID keys are valid path values. Dedicated
+  `PathNode(TypedDict)` in `expressions/pathfinding.py` (`id: int | str | UUID`,
+  `name: str`; module-level, not root-exported) replaces `RowMapping` in the public return
+  types: `_path_from_row(...) -> list[PathNode]`, `shortest_path -> list[PathNode] | None`,
+  `all_paths -> list[list[PathNode]]`, `find_cycles -> list[list[PathNode]]` (a `UUID` id
+  is not assignable to `RowValue`, so `RowMapping` return annotations would fail
+  basedpyright). `.id` aliases in CTE outputs unchanged (`TraversalNode.id`,
+  `NeighborNode.id`, `PathRow.path_ids`, `GraphVectorHit` node hydration). `Graph` reads
+  endpoint / seed values from the resolved field name (`getattr(node, field_name)` for
+  `link` / `unlink` / `neighbours` / `shortest_path` / `find_cycles` / `search`), filters
+  `_hydrate` by `{node_key}__in` and keys the hydrated result map by the resolved key value
+  (`getattr(node, field_name)`, **not** `node.pk`), and `_require_node` requires
+  `node._saved_in_db is True`, `node.pk is not None`, and the key value not `None` (an
+  unsaved `Node` has a non-`None` UUID7 pk). The facade forwards `node_key` into every
+  delegated call: `GraphTraversal(..., node_key=node_key)` in `__init__`,
+  `_shortest_path(..., node_key=node_key)`, `_find_cycles(..., node_key=node_key)`,
+  `GraphVectorSearch(..., node_key=node_key)` with `seed_id=getattr(seed, field_name)`
+  (not `seed.pk`), and `_hydrate` key filters. A `node_key_column` failure propagates as
+  `GraphTraversalError` (a `GraphError` subclass), preserving the facade's documented error
+  contract.
+  `GraphVectorSearch` replaces `_pk_col`
+  (`_meta.db_pk_column`) with the resolved quoted column (including the soft-delete
+  `nn.{pk}` join). BUILDERS owns `_endpoint.py`, `_node_key.py`, `graph_traversal.py`,
+  `pathfinding.py`; FACADE owns `graph_vector_search.py`, `graph.py` and imports the helper.
+- **`models/polymorphic.py`.**
+  - `class PolymorphicRefMixin` (plain class): `if TYPE_CHECKING:` annotations
+    `ref_type: str | None` / `ref_uid: UUID | None`, runtime fields in the `else` branch
+    (matching the `Node`/`UnifiedNode` pattern: basedpyright must see value types, not
+    `Field`): `ref_type = CharField(max_length=64, null=True, description=...)` (from
+    `tortoise_extended.fields`, TEXT) and
+    `ref_uid = tortoise.fields.UUIDField(null=True, db_index=True, description=...)`;
+    methods `set_ref(self, target: TortoiseModel | None) -> None` (sets both columns from
+    the target's label + `uid` / UUID pk, or clears both; non-UUID pk, unpersisted target
+    `_saved_in_db is not True`, or `None` selected identifier raises `PolymorphicRefError`),
+    `async def get_ref(self) ->
+    TortoiseModel | None` (`None` when either column is NULL; fetches by `uid` when the
+    resolved model declares `uid`, else by `pk`; missing row -> `None`).
+  - `ref_label(model: type[TortoiseModel]) -> str` -> `f"{model._meta.app}.{model.__name__}"`
+    (`PolymorphicRefError` when `_meta.app` is `None`/empty).
+  - `resolve_ref_model(ref_type: str) -> type[TortoiseModel]`: require exactly one non-empty
+    `"app.Model"` pair (split once, both parts non-empty), guard `Tortoise.apps is None`
+    (uninitialized -> `PolymorphicRefError`), look up `Tortoise.apps[app][Model]`; malformed /
+    uninitialized / unknown app or model -> `PolymorphicRefError`.
+  - `models/polymorphic.py` does not import `models/node.py` or `models/graph_edge.py`
+    (no cycles; only tortoise fields/framework, `fields.CharField`, the exception).
+  - `exceptions.py`: `class PolymorphicRefError(TortoiseExtendedError)`; hierarchy line in
+    the module docstring.
+  - `models/__init__.py`: import + sorted `__all__` adds `PolymorphicRefMixin`, `ref_label`,
+    `resolve_ref_model`; module docstring mentions the mixin.
+  - `src/tortoise_extended/__init__.py`: import `PolymorphicRefError` in the exceptions
+    import block and add the sorted `"PolymorphicRefError"` entry to root `__all__` (every
+    exception is root-exported by convention).
+- **`models/graph_edge.py`.**
+  - `@classmethod def for_node(cls, node_id: UUID, *, source_field: str = "source_id",
+    target_field: str = "target_id", edge_type: str | None = None,
+    namespace: str | None = None) -> QuerySet[Self]`
+  - `@classmethod async def delete_for_node(cls, node_id: UUID, *, source_field: str =
+    "source_id", target_field: str = "target_id", edge_type: str | None = None,
+    namespace: str | None = None, using_db: BaseDBAsyncClient | None = None) -> int`
+  - Validate field names against `cls._meta.fields_map` (`GraphError`); filter
+    `Q(**{source_field: node_id}) | Q(**{target_field: node_id})`; optional `edge_type` /
+    `namespace` filters only when provided.
+  - Docstrings: D1 endpoint UUID rule (endpoints store `Node` UUID7 pk, a
+    `SoftDeleteNode` subclass stacked with `Node` — bare `SoftDeleteNode` is BigInt — or
+    `UnifiedIdModel` / `UnifiedNode.uid`; no FK / cascade; mixed graphs add a
+    discriminator), orphan cleanup example; fix `Usage` snippet (`source_id=node1.pk,
+    target_id=node2.pk`).
+- **`models/node.py`.** Endpoint resolution helper (module-private, used by all edge sugar
+  methods), conditional on `has_uuid_endpoints(edge_model, source_field, target_field)` from
+  `tortoise_extended/_endpoint.py` (**both** endpoints UUID-derived), and requiring the node
+  to be persisted (`node._saved_in_db is True`, else `GraphError`): when both endpoint
+  fields derive from `tortoise.fields.UUIDField`, endpoint field = `"uid"` when
+  `type(node)._meta.fields_map` declares `uid`, else `"pk"`, and the endpoint value =
+  `getattr(node, field)` must be `isinstance(..., UUID)` (else `GraphError` naming the model
+  and requiring a UUID pk or declared `uid`); when endpoint columns are non-UUID (existing
+  `BigInt`/`Int` duck-typed edge models such as `HybridEdge`), resolve `"pk"` unchanged and
+  preserve the pk-type-agnostic contract.
+  - Apply to `connect`: write `source_id` / `target_id` from endpoint values.
+  - Apply to `disconnect`: filter `source_id` / `target_id` by endpoint values.
+  - Apply to `neighbours`: filter edges by endpoint value; compare peer endpoints by value;
+    hydrate peers with `filter(**{f"{endpoint_field}__in": peer_ids})` (`uid__in` when
+    declared and endpoints UUID, else `pk__in`).
+  - New `async def delete_edges(self, edge_model: type[TortoiseModel] | None = None, *,
+    edge_type: str | None = None, using_db: BaseDBAsyncClient | None = None) -> int` —
+    `edge_model` defaults to `type(self).edge_model` (missing -> `GraphError` like
+    `_require_edge_model`); validates `source_id` / `target_id`; endpoint = endpoint value
+    (UUID-validated only for UUID endpoint columns as above); filters
+    `Q(source_id=endpoint) | Q(target_id=endpoint)` plus
+    `namespace=self.namespace` when the edge model declares `namespace`, plus `edge_type`
+    when provided (requires an `edge_type` field, like `disconnect`); runs
+    `edge_model.filter(...).using_db(using_db).delete()` and returns the count.
+  - `delete()` docstring notes edges are not cascaded and points to `delete_edges()` /
+    `Edge.delete_for_node()`.
+  - `connect` / `disconnect` / `neighbours` docstrings state the endpoint rule (`uid` when
+    declared and endpoints UUID, else UUID pk; non-UUID pk against UUID endpoints raises
+    `GraphError`; integer edge models keep pk) and note the asymmetry: `NodeMixin` edge
+    sugar auto-selects `uid`, while traversal/pathfinding/`Graph`/`GraphVectorSearch`
+    require an explicit `node_key="uid"`.
+
+**Acceptance:** existing tests green — the only intentional existing-test update is
+`tests/test_exports.py`, landed **inside CROSSREL-POLYMORPHIC's own change** (expected
+`models.__all__` set gains `PolymorphicRefMixin`, `ref_label`, `resolve_ref_model`;
+root-absence `_MODEL_PRIMITIVES` list gains them; root `__all__` gains
+`PolymorphicRefError`), so POLYMORPHIC's gate is green before TESTS; existing integer-keyed
+suites (`tests/test_soft_delete_traversal.py`) and BigInt edge-helper tests
+(`HybridNode`/`HybridEdge` in `tests/test_node_mixin_integration.py`) stay green unchanged
+(the UUID checks are scoped to UUID-endpoint edge models); new PG live tests cover
+`node_key` on `Node` (`id` default unchanged) and a `UnifiedNode` subclass
+(`node_key="uid"` works; default raises `GraphTraversalError`), integer-keyed
+traversal/pathfinding/vector search unchanged, unknown/relation `node_key` rejection,
+`PathNode` return shapes (UUID `id`), mixed-endpoint edge model (one UUID, one integer
+endpoint) staying pk-agnostic in both the validator and the node helper,
+traversal / pathfinding (UUID `path_ids`) / vector search / `Graph` delegation
+(`link` / `unlink` / `neighbours` / `shortest_path` / `find_cycles` / `search`, seed id
+from the resolved key); `PolymorphicRefMixin` `set_ref` / `get_ref` against
+`UnifiedIdModel` and `Node` targets plus unknown-label / malformed-label / uninitialized /
+`None`-ref / unsaved-target (`_saved_in_db` false, incl. auto-UUID7 `Node`/`UnifiedNode`)
+cases plus root `PolymorphicRefError` export; endpoint helper on a `UnifiedNode` (`connect`
+/ `disconnect` / `neighbours` / `delete_edges` using `uid` against UUID edge endpoints)
+and non-UUID pk against UUID endpoints rejection; unsaved UUID7-pk `Node` (non-`None` pk,
+`_saved_in_db` false) rejected by `connect` / `disconnect` / `neighbours` / `delete_edges`
+and by `Graph._require_node`; `HybridNode` BigInt edge helpers unchanged;
+`SoftDeleteNode` bare vs stacked-with-`Node` endpoint behavior; cleanup helpers query /
+delete / orphan rule; exports; CLI gate clean
+(`ruff format --check src tests`, `ruff check src tests`, `basedpyright`, `pytest tests/ -q`;
+zero new `src/` warnings). No `[tool.ruff*]` / `[tool.basedpyright]` changes. Docs + skills
+updated in the same round (`CHANGELOG.md` `[Unreleased]` `### Added`; additive, no renames).
+
+**Status:** decisions recorded 2026-12-22; execution spec + TODO rows filed. Track 3 review
+returned FIX-FIRST (missing `depends_on`, `NodeMixin` endpoint inconsistency, TRAVERSE scope
+split, exact test/doc/skill paths, missing docs API pages + root exception export); fixes
+applied to §Z.2/§Z.3 and CROSSREL rows 4838–4847. Track 2 review also returned FIX-FIRST
+(bare `SoftDeleteNode` BigInt pk, `NodeMixin` endpoint helpers, non-UUID default `node_key`
+guard, `test_exports.py` intentional update, `fields_db_projection` validation, `PathRow`
+UUID widening, mixin/uid typing, `Tortoise.apps` guards, unsaved-target rejection); all
+folded into §Z.2/§Z.3 and the CROSSREL rows on 2026-12-22. Re-verification found two
+remaining HIGH regressions (UUID checks broke integer-keyed `HybridNode`/`SdNode` graph
+models) plus the `set_ref` unsaved-UUID7 gap; fixed same day by scoping the endpoint and
+`node_key` UUID guards to UUID-endpoint edge models and rejecting `_saved_in_db is not
+True` targets. Track 2 re-review of the revised §Z returned FIX-FIRST (2 HIGH, 2 MEDIUM,
+3 LOW); all folded 2026-12-22: `PathNode(TypedDict)` return types (`UUID` not assignable
+to `RowValue`), `tests/test_exports.py` update moved into CROSSREL-POLYMORPHIC, `Graph`
+`node_key` forwarding spelled out (incl. `find_cycles`, vector-search seed id),
+`_saved_in_db` guard added to the D1 endpoint helper and `Graph._require_node`, shared
+`_endpoint.py` predicate with the both-endpoints quantifier, auto-`uid` vs
+explicit-`node_key` asymmetry documented, `README.md` added to CROSSREL-DOCS.
+Implementation dispatch pending re-verification of the revised plan/TODO batch.
+
+## AA. Future-proofing guide reconciliation (2026-12-22)
+
+Reconciliation of `TORTOISE_EXTENDED_FUTURE.md` against the post-§Y tree and the §Z
+cross-relations design, after two read-only `css-reviewer-sub` audits of the guide
+(baseline/naming audit and gap/slicing audit). Both returned **no CRITICAL** findings;
+verdict **HOLD for filing as written**: the guide was not wrong about the direction but
+carried stale §Y-era names, an overstated namespace/soft-delete baseline, a stale trigram
+claim, and items already shipped or deliberately ruled out. The guide was rewritten first
+(statuses, names, rulings), the stale claims in the tree were fixed, and the planned work
+was split into new TODO rows (4848–4859). No hard dependencies, no new config, read-only
+review; implementation dispatch is gated on an explicit user ready (rule 8).
+
+### AA.1 Naming map (guide / legacy → current)
+
+| Legacy or guide name | Current tree (post-§Y) |
+|---|---|
+| `BaseNode` | `Node` (UUID7 pk, adjacency list) + plain `NodeMixin` (pk-free) |
+| `BaseHierarchyModel` | `HierarchyModel` (ltree path, BigInt pk) |
+| `BaseGraphEdgeModel` | `Edge` (UUID4 pk, typed/weighted edges) |
+| abstract model bases (`BaseModel`, `BaseSoftDeleteModel`, …) | `Model` root (BigInt pk) + `SoftDeleteModel`, `UserModel`, `SampleModel`, `TimeSeriesModel`, `UnifiedIdModel`, `UnifiedNode`, `SoftDeleteNode`, `CacheableModel` |
+| root re-exported model primitives | `tortoise_extended.models` package only (`tortoise_extended` root exports exceptions/fields/expressions/indexes, never model primitives) |
+| "true pg_trgm similarity scoring → inline raw expression" | annotate builders in `expressions/trigram.py` (`similarity`, `word_similarity`, `strict_word_similarity`, `show_trgm`) + `expressions/trigram_filters.py` operators (`docs/api/trigram.md`) |
+| "graph CTE builders take a namespace" | partial: model columns + `Graph` seed validation / `neighbours` scoping only; `GraphTraversal`, `pathfinding`, `GraphVectorSearch`, `HybridSearch` are table-wide (row 4852) |
+| "generic `filters=` in `HybridSearch`" | not present (only `min_distance`); planned contract (row 4853) |
+| `Relationship.create(source=..., target=...)` / `type=` (migration guide, `models/graph_edge.py` docstring) | `Edge` uses `source_id` / `target_id` / `edge_type` and requires `Meta.indexes` (docstring fix in 4842 `CROSSREL-ORPHAN`; migration-guide fix in 4844 `CROSSREL-DOCS`) |
+
+The base-order rule from §Y holds throughout: method-overriding mixins before the identity
+base, field-only mixins after it, never the identity base itself alongside a subclass; all
+model primitives imported from `tortoise_extended.models` only.
+
+### AA.2 Capability status matrix
+
+| Surface | Status | Evidence / ruling |
+|---|---|---|
+| Vector fields (`VectorField`, `SparseVectorField`, `BitVectorField`) + HNSW/IVFFlat + distance filters | shipped | `fields/`, `indexes/hnsw_index.py`, `expressions/graph_filters.py` |
+| ltree field, `HierarchyModel`, `GiSTIndex`, filters + function builders | shipped | `fields/ltree.py`, `expressions/ltree_*.py` |
+| `pg_trgm` (`TrigramIndex`, filters, annotate builders) | shipped | `expressions/trigram.py`, `trigram_filters.py`, `docs/api/trigram.md` → `FUTURE-INDEX-DOCS-RECIPES` (links only) |
+| TimescaleDB managers, hypertable/continuous-aggregate operations, `SampleModel`/`TimeSeriesModel` | shipped | `timescale/`, `migrations/operations.py` |
+| pgcrypto `Digest`/`DigestHex`/`HMACDigest` + `PGPEncryptedField` (application-produced ciphertext) | shipped; symmetric wrappers removed §V — do not re-propose | `expressions/pgcrypto.py`, `fields/pgcrypto.py` |
+| `HybridSearch` (vector + FTS `ts_rank_cd`) | shipped; **not** soft-delete-aware, no namespace scoping, no general filters | `expressions/hybrid_search.py` → rows 4850, 4852, 4853 |
+| `GraphVectorSearch`, `Graph`, `GraphTraversal`, pathfinding | shipped; soft-delete-aware; partial namespace; defaults deeper than the guide target (`max_depth=10`/`max_hops=6`); no depth warning | `expressions/{graph_traversal,pathfinding,graph_vector_search,graph}.py` → row 4849; §Z reworks node identity (4838–4847) |
+| Fusion utilities (`reciprocal_rank_fusion`, `weighted_score_fusion`, `diversity_rerank`, `ranking_from_hits`, `scores_from_hybrid_rows`) | shipped | `expressions/fusion.py`, `docs/api/fusion.md` |
+| `rebuild_derived`/`validate_node`/`rebuild_paths`/`validate_hierarchy`, index types (`GIN` via upstream `GinIndex`; `PartialIndex` / expression indexes via `Index(*expressions)`) | shipped | `models/node.py`, `models/hierarchy_model.py`, `docs/api/indexes.md:360-383`, `docs/api/full-text-search.md:19,43` |
+| Hybrid composition/reranker layer | **missing** | working name `HybridRetriever` → row 4851 |
+| Agent-memory temporal / provenance / decay primitives | **missing** | rows 4854–4856 |
+| Soft-delete + vector-tombstone consistency (HNSW indexing soft-deleted rows) | **deferred** (OD-7) | no row filed (separate from §Z D5 orphan cleanup) |
+| Observability / metrics hooks | deferred | §I.4 item 7 — do not re-file |
+| `pg_stat_statements` | not installed — docs-only recipe | absent from `lifecycle.EXTENSIONS` and `00-extensions.sql`; needs `shared_preload_libraries`; bound parameter values are not shown (statements normalize to `$n`) → row 4857 |
+| `pg_search` / ParadeDB (BM25) | optional integration only — **not integrated** | must never join `lifecycle.EXTENSIONS` (unconditional ensure) or Docker init; pinned `postgres:18` incompatible → rows 4851/4853/4859 |
+| Apache AGE / pgGraph | rejected — recorded ruling | `docs/architecture/design-decisions.md` "Why No Apache AGE?", `docs/guides/migration.md`; adapter protocol only (row 4859) |
+| Closure tables / materialized neighborhood helpers | rejected | §H.4 (adjacency list + `RecursiveCTE` deliberate) |
+| In-database AI helpers | P3 / niche — opt-in protocol only | row 4859; never a hard dependency |
+| RLS multi-tenant recipe | design note only — docs recipe planned | `docs/architecture/design-decisions.md` → row 4858 |
+| Token-cost estimation | out of scope | ruling 8 / guide §3.5 (no tokenizer dependency) |
+| Benchmarks, entity resolution, contribution guide, HNSW knob picker | deferred / parked | §I.4 items 6, 10, 11, 12 |
+
+### AA.3 Rulings recorded (2026-12-22)
+
+1. **Closure tables / materialized-neighborhood helpers rejected** (§H.4). Do not file.
+2. **Apache AGE integration rejected** (`docs/architecture/design-decisions.md:34-69`, migration
+   guide). Optional adapter protocol only.
+3. **`pg_search` / ParadeDB optional only**, never in `lifecycle.EXTENSIONS` (unconditional
+   ensure) and never in Docker init; the digest-pinned `postgres:18` image is incompatible.
+4. **`pg_stat_statements` is not installed** (absent from `lifecycle.EXTENSIONS` and
+   `docker/postgres-ext/scripts/00-extensions.sql:5-11`); docs-only opt-in recipe.
+5. **Symmetric `PGPSymEncrypt` / `PGPSymDecrypt` were removed in §V** — do not re-propose;
+   `PGPEncryptedField` stores application-produced ciphertext (no keys/encryption) and is
+   not indexable.
+6. **Already shipped — do not re-propose**: fusion utilities, `rebuild_derived` /
+   `validate_node` / `rebuild_paths` / `validate_hierarchy`, `TrigramIndex`, upstream
+   `PartialIndex` / `GinIndex` docs, `GraphVectorSearch`, `HybridSearch`.
+7. **Observability overlaps §I.4 item 7 — deferred** until the §H ergonomics build-out
+   ships; not re-filed.
+8. **Token-cost estimation out of scope** (no tokenizer dependency); benchmarks, HNSW knob
+   picker, entity resolution, contribution guide already deferred/parked (§I.4 items 6,
+   10, 11, 12).
+9. **In-database AI (P3) is niche** — opt-in protocol only, never a hard dependency.
+10. **RLS is only a design note**; no code enforces it; a docs recipe precedes any helper.
+11. **Vector tombstones are unaddressed** (HNSW still indexes soft-deleted rows —
+    post-filtering affects recall). Recorded as open decision OD-7, not scheduled.
+12. **Support boundary is PostgreSQL-only**; no exotic extension may become a hard
+    dependency; optional integrations stay outside `EXTENSIONS`/Docker and degrade
+    gracefully.
+
+### AA.4 Planned slices and TODO rows
+
+| Row | Tag | Priority | Scope | Depends on |
+|---|---|---|---|---|
+| 4848 | `FUTURE-GUIDE` | high | umbrella: reconciliation part done 2026-12-22 (guide rewrite + stale-doc fixes + guide links + §AA per AA.6); tracks rows 4849–4859 | 4849–4859 (closes when all parts complete) |
+| 4849 | `FUTURE-DEPTH-GUARD-WARN` | high | optional `warnings.warn` depth guard (threshold 5) in graph/pathfinding/vector-search/facade (pathfinding hops from returned node-list length; no internal `PathRow` reliance); defaults unchanged; perf docs pointers | 4840, 4847, 4843, 4844 |
+| 4850 | `FUTURE-HYBRID-SOFTDELETE-FILTERS` | high | `HybridSearch` raw-SQL branches exclude soft-deleted rows via `soft_delete_column` / `live_predicate` | — |
+| 4851 | `FUTURE-HYBRID-RETRIEVER-COMPOSE` | high | `HybridRetriever` composition over existing builders + fusion + reranker hook (no general `filters`; row 4853 adds it) | 4850, 4841, 4844 |
+| 4852 | `FUTURE-TENANT-NAMESPACE-SCOPE` | medium | optional `namespace` parameter across traversal/pathfinding/graph-vector/hybrid/`Graph`; no-column models byte-identical | 4840, 4847, 4844, 4851 |
+| 4853 | `FUTURE-HYBRID-FILTERS` | medium | typed parameterized general `filters` on `HybridSearch`/`HybridRetriever` | 4852 |
+| 4854 | `FUTURE-MEMORY-TEMPORAL-MIXIN` | medium | field-only `TemporalMemoryMixin` + `supersede` helper (`models/temporal.py`); exports in `models/__init__.py` + `tests/test_exports.py` expected set/`_MODEL_PRIMITIVES` | 4843, 4844 |
+| 4855 | `FUTURE-MEMORY-PROVENANCE-MIXIN` | medium | field-only `ProvenanceMixin` (`models/provenance.py`); exports in `models/__init__.py` + `tests/test_exports.py` expected set/`_MODEL_PRIMITIVES` | 4854 |
+| 4856 | `FUTURE-MEMORY-DECAY-SCORING` | medium | pure `decay_score` / `recency_score` (`expressions/decay.py`); root + `expressions` sorted `__all__` | 4855 |
+| 4857 | `FUTURE-INDEX-DOCS-RECIPES` | medium | docs-only: index/hop-depth/switch/trigram/`pg_stat_statements` recipes (bound values not shown), `PartialIndex` honesty check | 4844 |
+| 4858 | `FUTURE-TENANT-RLS-RECIPE` | medium | docs-only `docs/guides/tenant-security.md` RLS recipe + Guides-index registration | 4844 |
+| 4859 | `FUTURE-ADAPTER-PROTOCOLS` | low | `src/tortoise_extended/adapters.py` Protocols for optional engines/rankers/rerankers/in-DB AI; root-only sorted `__all__` | 4851 |
+
+Every code row (4849–4856, 4859) ships its own docs and changelog deliverables in the same
+change: matching `docs/api/*.md` (or `docs/guides/`), `docs/README.md` + `docs/api/index.md`
+registration, `AGENTS.md` / `docs/guides/llm-reference.md` entry, `README.md` model-bases
+bullet where public model primitives are added (4854/4855), and `CHANGELOG.md`
+`[Unreleased]`; no migration notes are needed (additive, no renames). Rows 4857/4858 are
+docs-only. Export-bearing rows: 4854/4855 update `models/__init__.py` and `tests/test_exports.py`
+(`TestModelsAllCoversReexports` expected set + `_MODEL_PRIMITIVES` root-absence); 4856 adds root
+and `expressions/__init__.py` sorted `__all__` (fusion-style); 4859 adds root-only sorted
+`__all__` (covered by `TestAllSorted`). Row 4848 is an umbrella and closes when its parts do.
+
+Sequencing note: future slices touching `graph_traversal.py`, `pathfinding.py`,
+`graph_vector_search.py`, `graph.py` or `hybrid_search.py` must sequence after
+`4840 CROSSREL-TRAVERSE-BUILDERS` / `4847 CROSSREL-TRAVERSE-FACADE`; any slice (other than
+`4841 CROSSREL-POLYMORPHIC`, which updates `models/__init__.py` and
+`tests/test_exports.py` within its own change) touching `models/__init__.py` or
+`tests/test_exports.py` must sequence after `4843 CROSSREL-TESTS`.
+Edges were pruned to true file/contract collisions: 4850 is independent of 4849; 4854 depends on
+the model/export and docs predecessors only (not hybrid rows); 4858 depends on the docs
+predecessor only; 4859 depends on 4851 only.
+
+### AA.5 Open decisions (recorded, not blocking the doc rewrite)
+
+- **OD-1** — Lower the default traversal depth (`GraphTraversal.ancestors`/`descendants`
+  `max_depth=10`, `pathfinding` `max_hops=6`, `find_cycles`/`has_cycle` 10/20) to 2–3?
+  Breaking change; row 4849 adds warnings only and leaves defaults unchanged.
+- **OD-2** — `HybridRetriever` final class name (avoids `HybridSearch` collision) and
+  parameter names (`max_results` vs `k` vs `limit`, `query_vector`/`query_text`); settle at
+  spec review of row 4851.
+- **OD-3** — temporal/provenance mixins: field-only and placement settled (`models/temporal.py`,
+  helper `supersede` in the same module; `models/provenance.py`); open only the supersession
+  helper signature (explicit `at` timestamp?); rows 4854/4855.
+- **OD-4** — decay helper module/name (`expressions/decay.py`, `decay_score`,
+  `recency_score`); row 4856.
+- **OD-5** — adapter module placement (`src/tortoise_extended/adapters.py` top-level vs
+  `expressions/`) and top-level export list; row 4859.
+- **OD-6** — shape of the general `filters` contract on the hybrid surface (mapping of field
+  → scalar or tuple/list; equality + `__in` only; reject unknown field/operator); settled when
+  row 4853 is specified, not part of row 4851.
+- **OD-7** — soft-deleted vector-index semantics (HNSW indexes soft-deleted rows;
+  post-filter recall) — deferred, no row filed.
+- **OD-8** — tenant-scoped `QuerySet`/traversal helpers after the RLS recipe (row 4858) —
+  separate decision; no automatic tenant-filtering promise.
+- **OD-9** — `GraphTraversal.has_cycle` returns bool with no depth exposure; no depth
+  warning applies (documented in row 4849).
+
+### AA.6 Guide rewrite and doc sync (this round)
+
+- `TORTOISE_EXTENDED_FUTURE.md` rewritten: current names (`Node`/`NodeMixin`,
+  `HierarchyModel`, `Edge`, `Model` root, models package import path), status markers
+  (present / partial / planned / deferred), current default tables, §Y base-order reminder,
+  extension-status table, rulings cross-referenced to §H/§I/§V/§Y/§Z/§AA and
+  `docs/architecture/design-decisions.md`; no stale `Base*` names and no re-proposals of
+  shipped/removed items.
+- `CONTRIBUTING.md:48` — stale `BaseGraphEdgeModel`/`BaseHierarchyModel` replaced by
+  `Edge`/`HierarchyModel` (the `Meta.indexes` guard note stays accurate).
+- `docs/architecture/graph-traversal.md:217` — stale "inline raw expression" trigram claim
+  replaced with `expressions/trigram.py` annotate builders / filters and
+  `docs/api/trigram.md` link.
+- Guide registered in `docs/README.md` (Architecture list) and `README.md`
+  (Development & documentation list).
+- `CHANGELOG.md` `[Unreleased]` `### Fixed` — docs-correction bullet for this reconciliation
+  round.
+
+**Review:** Track 2/3 review of §AA + rows 4848–4859 returned FIX-FIRST (0 CRITICAL, 3 HIGH,
+7 MEDIUM, 4 LOW); all findings folded 2026-12-22: per-row docs/CHANGELOG deliverables and export
+acceptance spelled out (AA.4), `filters` removed from 4851 (deferred to 4853), expression-index
+docs corrected (`Index(*expressions)`) and `GinIndex` pointer fixed
+(`docs/api/full-text-search.md`), spurious dependency edges pruned (4850/4854/4858/4859), 4848
+rescoped around its completed reconciliation part, temporal placement/`supersede` settled,
+`pg_stat_statements` wording corrected, `PathRow.hops` removed from the public metadata list,
+stale `Edge` docstring + migration `type=` assigned to 4844, guide status wording aligned
+(tombstones deferred OD-7; §AA.4 map).
+
+**Status:** guide rewritten, stale doc claims fixed, guide links registered, §AA appended,
+new TODO rows 4848–4859 created; Track 2/3 review of the new batch returned FIX-FIRST and all
+findings are folded. Track 2 §Z re-verification (`CROSSREL` batch 4838–4847) is pending;
+**implementation dispatch remains gated on explicit user ready (rule 8)**. All §V/§W/§Y/§Z/§AA
+edits remain uncommitted (local gate only; `css_git_*` proxy bound to another repository — see
+§Z).
+
+### AA.7 Slice specs settled at dispatch (2026-12-22)
+
+#### OD-2 / row 4851 `FUTURE-HYBRID-RETRIEVER-COMPOSE` — `HybridRetriever`
+
+- **Module:** `src/tortoise_extended/expressions/hybrid_retriever.py`,
+  `__all__ = ["HybridRetriever", "RetrieverHit"]`; **root-only** exports in
+  `src/tortoise_extended/__init__.py` (sorted `__all__`) — NOT in `expressions/__init__.py`
+  (same pattern as `GraphVectorSearch` / `GraphVectorHit` and `HybridSearch`).
+- **Result struct:** `class RetrieverHit[ModelT: Model](msgspec.Struct, Generic[ModelT])` with
+  `node: ModelT`, `score: float`, `distance: float | None = None`, `hops: int | None = None`,
+  `sources: tuple[str, ...] = ()` (`sources` = branch labels from
+  `("hybrid", "graph_vector", "graph_neighbors")` in that fixed order).
+- **Constructor:**
+  `HybridRetriever(model, *, vector_field="embedding", text_field="description", tsvector_field=None, distance_metric="cosine", vector_weight=0.7, text_weight=0.3, fts_language="english", edge_model=None, source_field="source_id", target_field="target_id", edge_type_field="edge_type", node_key=None, fusion="rrf", fusion_k=60.0, normalization="minmax", weights=None, reranker=None)`
+  - Eagerly builds one `HybridSearch(model, ...)` (validates fields/metric/fts language →
+    `HybridSearchError`), resolves the node key via
+    `node_key_column(model, node_key, edge_model=edge_model, source_field=source_field, target_field=target_field)`
+    (`GraphTraversalError` on invalid key) and stores `node_key_field` + the raw row column
+    `model._meta.fields_db_projection[node_key_field]`; when `edge_model is not None` eagerly
+    builds `GraphTraversal(model, edge_model, source_field=..., target_field=..., node_key=node_key)`
+    (validates edge fields).
+  - Validates `fusion in {"rrf", "weighted"}` or callable and
+    `normalization in {"minmax", "zscore", "none"}` → `HybridSearchError`. `fusion_k` / `weights`
+    semantics stay those of the fusion helpers (`reciprocal_rank_fusion` / `weighted_score_fusion`
+    raise `ValueError` on invalid values — validated at search time, documented).
+- **Search:**
+  `await search(query_vector: list[float] | str, query_text: str | None = None, *, seed: ModelT | None = None, max_hops: int = 2, max_results: int = 20, min_distance: float | None = None, edge_type: str | None = None, direction: str = "both") -> list[RetrieverHit[ModelT]]`
+  - **Branches in fixed order** (all composition only — no new SQL, no raw-SQL duplication):
+    1. `hybrid` — always: `HybridSearch.search(query_vector, query_text=query_text, max_results=max_results, min_distance=min_distance)`; ordered rows; keys from row `[row_column]`; score lists via `scores_from_hybrid_rows(rows, id_key=row_column)`; per-key distance from the row `distance` metadata.
+    2. `graph_vector` — only when `seed is not None and edge_model is configured`: validate the seed (`isinstance(seed, model)`, `_saved_in_db is True`, resolved key value not None → else `HybridSearchError` naming `seed`/`unpersisted`); build `GraphVectorSearch(model, edge_model, query_vector=query_vector, seed_id=<resolved key of seed>, vector_field=..., max_hops=max_hops, direction=direction, edge_type=edge_type, distance_metric=..., max_results=max_results, min_distance=min_distance, source_field=..., target_field=..., node_key=node_key).search()`; keys in hit order via `getattr(hit.node, node_key_field)`; higher-is-better score = `hit.distance` when `distance_metric == "inner_product"` else `-hit.distance`; metadata `distance`/`hops` from the hit.
+    3. `graph_neighbors` — only when `seed is not None and edge_model is configured`: `GraphTraversal.neighbors(seed_key, direction=direction, edge_type=edge_type, max_depth=max_hops)`; keys in returned order (`NeighborNode.id`); higher-is-better score = `-float(n.hops)`; metadata `hops`.
+  - `seed is not None` without `edge_model` → `HybridSearchError`; builder validations
+    (`direction`, `edge_type`, `node_key`, `max_hops`) propagate as `GraphTraversalError`.
+  - **Fusion:** collect non-empty branch score lists in the fixed order above; if none → return
+    `[]`. `"rrf"` → `reciprocal_rank_fusion([[key for key, _ in sl] for sl in score_lists], k=fusion_k)`;
+    `"weighted"` → `weighted_score_fusion(score_lists, weights=weights, normalization=normalization)`;
+    custom `FusionFn = Callable[[Sequence[Sequence[tuple[Hashable, float]]]], Sequence[tuple[Hashable, float]]]`
+    called with the score lists and validated to return `(Hashable, int|float)` pairs (else
+    `HybridSearchError`).
+  - **Hydration + metadata:** unique fused keys in order; one
+    `model.filter(**{f"{node_key_field}__in": keys})`; map
+    `{getattr(node, node_key_field): node}`; skip vanished rows; `RetrieverHit` per key with fused
+    `score`, `distance` = hybrid row distance when present else graph-vector hit distance,
+    `hops` = graph-vector hit hops else neighbor hops, `sources` = branch labels that produced the
+    key.
+  - **Reranker hook:** optional `RerankerFn = Callable[[list[RetrieverHit[ModelT]]], Sequence[RetrieverHit[ModelT]]]`
+    called on the hydrated fused order (before truncation); return coerced to `list`, items
+    validated `isinstance(item, RetrieverHit)` else `HybridSearchError`; final result truncated
+    to `max_results`. Without a reranker truncate fused order to `max_results`.
+  - No `filters` parameter yet (row 4853); no `namespace` parameter yet (row 4852).
+- **Deliverables:** new `docs/api/hybrid-retriever.md`; register in `docs/README.md` and
+  `docs/api/index.md`; cross-refs in `docs/api/hybrid-search.md`, `docs/api/graph-vector-search.md`,
+  `docs/api/fusion.md`; `docs/guides/llm-reference.md` (decision tree + which-graph-layer note +
+  module map); `AGENTS.md` (package provides + expressions layout
+  `hybrid_retriever.py`); `CHANGELOG.md` `[Unreleased]` `### Added`. Tests:
+  `tests/test_hybrid_retriever.py` (tester subagent after the developer change) covering
+  vector-only, vector+FTS, graph expansion (GraphVectorSearch + neighbors), rrf, weighted, custom
+  fusion callable, custom reranker, soft-delete propagation, and validation errors.

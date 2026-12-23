@@ -6,6 +6,132 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ## [Unreleased]
 
+### Added
+
+- Cross-relations across graph and storage layers: `NodeMixin` edge-sugar endpoint
+  resolution auto-selects `uid` when the node model declares one (else its UUID pk) for
+  UUID-endpoint edge models and requires a persisted node; `Edge.for_node` /
+  `Edge.delete_for_node` and `NodeMixin.delete_edges()` clean up edges (no FK/cascade);
+  traversal builders, pathfinding (`PathNode` dicts with UUID `id`), `GraphVectorSearch`
+  and `Graph` accept an explicit `node_key` join field; `PolymorphicRefMixin` (`ref_type` /
+  `ref_uid`, `set_ref` / `get_ref`) with `ref_label` / `resolve_ref_model` and root-exported
+  `PolymorphicRefError`.
+- Partial-instance (`only()` / `defer()`) guards raise `IncompleteInstanceError` naming the
+  missing field across `NodeMixin` state-reading methods; cached-field helpers and
+  `CachedFieldsMixin` skip fields absent from `instance.__dict__`.
+- `HybridRetriever` / `RetrieverHit`: one-call retrieval over `HybridSearch` (vector + FTS),
+  `GraphVectorSearch` and `GraphTraversal.neighbors`, with RRF / weighted / custom fusion,
+  single-query hydration and an optional reranker hook; root-exported.
+- General `filters` on `HybridSearch.search` and `HybridRetriever.search`: a mapping of
+  model field names validated against `_meta.fields_map` to scalars (equality; `None`
+  becomes `IS NULL`) or tuple/lists / `"<field>__in"` keys (parameterized `__in` unless
+  `None`). Keys compile to numbered SQL parameters only (no raw SQL fragments); unknown
+  fields, other `__` operators, empty membership lists, `None` inside `__in` and
+  non-scalar values raise `HybridSearchError`. `HybridRetriever` forwards them to the
+  hybrid branch and applies them to the hydrated graph hits too. Omitted or empty
+  filters leave emitted SQL and results unchanged.
+- Decay & recency scoring: root-exported `decay_score` / `recency_score` pure helpers
+  (`expressions/decay.py`) — deterministic exponential half-life weighting with no DB or
+  embedding dependency; documented in `docs/api/decay.md`.
+- Temporal memory primitives: field-only `TemporalMemoryMixin` (`valid_from` / `valid_to` /
+  `recorded_at`, timezone-aware) and async `supersede(instance, *, at=None, using_db=None)`
+  helper that retires a row by timestamp via `update_fields` — never hard DELETE, composes
+  with soft delete; exported from `tortoise_extended.models` only.
+- Provenance primitive: field-only `ProvenanceMixin` (`source` `CharField(255)`, `confidence`
+  `FloatField` with documented 0–1 caller contract and no DB constraint, `extraction_metadata`
+  `JSONField` defaulting to `{}`) — all nullable/partial-tolerant — plus the `ExtractionMetadata`
+  `TypedDict` metadata contract; exported from `tortoise_extended.models` only.
+- Tenant namespace scoping across the graph and hybrid builders: optional `namespace`
+  keyword on `GraphTraversal`, `shortest_path` / `all_paths` / `find_cycles`,
+  `GraphVectorSearch`, `HybridSearch` and `HybridRetriever` (forwarded to its branches), and
+  forwarded by `Graph` (default `"default"`, unchanged). When the relevant model projects a
+  `namespace` column (a field of that name, or a renamed field mapped onto it via
+  `source_field="namespace"`), the generated SQL adds a parameterized
+  `<alias>.<column> = $N` predicate; models without the column keep byte-identical SQL. A
+  blank namespace raises the module's validation error (`GraphTraversalError`,
+  `HybridSearchError` or `GraphError`). `Graph` reads and writes the projected
+  namespace column through `namespace_field(model)`, so a node model mapping a differently
+  named field onto it (`source_field="namespace"`) is scoped and validated correctly.
+- Optional adapter protocols (`tortoise_extended.adapters`, root-exported sorted `__all__`):
+  plain structural `typing.Protocol` contracts for specialized graph engines
+  (`BaseGraphEngineAdapter`), stronger BM25 / keyword rankers (`BaseBM25RankerAdapter`),
+  external re-rankers (`BaseRerankerAdapter`, composes with the `HybridRetriever` reranker
+  hook) and P3/niche in-database embedding / LLM calls (`BaseEmbeddingAdapter`,
+  `BaseLLMAdapter`). No runtime implementation imports, no hard dependencies, never in
+  `lifecycle.EXTENSIONS` or Docker init; `pg_search` / ParadeDB and Apache AGE stay
+  optional/non-integrated.
+- Traversal depth-guard warnings: `GraphTraversal.ancestors` / `descendants` / `neighbors`,
+  `shortest_path` / `all_paths` / `find_cycles`, `GraphVectorSearch.search` and (through
+  delegation) the `Graph` facade emit a `UserWarning` when a returned result actually reaches
+  `DEPTH_WARN_THRESHOLD` (`5`) hops, naming the operation, the measured depth and the
+  hop-depth guidance. Shallower results are silent; existing defaults are unchanged (lowering
+  them is a separate open decision); `has_cycle` returns a boolean with no depth exposure and
+  does not warn.
+
+### Changed
+
+- **Breaking:** model primitives renamed (no aliases): `BaseModel` → `Model` (root abstract
+  base with `BigIntField` pk, inherited by every extended base), `BaseUserModel` →
+  `UserModel`, `BaseSoftDeleteModel` → `SoftDeleteModel`, `BaseSoftDeleteNode` →
+  `SoftDeleteNode`, `BaseCacheableModel` → `CacheableModel`, `BaseHierarchyModel` →
+  `HierarchyModel`, `BaseSample` → `SampleModel`, `BaseTimeSeriesModel` →
+  `TimeSeriesModel`, `BaseNode` → `Node`, `BaseGraphEdgeModel` → `Edge`,
+  `BaseUnifiedNode` → `UnifiedNode`.
+- **Breaking:** `SoftDeleteModel` and `CacheableModel` now inherit the root `Model`'s
+  `BigIntField` pk (previously Tortoise's implicit `IntField`); `HierarchyModel` drops its
+  redundant `id` declaration.
+- **Breaking:** `NodeMixin`, `SampleMixin`, `CachedFieldsMixin` and `VersionMixin` are plain
+  mixins (no `Model` parent, no `_meta`). Method-overriding mixins go **first** in the bases
+  (`class X(NodeMixin, Model)`, `(CachedFieldsMixin, CacheableModel)`, `(VersionMixin, Model,
+  TimestampMixin)`); field-only `TimestampMixin`/`TimestampEndMixin` may follow the base;
+  never list root `Model` beside a base that already inherits it (MRO `TypeError`).
+  `NodeMixin.__init_subclass__` now early-returns for non-model subclasses.
+- **Breaking:** model primitives are no longer re-exported from the package root — import
+  them from `tortoise_extended.models` (root `__all__` pruned).
+- **Breaking:** `NodeTree` is a plain generic slotted class (`__slots__ = ("node", "children")`),
+  no longer a `msgspec.Struct`.
+
+### Removed
+
+- **Breaking:** `BaseGraphNodeModel` (`models/graph_node.py`), the deprecated UUID4 alias of
+  `Node`.
+
+### Fixed
+
+- `HybridSearch.search` now excludes soft-deleted rows in both the combined vector + FTS and
+  vector-only branches when the model projects a `deleted_at` column (ordinary `deleted_at`
+  field or a renamed field with `source_field="deleted_at"`), matching `SoftDeleteQuerySet`;
+  models without the column generate unchanged SQL.
+- Documentation corrections with no code impact: `TORTOISE_EXTENDED_FUTURE.md` was reconciled
+  with the post-§Y model names (`Node`/`NodeMixin`, `Edge`, `HierarchyModel`, BigInt-pk `Model`
+  root) and current capability status (`HybridRetriever`, general `filters`, memory primitives,
+  namespace scoping, adapter protocols, RLS recipe and depth warnings are marked shipped; the
+  illustrative retriever snippet matches the real constructor/`search()` signature);
+  `CONTRIBUTING.md` replaced the removed `BaseGraphEdgeModel`/`BaseHierarchyModel` names in its
+  `Meta.indexes` note; the graph-traversal guide no longer claims pg_trgm similarity must be a
+  raw expression and points at the `expressions/trigram.py` builders, and now states that
+  `edge_type` is bound as a query parameter; `docs/api/graph.md` shows the real
+  `bulk_add_children(parent, rows, ...)` signature, the `get_ancestors` / `get_descendants`
+  keyword-only signatures and the `edge_type_field` validation; `docs/README.md` and the root
+  README list the full shipped field/capability surface.
+
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- `MsgPackSerializer` — opt-in MessagePack `Serializer` built on `msgspec.msgpack` (no new
+  dependency; exported from `tortoise_extended.cache`). `dumps` preserves `bytes`; `loads`
+  rejects payloads over `max_size` (default 16 MiB) and validates decoded shapes iteratively
+  against `CacheValue` (non-`str` mapping keys and MessagePack extension values raise
+  `CacheSerializationError`). `JSONSerializer` remains the default.
+
+### Removed
+
+- **Breaking:** `PGPSymEncrypt` and `PGPSymDecrypt` (with their pypika terms) are removed from
+  `expressions/pgcrypto.py`, `tortoise_extended.expressions` and the package root. Use the
+  remaining `Digest` / `DigestHex` / `HMACDigest` helpers and `PGPEncryptedField` with an
+  application-side encryptor.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added

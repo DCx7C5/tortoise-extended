@@ -783,16 +783,15 @@ class HypertableManager:
         """
         conn = using_db or connections.get("default")
 
-        slices_sql = f"{quote_literal(json.dumps(slices, sort_keys=True))}::jsonb"
-        sql = (
-            "CALL attach_chunk("
-            f"hypertable => {quote_literal(table_name)}::regclass, "
-            f"chunk => {quote_literal(chunk_name)}::regclass, "
-            f"slices => {slices_sql}"
-            ")"
-        )
-
         try:
+            slices_sql = f"{quote_literal(json.dumps(slices, sort_keys=True))}::jsonb"
+            sql = (
+                "CALL attach_chunk("
+                f"hypertable => {quote_literal(table_name)}::regclass, "
+                f"chunk => {quote_literal(chunk_name)}::regclass, "
+                f"slices => {slices_sql}"
+                ")"
+            )
             _ = await conn.execute_query(sql)
         except Exception as exc:
             msg = (

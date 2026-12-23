@@ -4,7 +4,7 @@ Provides:
 - CacheBackend: Abstract base class for cache backends
 - CacheKey: Typed cache key builder
 - CacheNamespace: Namespace-based key prefixing
-- Serializer: Serialization strategies (JSON, Pickle, Null)
+- Serializer: Serialization strategies (JSON, MsgPack, Pickle, Null)
 """
 
 import asyncio
@@ -18,8 +18,14 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import cast, override
 
+import msgspec.msgpack
+
 from tortoise_extended._types import CacheValue
-from tortoise_extended.exceptions import CacheError, CacheKeyError
+from tortoise_extended.exceptions import (
+    CacheError,
+    CacheKeyError,
+    CacheSerializationError,
+)
 
 
 class CacheKey:
@@ -146,6 +152,68 @@ class JSONSerializer(Serializer):
     @override
     def loads(self, data: bytes) -> CacheValue:
         return cast(CacheValue, json.loads(data.decode()))
+
+
+class MsgPackSerializer(Serializer):
+    """MessagePack serializer (compact binary, preserves ``bytes``).
+
+    Opt-in alternative to :class:`JSONSerializer` (still the default), built on
+    ``msgspec.msgpack`` — already a required dependency, so no new package is
+    needed. Decoded payloads are validated iteratively against the
+    :data:`CacheValue` shape: anything else (non-``str`` mapping keys,
+    MessagePack extension values, ...) raises
+    :class:`CacheSerializationError`, so untrusted cache bytes cannot widen the
+    ``Serializer`` contract.
+
+    Integer values are limited to the MessagePack 64-bit range
+    ``[-2**63, 2**64 - 1]``; :meth:`dumps` lets msgspec's ``OverflowError``
+    propagate for larger ints (use :class:`JSONSerializer` for
+    arbitrary-precision ints).
+    """
+
+    def __init__(self, max_size: int = 16 * 1024 * 1024) -> None:
+        """Create a MessagePack serializer.
+
+        Args:
+            max_size: Maximum accepted payload size in bytes (default 16 MiB).
+                Guards :meth:`loads` against oversized payloads.
+        """
+        self.max_size = max_size
+
+    @override
+    def dumps(self, value: CacheValue) -> bytes:
+        return msgspec.msgpack.encode(value)
+
+    @override
+    def loads(self, data: bytes) -> CacheValue:
+        if len(data) > self.max_size:
+            msg = f"msgpack payload too large: {len(data)} > {self.max_size}"
+            raise CacheSerializationError(msg)
+        raw = cast("CacheValue", msgspec.msgpack.decode(data))
+        stack: list[CacheValue | msgspec.msgpack.Ext] = [raw]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, list):
+                stack.extend(node)
+            elif isinstance(node, dict):
+                # Widen the mapping so the runtime key type check is expressible
+                # (a ``str``-typed key would make ``isinstance(key, str)`` a
+                # static no-op). Mirrors ``fields/_cache_codec.py``.
+                widened = cast("dict[CacheValue, CacheValue]", node)
+                for key, value in widened.items():
+                    if not isinstance(key, str):
+                        msg = (
+                            "msgpack mapping keys must be str, "
+                            f"got {type(key).__name__}"
+                        )
+                        raise CacheSerializationError(msg)
+                    stack.append(value)
+            elif node is None or isinstance(node, str | int | float | bool | bytes):
+                continue
+            else:
+                msg = f"unsupported msgpack cache value: {type(node).__name__}"
+                raise CacheSerializationError(msg)
+        return raw
 
 
 #: Builtin names a :class:`PickleSerializer`-crafted payload may reference.

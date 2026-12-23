@@ -1,86 +1,105 @@
 """Reusable Tortoise ORM model primitives.
 
-Ships the base-model family from the project roadmap.  Every Tortoise
-``Model`` subclass in this package follows the ``Base*Model`` naming
-convention and lives under ``tortoise_extended.models``:
+Everything lives under the single import path ``tortoise_extended.models``.
+The naming follows two families:
 
-* :class:`~tortoise_extended.models.base.BaseModel` — ``BigIntField`` pk.
-* :class:`~tortoise_extended.models.user.BaseUserModel` — Django-style
-  email/password auth (argon2id hashing via argon2-cffi).
-* :class:`~tortoise_extended.models.soft_delete.BaseSoftDeleteModel` +
-  :class:`~tortoise_extended.models.soft_delete.SoftDeleteQuerySet` — soft
-  delete with an auto-filtering queryset.
-* :class:`~tortoise_extended.models.soft_delete_node.BaseSoftDeleteNode` +
-  :class:`~tortoise_extended.models.soft_delete_node.SoftDeleteNodeQuerySet` —
-  subtree-aware soft delete over the adjacency list.
-* :class:`~tortoise_extended.models.node.NodeMixin` +
-  :class:`~tortoise_extended.models.node.BaseNode` — pk-free adjacency-list
-  mixin and UUID7-identity graph node base, plus
-  :class:`~tortoise_extended.models.node.NodeTree` — a
-  :class:`msgspec.Struct` forest element built by ``NodeMixin.to_tree``.
-* :class:`~tortoise_extended.models.graph_node.BaseGraphNodeModel` —
-  deprecated compatibility alias for ``BaseNode`` (UUID4 pk).
-* :class:`~tortoise_extended.models.graph_edge.BaseGraphEdgeModel` — typed
-  relationships between graph nodes (UUID pks).
-* :class:`~tortoise_extended.models.hierarchy_model.BaseHierarchyModel` —
-  ltree-path hierarchy models (BigInt pk).
-* :class:`~tortoise_extended.models.cacheable_model.BaseCacheableModel` —
-  model-level Redis caching.
-* :class:`~tortoise_extended.models.sample.SampleMixin` +
-  :class:`~tortoise_extended.models.sample.BaseSample` — pk-free TimescaleDB
-  multi-stream mixin and BigInt-identity sample base.
-* :class:`~tortoise_extended.models.time_series.BaseTimeSeriesModel` —
-  time-series base subclassing ``BaseSample``.
-* :class:`~tortoise_extended.models.unified.UnifiedIdModel` — BigInt pk +
-  UUID7 ``uid`` for cross-table / external references.
-* :class:`~tortoise_extended.models.unified_node.BaseUnifiedNode` — the
-  BigInt-keyed node base: ``NodeMixin`` traversal over ``UnifiedIdModel``
-  identity, with an integer ``parent_id``.
-* :class:`~tortoise_extended.models.mixins.TimestampMixin` — timestamps.
-* :class:`~tortoise_extended.models.versioned.VersionMixin` — optimistic
-  locking: a ``version`` column and a guarded ``save()``.
+* **Storage models** — the root :class:`~tortoise_extended.models.base.Model`
+  carries a ``BigIntField`` primary key; every persistence-oriented base is
+  named ``*Model`` and inherits it: :class:`UserModel` (Django-style
+  email/password auth, argon2id hashing), :class:`UnifiedIdModel` (BigInt
+  ``id`` + UUID7 ``uid``), :class:`SoftDeleteModel` (+
+  :class:`SoftDeleteQuerySet`), :class:`SoftDeleteNode` +
+  :class:`SoftDeleteNodeQuerySet` (subtree-aware soft delete over the
+  adjacency list), :class:`CacheableModel` (model-level Redis caching),
+  :class:`HierarchyModel` (ltree materialized paths), :class:`SampleModel`
+  (TimescaleDB multi-stream) and :class:`TimeSeriesModel` (time-series base
+  subclassing ``SampleModel``).
+* **Graph classes** — bare names with no ``Model`` suffix: :class:`Node`
+  (UUID7 pk, adjacency-list graph node), :class:`Edge` (typed/weighted
+  relationships, UUID4 pk) and :class:`UnifiedNode` (BigInt ``id`` + UUID7
+  ``uid`` with the adjacency list).  :class:`NodeTree` is a lean slotted
+  generic class pairing a node with its nested children, returned by
+  ``NodeMixin.to_tree``.
 
-All are opt-in abstract bases — nothing is forced on any model.
+Mixins are plain classes (no Tortoise ``Model`` parent): :class:`NodeMixin`,
+:class:`SampleMixin`, :class:`CachedFieldsMixin`, :class:`VersionMixin` and
+:class:`PolymorphicRefMixin` (one optional cross-table ``ref_type``/``ref_uid``
+reference pair with :func:`ref_label` / :func:`resolve_ref_model` helpers)
+add fields and override ``save()``/``delete()``/queryset methods;
+:class:`TimestampMixin`, :class:`TimestampEndMixin` and
+:class:`TemporalMemoryMixin` add timestamp or bi-temporal validity columns
+only; :class:`ProvenanceMixin` adds provenance columns (``source``,
+``confidence``, ``extraction_metadata``, typed by :class:`ExtractionMetadata`)
+and overrides no methods; :func:`supersede` retires a temporal-memory row by stamping
+``valid_to``/``recorded_at``.  A method-overriding mixin must be listed
+**before** the identity base — ``class Document(VersionMixin, Model,
+TimestampMixin)``, ``class Entity(CachedFieldsMixin, CacheableModel)`` —
+while field-only mixins may follow the base.  Never list the root ``Model``
+alongside a base that already inherits it.
+
+All primitives are opt-in abstract bases — nothing is forced on any model.
+
+Usage::
+
+    from tortoise_extended.models import Model, TimestampMixin
+
+    class Account(Model, TimestampMixin):
+        name = fields.CharField(max_length=64)
+
+        class Meta:
+            table = "accounts"
 """
 
-from .base import BaseModel
-from .cacheable_model import BaseCacheableModel
+from .base import Model
+from .cacheable_model import CacheableModel
 from .cached_mixin import CachedFieldsMixin
-from .graph_edge import BaseGraphEdgeModel
-from .graph_node import BaseGraphNodeModel
-from .hierarchy_model import BaseHierarchyModel
+from .graph_edge import Edge
+from .hierarchy_model import HierarchyModel
 from .mixins import TimestampEndMixin, TimestampMixin
-from .node import BaseNode, NodeMixin, NodeTree
-from .sample import BaseSample, SampleMixin
-from .soft_delete import BaseSoftDeleteModel, SoftDeleteQuerySet
-from .soft_delete_node import BaseSoftDeleteNode, SoftDeleteNodeQuerySet
-from .time_series import BaseTimeSeriesModel
+from .node import Node, NodeMixin, NodeTree
+from .polymorphic import (
+    PolymorphicRefMixin,
+    ref_label,
+    resolve_ref_model,
+)
+from .provenance import ExtractionMetadata, ProvenanceMixin
+from .sample import SampleMixin, SampleModel
+from .soft_delete import SoftDeleteModel, SoftDeleteQuerySet
+from .soft_delete_node import SoftDeleteNode, SoftDeleteNodeQuerySet
+from .temporal import TemporalMemoryMixin, supersede
+from .time_series import TimeSeriesModel
 from .unified import UnifiedIdModel
-from .unified_node import BaseUnifiedNode
+from .unified_node import UnifiedNode
+from .user import UserModel
 from .versioned import VersionMixin
-from .user import BaseUserModel
 
 __all__ = [
-    "BaseCacheableModel",
-    "BaseGraphEdgeModel",
-    "BaseGraphNodeModel",
-    "BaseHierarchyModel",
-    "BaseModel",
-    "BaseNode",
-    "BaseSample",
-    "BaseSoftDeleteModel",
-    "BaseSoftDeleteNode",
-    "BaseTimeSeriesModel",
-    "BaseUnifiedNode",
-    "BaseUserModel",
+    "CacheableModel",
     "CachedFieldsMixin",
+    "Edge",
+    "ExtractionMetadata",
+    "HierarchyModel",
+    "Model",
+    "Node",
     "NodeMixin",
     "NodeTree",
+    "PolymorphicRefMixin",
+    "ProvenanceMixin",
     "SampleMixin",
+    "SampleModel",
+    "SoftDeleteModel",
+    "SoftDeleteNode",
     "SoftDeleteNodeQuerySet",
     "SoftDeleteQuerySet",
+    "TemporalMemoryMixin",
+    "TimeSeriesModel",
     "TimestampEndMixin",
     "TimestampMixin",
     "UnifiedIdModel",
+    "UnifiedNode",
+    "UserModel",
     "VersionMixin",
+    "ref_label",
+    "resolve_ref_model",
+    "supersede",
 ]

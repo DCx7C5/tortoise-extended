@@ -145,7 +145,7 @@ class BitVectorField(Field[str]):
         description: str | None = None,
         **kwargs: Unpack[FieldInitKwargs],
     ) -> None:
-        if dimensions < 1:
+        if type(dimensions) is not int or dimensions < 1:
             raise ValueError("BitVectorField 'dimensions' must be >= 1")
         super().__init__(
             null=null,

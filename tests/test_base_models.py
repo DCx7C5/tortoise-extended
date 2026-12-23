@@ -1,32 +1,46 @@
 """Tests for the Tier-1 base-model family.
 
-Covers ``BaseModel`` (BigInt pk), ``TimestampMixin``,
-``TimestampEndMixin``, and ``BaseSoftDeleteModel``/``SoftDeleteQuerySet``
+Covers ``Model`` (BigInt pk), ``TimestampMixin``,
+``TimestampEndMixin``, and ``SoftDeleteModel``/``SoftDeleteQuerySet``
 (auto-filtered soft delete).  Runs against the live PostgreSQL test database
 (see ``docker-compose.dev.yml``) — this package is PostgreSQL-only.
 """
 
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 from tortoise import Tortoise
 from tortoise import fields as tf
 from tortoise.exceptions import DoesNotExist
 
+import tortoise_extended
 from tortoise_extended.fields import CharField
+from tortoise_extended.fields.uuid import UUID7Field
 from tortoise_extended.models import (
-    BaseModel,
-    BaseSoftDeleteModel,
+    CacheableModel,
+    Edge,
+    HierarchyModel,
+    Model,
+    Node,
+    NodeMixin,
+    SampleModel,
+    SoftDeleteModel,
+    SoftDeleteNode,
+    TimeSeriesModel,
     TimestampEndMixin,
     TimestampMixin,
+    UnifiedIdModel,
+    UnifiedNode,
+    UserModel,
 )
 from tests._pg_env import database_url, pg_skip_reason
 
 # --- Test models ---------------------------------------------------------
 
 
-class BaseThing(BaseModel):
+class BaseThing(Model):
     name = CharField(max_length=64)
 
     class Meta:
@@ -35,7 +49,7 @@ class BaseThing(BaseModel):
         verbose_name_plural = "Base Things"
 
 
-class TimestampedThing(BaseModel, TimestampMixin):
+class TimestampedThing(Model, TimestampMixin):
     name = CharField(max_length=64)
 
     class Meta:
@@ -44,8 +58,8 @@ class TimestampedThing(BaseModel, TimestampMixin):
         verbose_name_plural = "Timestamped Things"
 
 
-class SoftThing(BaseSoftDeleteModel, BaseModel):  # pyright: ignore[reportIncompatibleMethodOverride]
-    """BaseSoftDeleteModel narrows Model.all/filter/delete return types — intentional MRO stacking."""
+class SoftThing(SoftDeleteModel):
+    """SoftDeleteModel narrows Model.all/filter/delete return types."""
 
     name = CharField(max_length=64)
 
@@ -55,7 +69,7 @@ class SoftThing(BaseSoftDeleteModel, BaseModel):  # pyright: ignore[reportIncomp
         verbose_name_plural = "Soft Things"
 
 
-class EndedThing(BaseModel, TimestampEndMixin):
+class EndedThing(Model, TimestampEndMixin):
     """Model using TimestampEndMixin (created_at + ended_at)."""
 
     name = CharField(max_length=64)
@@ -66,11 +80,10 @@ class EndedThing(BaseModel, TimestampEndMixin):
         verbose_name_plural = "Ended Things"
 
 
-class FullyStampedThing(BaseModel, BaseSoftDeleteModel, TimestampMixin):  # pyright: ignore[reportIncompatibleMethodOverride]
-    """Model stacking BaseModel + SoftDelete + Timestamp (mixin-last).
+class FullyStampedThing(SoftDeleteModel, TimestampMixin):
+    """Model stacking SoftDeleteModel + Timestamp (field-only mixin after base).
 
-    BaseSoftDeleteModel narrows Model.all/filter/delete return types —
-    intentional MRO stacking.
+    SoftDeleteModel narrows Model.all/filter/delete return types.
     """
 
     name = CharField(max_length=64)
@@ -79,6 +92,13 @@ class FullyStampedThing(BaseModel, BaseSoftDeleteModel, TimestampMixin):  # pyri
         table = "fully_stamped_things"
         verbose_name = "Fully Stamped Thing"
         verbose_name_plural = "Fully Stamped Things"
+
+
+class SoftNode(SoftDeleteNode, Node):
+    """Abstract probe: SoftDeleteNode first, Node later — Node's UUID7 pk wins."""
+
+    class Meta:
+        abstract = True
 
 
 # --- Config — skip entire module if PG is not available --------------------
@@ -147,9 +167,11 @@ class TestBaseModel:
         assert second.pk == first.pk + 1
 
     async def test_exports(self) -> None:
-        from tortoise_extended import BaseModel as TopBase
+        from tortoise_extended.models import Model as ModelsModel
 
-        assert TopBase is BaseModel
+        assert ModelsModel is Model
+        assert not hasattr(tortoise_extended, "Model")
+        assert "Model" not in tortoise_extended.__all__
 
 
 class TestTimestampMixin:
@@ -370,3 +392,82 @@ class TestMixinStacking:
         _ = await FullyStampedThing.create(name="a")
         pk_field = FullyStampedThing._meta.fields_map["id"]
         assert isinstance(pk_field, tf.BigIntField)
+
+
+class TestTaxonomy:
+    """Model-primitive taxonomy: root Model, BigInt storage bases, graph overrides."""
+
+    def test_root_model_is_abstract_with_bigint_pk(self) -> None:
+        assert Model.Meta.abstract is True
+        pk_field = Model._meta.fields_map["id"]
+        assert isinstance(pk_field, tf.BigIntField)
+        assert pk_field.pk is True
+        assert Model._meta.pk_attr == "id"
+
+    @pytest.mark.parametrize(
+        "base",
+        [
+            SoftDeleteModel,
+            CacheableModel,
+            HierarchyModel,
+            UserModel,
+            UnifiedIdModel,
+            SampleModel,
+            TimeSeriesModel,
+            UnifiedNode,
+        ],
+    )
+    def test_storage_bases_have_bigint_pk(self, base: type) -> None:
+        pk_field = base._meta.fields_map["id"]
+        assert isinstance(pk_field, tf.BigIntField)
+        assert pk_field.pk is True
+        assert base._meta.pk_attr == "id"
+
+    def test_soft_delete_node_chain(self) -> None:
+        assert issubclass(SoftDeleteNode, SoftDeleteModel)
+        assert issubclass(SoftDeleteNode, NodeMixin)
+        assert isinstance(SoftDeleteNode._meta.fields_map["id"], tf.BigIntField)
+
+    def test_soft_node_stacks_node_uuid7_after_soft_delete_node(self) -> None:
+        assert issubclass(SoftNode, SoftDeleteNode)
+        assert issubclass(SoftNode, Node)
+        assert isinstance(SoftNode._meta.fields_map["id"], UUID7Field)
+        assert isinstance(SoftNode._meta.fields_map["parent_id"], tf.UUIDField)
+
+    def test_unified_node_bigint_pk_and_uuid7_uid(self) -> None:
+        assert issubclass(UnifiedNode, UnifiedIdModel)
+        assert isinstance(UnifiedNode._meta.fields_map["id"], tf.BigIntField)
+        assert isinstance(UnifiedNode._meta.fields_map["uid"], UUID7Field)
+
+    def test_node_overrides_model_id_with_uuid7(self) -> None:
+        assert issubclass(Node, Model)
+        assert isinstance(Node._meta.fields_map["id"], UUID7Field)
+        assert isinstance(Node._meta.fields_map["parent_id"], tf.UUIDField)
+
+    def test_edge_overrides_model_id_with_uuid4(self) -> None:
+        assert issubclass(Edge, Model)
+        id_field = Edge._meta.fields_map["id"]
+        assert isinstance(id_field, tf.UUIDField)
+        assert id_field.pk is True
+        assert id_field.default is uuid4
+        assert isinstance(Edge._meta.fields_map["source_id"], tf.UUIDField)
+        assert isinstance(Edge._meta.fields_map["target_id"], tf.UUIDField)
+
+    @pytest.mark.parametrize(
+        "base",
+        [
+            SoftDeleteModel,
+            CacheableModel,
+            HierarchyModel,
+            UserModel,
+            UnifiedIdModel,
+            SampleModel,
+            TimeSeriesModel,
+            UnifiedNode,
+            SoftDeleteNode,
+            Node,
+            Edge,
+        ],
+    )
+    def test_all_bases_are_model_subclasses(self, base: type) -> None:
+        assert issubclass(base, Model)

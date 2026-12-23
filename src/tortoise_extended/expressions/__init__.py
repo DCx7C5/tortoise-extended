@@ -1,5 +1,9 @@
 """Expressions for tortoise_extended: filters, criteria, CTEs."""
 
+from tortoise_extended.expressions.decay import (
+    decay_score,
+    recency_score,
+)
 from tortoise_extended.expressions.distinct_on import distinct_on
 from tortoise_extended.expressions.fusion import (
     diversity_rerank,
@@ -41,8 +45,6 @@ from tortoise_extended.expressions.pgcrypto import (
     Digest,
     DigestHex,
     HMACDigest,
-    PGPSymDecrypt,
-    PGPSymEncrypt,
 )
 from tortoise_extended.expressions.recursive_cte import RecursiveCTE
 from tortoise_extended.expressions.trigram import (
@@ -93,8 +95,6 @@ __all__ = [
     "LTreeStrictDescendantOf",
     "LTreeStrictMatch",
     "NeighborNode",
-    "PGPSymDecrypt",
-    "PGPSymEncrypt",
     "RecursiveCTE",
     "SimilarityDistance",
     "StrictWordSimilarity",
@@ -108,6 +108,7 @@ __all__ = [
     "WordSimilarityDistanceCommutator",
     "avg_over",
     "count_over",
+    "decay_score",
     "dense_rank",
     "distinct_on",
     "diversity_rerank",
@@ -120,6 +121,7 @@ __all__ = [
     "ntile",
     "rank",
     "ranking_from_hits",
+    "recency_score",
     "reciprocal_rank_fusion",
     "row_number",
     "scores_from_hybrid_rows",

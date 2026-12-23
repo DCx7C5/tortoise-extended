@@ -7,16 +7,19 @@ The DSN honours ``TORTOISE_TEST_DB``.
 Run with: uv run pytest tests/test_node_mixin_integration.py -v
 """
 
+from collections.abc import Callable
 from uuid import UUID
 
 import pytest
 from tortoise import Tortoise, fields
+from tortoise.exceptions import IncompleteInstanceError
 from tortoise.transactions import in_transaction
 
 import tortoise_extended  # noqa: F401 — apply patches
+from tortoise_extended import Graph
 from tortoise_extended._types import CacheValue
 from tortoise_extended.exceptions import GraphError
-from tortoise_extended.models import BaseModel, BaseNode, NodeMixin
+from tortoise_extended.models import Model, Node, NodeMixin
 from tests._pg_env import database_url, pg_skip_reason
 
 
@@ -39,7 +42,7 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 
-class HybridNode(BaseModel, NodeMixin):
+class HybridNode(NodeMixin, Model):
     """BigInt-keyed node: the mixin annotation must not create a column."""
 
     parent_id = fields.BigIntField(null=True, db_index=True)
@@ -49,7 +52,7 @@ class HybridNode(BaseModel, NodeMixin):
         indexes = (("namespace", "depth"),)
 
 
-class OrderedHybridNode(BaseModel, NodeMixin):
+class OrderedHybridNode(NodeMixin, Model):
     """BigInt-keyed node ordering traversal by ``namespace``, not by id."""
 
     parent_id = fields.BigIntField(null=True, db_index=True)
@@ -60,7 +63,7 @@ class OrderedHybridNode(BaseModel, NodeMixin):
         indexes = ()
 
 
-class HybridEdge(BaseModel):
+class HybridEdge(Model):
     """Duck-typed edge model for :meth:`NodeMixin.connect` / ``neighbours``."""
 
     source_id = fields.BigIntField(db_index=True)
@@ -77,7 +80,7 @@ class HybridEdge(BaseModel):
 HybridNode.edge_model = HybridEdge
 
 
-class UuidNode(BaseNode):
+class UuidNode(Node):
     """UUID7-keyed node — proves the edge helpers are pk-type agnostic."""
 
     class Meta:
@@ -85,7 +88,7 @@ class UuidNode(BaseNode):
         indexes = (("namespace", "depth"),)
 
 
-class UuidEdge(BaseModel):
+class UuidEdge(Model):
     """UUID-keyed edge model for :class:`UuidNode`."""
 
     source_id = fields.UUIDField(db_index=True)
@@ -206,7 +209,7 @@ class TestHybridIdentityRuntime:
     """The mixin annotation is not a column; the subclass BigInt field wins."""
 
     async def test_mixin_annotation_creates_no_column(self) -> None:
-        assert "parent_id" not in NodeMixin._meta.fields_map
+        assert not hasattr(NodeMixin, "_meta")
         assert isinstance(HybridNode._meta.fields_map["parent_id"], fields.BigIntField)
         conn = Tortoise.get_connection("default")
         rows = await conn.execute_query_dict(
@@ -786,6 +789,95 @@ class TestEdgeHelpers:
             await node.neighbours()
 
 
+class TestUuidEndpointEdgeHelpers:
+    """UUID-endpoint edge helpers: pk resolution, guards and cleanup."""
+
+    async def test_uuid_node_connect_stores_pk_and_delete_edges_cleans(self) -> None:
+        a = await UuidNode.create(name="a", namespace="shop", depth=0, is_root=True)
+        b = await UuidNode.create(name="b", namespace="shop", depth=0, is_root=True)
+
+        edge = await a.connect(b, edge_type="cites")
+        assert edge.source_id == a.pk
+        assert edge.target_id == b.pk
+        assert isinstance(edge.source_id, UUID)
+
+        assert await a.delete_edges() == 1
+        assert await UuidEdge.all().count() == 0
+
+    @pytest.mark.parametrize(
+        "helper", ["connect", "disconnect", "neighbours", "delete_edges"]
+    )
+    async def test_unpersisted_uuid7_node_rejected_by_all_helpers(
+        self, helper: str
+    ) -> None:
+        saved = await UuidNode.create(
+            name="saved", namespace="shop", depth=0, is_root=True
+        )
+        unsaved = UuidNode(name="unsaved", namespace="shop", depth=0, is_root=True)
+        assert isinstance(unsaved.pk, UUID)
+        assert unsaved._saved_in_db is not True
+        calls = {
+            "connect": lambda: unsaved.connect(saved, edge_type="cites"),
+            "disconnect": lambda: unsaved.disconnect(saved),
+            "neighbours": lambda: unsaved.neighbours(),
+            "delete_edges": lambda: unsaved.delete_edges(),
+        }
+
+        with pytest.raises(GraphError, match="unpersisted"):
+            await calls[helper]()
+
+    async def test_bigint_node_against_uuid_edge_model_raises(self) -> None:
+        node = await HybridNode.create(namespace="shop", depth=0, is_root=True)
+
+        with pytest.raises(GraphError, match="UUID"):
+            await node.delete_edges(edge_model=UuidEdge)
+
+    async def test_deleting_uuid_node_leaves_edges_for_explicit_cleanup(self) -> None:
+        a = await UuidNode.create(name="a", namespace="shop", depth=0, is_root=True)
+        b = await UuidNode.create(name="b", namespace="shop", depth=0, is_root=True)
+        edge = await a.connect(b, edge_type="cites")
+
+        await a.delete()
+        assert await UuidEdge.filter(pk=edge.pk).exists()
+        assert await a.delete_edges() == 1
+        assert await UuidEdge.all().count() == 0
+
+    async def test_uuid_node_self_link_and_cross_namespace_rules(self) -> None:
+        shop = await UuidNode.create(name="s", namespace="shop", depth=0, is_root=True)
+        office = await UuidNode.create(
+            name="o", namespace="office", depth=0, is_root=True
+        )
+
+        with pytest.raises(GraphError, match="to itself"):
+            await shop.connect(shop)
+        with pytest.raises(GraphError, match="across namespaces"):
+            await shop.connect(office)
+        assert await UuidEdge.all().count() == 0
+
+    async def test_graph_facade_links_and_unlinks_uuid_node(self) -> None:
+        a = await UuidNode.create(name="a", namespace="shop", depth=0, is_root=True)
+        b = await UuidNode.create(name="b", namespace="shop", depth=0, is_root=True)
+        graph = Graph(UuidNode, UuidEdge, namespace="shop")
+
+        edge = await graph.link(a, b, edge_type="cites")
+        assert edge.source_id == a.pk
+        assert edge.target_id == b.pk
+        assert await graph.unlink(a, b, edge_type="cites") == 1
+        assert await UuidEdge.all().count() == 0
+
+    async def test_graph_require_node_rejects_unpersisted_uuid7_node(self) -> None:
+        saved = await UuidNode.create(
+            name="saved", namespace="shop", depth=0, is_root=True
+        )
+        unsaved = UuidNode(name="unsaved", namespace="shop", depth=0, is_root=True)
+        graph = Graph(UuidNode, UuidEdge, namespace="shop")
+
+        assert isinstance(unsaved.pk, UUID)
+        assert unsaved._saved_in_db is not True
+        with pytest.raises(GraphError, match="unpersisted"):
+            await graph.link(unsaved, saved, edge_type="cites")
+
+
 # ---------------------------------------------------------------------------
 # validate_node — per-node invariant audit
 # ---------------------------------------------------------------------------
@@ -1066,3 +1158,250 @@ class TestToTreeIntegration:
         assert [tree.node.pk for tree in forest] == [laptops.pk, phones.pk]
         assert [tree.node.pk for tree in forest[0].children] == [macbook.pk]
         assert forest[1].children == []
+
+
+# ---------------------------------------------------------------------------
+# Partial/deferred node guards — mixin fields are class attrs, not loaded values
+# ---------------------------------------------------------------------------
+
+
+class TestPartialNodeGuards:
+    """Partial instances must not treat a plain-mixin Field object as a value."""
+
+    async def test_partial_instance_keeps_mixin_field_as_class_attribute(self) -> None:
+        """A plain mixin leaves its ``Field`` reachable via ``getattr``.
+
+        The instance never loaded ``child_count``, yet ``hasattr`` is true and
+        ``getattr`` hands back the class-level ``IntField``. The guards must
+        therefore look at ``__dict__``, not ``hasattr``.
+        """
+        node = await HybridNode.create(namespace="shop", depth=1, is_root=True)
+        partial = await HybridNode.filter(pk=node.pk).only("id").get()
+        assert partial._partial is True
+        assert "child_count" not in partial.__dict__
+        assert isinstance(partial.child_count, fields.Field)
+
+    @pytest.mark.parametrize(
+        "update_fields",
+        [None, []],
+        ids=["none", "empty-list"],
+    )
+    async def test_partial_save_without_update_fields_raises_upstream_wording(
+        self, update_fields: list[str] | None
+    ) -> None:
+        node = await HybridNode.create(namespace="shop", depth=1, is_root=True)
+        partial = await HybridNode.filter(pk=node.pk).only("id").get()
+        with pytest.raises(
+            IncompleteInstanceError,
+            match="HybridNode is a partial model, can only be saved with the "
+            "relevant update_field provided",
+        ):
+            await partial.save(update_fields=update_fields)
+
+    @pytest.mark.parametrize(
+        ("load_fields", "update_fields", "missing"),
+        [
+            pytest.param(("id",), ["depth"], "depth", id="unloaded-mixin-field"),
+            pytest.param(("depth",), ["depth"], "id", id="unloaded-pk"),
+        ],
+    )
+    async def test_partial_save_naming_an_unloaded_field_raises(
+        self,
+        load_fields: tuple[str, ...],
+        update_fields: list[str],
+        missing: str,
+    ) -> None:
+        node = await HybridNode.create(namespace="shop", depth=1, is_root=True)
+        partial = await HybridNode.filter(pk=node.pk).only(*load_fields).get()
+        with pytest.raises(
+            IncompleteInstanceError,
+            match=f"HybridNode is a partial model, field '{missing}' is not available",
+        ):
+            await partial.save(update_fields=update_fields)
+
+    async def test_partial_save_with_a_loaded_field_proceeds(self) -> None:
+        node = await HybridNode.create(namespace="shop", depth=0, is_root=True)
+        partial = await HybridNode.filter(pk=node.pk).only("id", "depth").get()
+        partial.depth = 2
+        await partial.save(update_fields=["depth"])
+        stored = await HybridNode.get(pk=node.pk)
+        assert stored.depth == 2
+        assert stored.is_root is True
+        assert stored.namespace == "shop"
+
+    @pytest.mark.parametrize(
+        ("load_fields", "call", "missing"),
+        [
+            pytest.param(
+                ("id",),
+                lambda node: node.is_leaf,
+                "child_count",
+                id="is_leaf-child_count",
+            ),
+            pytest.param(
+                ("depth",),
+                lambda node: node.children(),
+                "id",
+                id="children-pk",
+            ),
+            pytest.param(
+                ("id", "depth"),
+                lambda node: node.descendants(),
+                "namespace",
+                id="descendants-namespace",
+            ),
+            pytest.param(
+                ("id", "namespace"),
+                lambda node: node.descendants(),
+                "depth",
+                id="descendants-depth",
+            ),
+            pytest.param(
+                ("id", "depth"),
+                lambda node: node.ancestors(),
+                "namespace",
+                id="ancestors-namespace",
+            ),
+            pytest.param(
+                ("id", "namespace"),
+                lambda node: node.ancestors(),
+                "depth",
+                id="ancestors-depth",
+            ),
+            pytest.param(
+                ("id",),
+                lambda node: node.siblings(),
+                "parent_id",
+                id="siblings-parent_id",
+            ),
+            pytest.param(
+                ("parent_id",),
+                lambda node: node.siblings(),
+                "id",
+                id="siblings-pk",
+            ),
+        ],
+    )
+    async def test_synchronous_guard_raises_naming_the_missing_field(
+        self,
+        load_fields: tuple[str, ...],
+        call: Callable[[HybridNode], object],
+        missing: str,
+    ) -> None:
+        node = await HybridNode.create(namespace="shop", depth=1, is_root=True)
+        partial = await HybridNode.filter(pk=node.pk).only(*load_fields).get()
+        with pytest.raises(
+            IncompleteInstanceError,
+            match=f"HybridNode is a partial model, field '{missing}' is not available",
+        ):
+            call(partial)
+
+    @pytest.mark.parametrize(
+        ("load_fields", "method", "missing"),
+        [
+            pytest.param(("id",), "path_to_root", "parent_id", id="path-parent_id"),
+            pytest.param(
+                ("id", "parent_id"),
+                "path_to_root",
+                "depth",
+                id="path-depth",
+            ),
+            pytest.param(("id",), "root", "parent_id", id="root-delegates"),
+            pytest.param(
+                ("id", "depth"), "add_child", "namespace", id="child-namespace"
+            ),
+            pytest.param(
+                ("id", "depth", "namespace"),
+                "add_child",
+                "child_count",
+                id="child-child_count",
+            ),
+            pytest.param(("depth",), "subtree", "id", id="subtree-pk"),
+        ],
+    )
+    async def test_async_guard_raises_naming_the_missing_field(
+        self,
+        load_fields: tuple[str, ...],
+        method: str,
+        missing: str,
+    ) -> None:
+        node = await HybridNode.create(namespace="shop", depth=1, is_root=True)
+        partial = await HybridNode.filter(pk=node.pk).only(*load_fields).get()
+        with pytest.raises(
+            IncompleteInstanceError,
+            match=f"HybridNode is a partial model, field '{missing}' is not available",
+        ):
+            await getattr(partial, method)()
+
+    async def test_subtree_with_max_depth_requires_the_depth_field(self) -> None:
+        node = await HybridNode.create(namespace="shop", depth=1, is_root=True)
+        partial = await HybridNode.filter(pk=node.pk).only("id").get()
+        with pytest.raises(
+            IncompleteInstanceError,
+            match="HybridNode is a partial model, field 'depth' is not available",
+        ):
+            await partial.subtree(max_depth=2)
+
+    async def test_partial_add_child_raises_before_creating_a_row(self) -> None:
+        node = await HybridNode.create(namespace="shop", depth=1, is_root=True)
+        partial = (
+            await HybridNode.filter(pk=node.pk).only("id", "depth", "namespace").get()
+        )
+        with pytest.raises(
+            IncompleteInstanceError,
+            match="HybridNode is a partial model, field 'child_count' is not available",
+        ):
+            await partial.add_child()
+        assert await HybridNode.filter(parent_id=node.pk).count() == 0
+
+    async def test_partial_delete_raises_before_removing_the_row(self) -> None:
+        node = await HybridNode.create(namespace="shop", depth=1, is_root=True)
+        partial = await HybridNode.filter(pk=node.pk).only("id").get()
+        with pytest.raises(
+            IncompleteInstanceError,
+            match="HybridNode is a partial model, field 'parent_id' is not available",
+        ):
+            await partial.delete()
+        assert await HybridNode.filter(pk=node.pk).exists() is True
+
+    async def test_is_ancestor_of_guards_a_partial_argument(self) -> None:
+        ancestor = await HybridNode.create(namespace="shop", depth=0, is_root=True)
+        descendant = await HybridNode.create(
+            namespace="shop", depth=1, parent_id=ancestor.pk
+        )
+        partial = await HybridNode.filter(pk=descendant.pk).only("depth").get()
+        with pytest.raises(
+            IncompleteInstanceError,
+            match="HybridNode is a partial model, field 'id' is not available",
+        ):
+            await ancestor.is_ancestor_of(partial)
+
+    async def test_is_descendant_of_guards_a_partial_self(self) -> None:
+        ancestor = await HybridNode.create(namespace="shop", depth=0, is_root=True)
+        descendant = await HybridNode.create(
+            namespace="shop", depth=1, parent_id=ancestor.pk
+        )
+        partial = await HybridNode.filter(pk=descendant.pk).only("depth").get()
+        with pytest.raises(
+            IncompleteInstanceError,
+            match="HybridNode is a partial model, field 'id' is not available",
+        ):
+            await partial.is_descendant_of(ancestor)
+
+    @pytest.mark.parametrize(
+        ("load_fields", "missing"),
+        [
+            pytest.param(("id",), "parent_id", id="parent_id-absent"),
+            pytest.param(("parent_id",), "id", id="pk-absent"),
+        ],
+    )
+    async def test_to_tree_guard_requires_pk_and_parent_id(
+        self, load_fields: tuple[str, ...], missing: str
+    ) -> None:
+        node = await HybridNode.create(namespace="shop", depth=1, is_root=True)
+        partial = await HybridNode.filter(pk=node.pk).only(*load_fields).get()
+        with pytest.raises(
+            IncompleteInstanceError,
+            match=f"HybridNode is a partial model, field '{missing}' is not available",
+        ):
+            HybridNode.to_tree([partial])

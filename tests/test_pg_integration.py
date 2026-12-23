@@ -148,7 +148,7 @@ class VecNode(Model):
 
 
 class VecEdge(Model):
-    """Directed graph edge matching the BaseGraphEdgeModel shape (no FK constraints)."""
+    """Directed graph edge matching the Edge shape (no FK constraints)."""
 
     id = fields.IntField(primary_key=True)
     source_id = fields.IntField()
@@ -803,6 +803,50 @@ class TestGraphVectorSearchIntegration:
         assert hits[0].hops == 0
 
     @pytest.mark.asyncio
+    async def test_deep_chain_warns_at_threshold(self) -> None:
+        """Reaching the depth threshold emits a UserWarning naming the operation."""
+        from tortoise_extended.expressions.graph_traversal import (
+            DEPTH_WARN_THRESHOLD,
+        )
+
+        root = await VecNode.create(name="d0", embedding=[1.0, 0.0, 0.0])
+        prev = root
+        for i in range(1, DEPTH_WARN_THRESHOLD + 1):
+            nxt = await VecNode.create(name=f"d{i}", embedding=[1.0, 0.0, 0.0])
+            await VecEdge.create(source_id=prev.id, target_id=nxt.id)
+            prev = nxt
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphVectorSearch\.search.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            hits = await self._search(
+                seed_id=root.id,
+                max_hops=DEPTH_WARN_THRESHOLD,
+                direction="outgoing",
+            ).search()
+        assert len(hits) == DEPTH_WARN_THRESHOLD + 1
+
+    @pytest.mark.asyncio
+    async def test_shallow_chain_silent_below_threshold(self) -> None:
+        """A chain shorter than the threshold produces no warning."""
+        from tortoise_extended.expressions.graph_traversal import (
+            DEPTH_WARN_THRESHOLD,
+        )
+
+        root = await VecNode.create(name="s0", embedding=[1.0, 0.0, 0.0])
+        prev = root
+        for i in range(1, DEPTH_WARN_THRESHOLD):
+            nxt = await VecNode.create(name=f"s{i}", embedding=[1.0, 0.0, 0.0])
+            await VecEdge.create(source_id=prev.id, target_id=nxt.id)
+            prev = nxt
+        hits = await self._search(
+            seed_id=root.id,
+            max_hops=DEPTH_WARN_THRESHOLD - 1,
+            direction="outgoing",
+        ).search()
+        assert len(hits) == DEPTH_WARN_THRESHOLD
+
+    @pytest.mark.asyncio
     async def test_invalid_metric_raises(self) -> None:
         """Unsupported metric raises GraphTraversalError before any SQL."""
         from tortoise_extended.exceptions import GraphTraversalError
@@ -1078,12 +1122,12 @@ class TestExtensionPresence:
 
 
 # ---------------------------------------------------------------------------
-# 9. Cache — BaseCacheableModel with real DB
+# 9. Cache — CacheableModel with real DB
 # ---------------------------------------------------------------------------
 
 
 class TestCacheableModelIntegration:
-    """Verify BaseCacheableModel _from_cache / _to_cache roundtrips through PG."""
+    """Verify CacheableModel _from_cache / _to_cache roundtrips through PG."""
 
     @pytest.mark.asyncio
     async def test_cache_roundtrip(self) -> None:

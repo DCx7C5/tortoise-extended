@@ -1,4 +1,4 @@
-"""Integration tests for ``BaseSoftDeleteNode`` — subtree-aware soft delete.
+"""Integration tests for ``SoftDeleteNode`` — subtree-aware soft delete.
 
 Requires the docker stack (see ``docker-compose.dev.yml``): PostgreSQL on
 ``127.0.0.1:5434``, database ``tortoise_test_unified``.  The module skips when
@@ -17,9 +17,12 @@ from tortoise.models import Model
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise_extended.expressions.graph_traversal import GraphTraversal
 from tortoise_extended.expressions.pathfinding import shortest_path
+from tortoise_extended.fields.uuid import UUID7Field
 from tortoise_extended.models import (
-    BaseNode,
-    BaseSoftDeleteNode,
+    Node,
+    NodeMixin,
+    SoftDeleteModel,
+    SoftDeleteNode,
     SoftDeleteNodeQuerySet,
 )
 from tests._pg_env import database_url, pg_skip_reason
@@ -27,7 +30,7 @@ from tests._pg_env import database_url, pg_skip_reason
 # --- Test models -----------------------------------------------------------
 
 
-class SoftNode(BaseSoftDeleteNode, BaseNode):
+class SoftNode(SoftDeleteNode, Node):
     """UUID7-keyed node with ``deleted_at`` and subtree soft delete."""
 
     class Meta:
@@ -35,7 +38,7 @@ class SoftNode(BaseSoftDeleteNode, BaseNode):
         indexes = (("namespace", "depth"),)
 
 
-class GuardedSoftNode(BaseSoftDeleteNode, BaseNode):
+class GuardedSoftNode(SoftDeleteNode, Node):
     """Soft-delete node that opts into the **hard**-delete orphan guard."""
 
     _block_orphan_delete = True
@@ -143,8 +146,18 @@ class TestShape:
     """The base merges the soft-delete column with the adjacency list."""
 
     def test_is_both_halves(self) -> None:
-        assert issubclass(SoftNode, BaseSoftDeleteNode)
-        assert issubclass(SoftNode, BaseNode)
+        assert issubclass(SoftNode, SoftDeleteNode)
+        assert issubclass(SoftNode, Node)
+
+    def test_base_chain(self) -> None:
+        assert issubclass(SoftDeleteNode, SoftDeleteModel)
+        assert issubclass(SoftDeleteNode, NodeMixin)
+        assert issubclass(SoftNode, SoftDeleteModel)
+
+    def test_soft_node_takes_node_uuid7_pk(self) -> None:
+        fields_map = SoftNode._meta.fields_map
+        assert isinstance(fields_map["id"], UUID7Field)
+        assert isinstance(fields_map["parent_id"], fields.UUIDField)
 
     def test_fields_map_has_deleted_at_and_parent_id(self) -> None:
         fields_map = SoftNode._meta.fields_map

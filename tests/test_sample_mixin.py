@@ -1,8 +1,8 @@
 """Unit tests for the sample primitives in ``tortoise_extended.models.sample``.
 
-Covers the BigInt :class:`BaseSample` identity base, the pk-free
+Covers the BigInt :class:`SampleModel` identity base, the plain
 :class:`SampleMixin`, the six ClassVar defaults reaching subclasses through
-both ``BaseSample`` and the ``BaseTimeSeriesModel`` base, and ``__str__``.
+both ``SampleModel`` and the ``TimeSeriesModel`` base, and ``__str__``.
 No database is used.
 """
 
@@ -11,7 +11,13 @@ import warnings
 import pytest
 from tortoise import fields
 
-from tortoise_extended.models import BaseSample, BaseTimeSeriesModel, SampleMixin
+import tortoise_extended
+from tortoise_extended.models import (
+    Model,
+    SampleMixin,
+    SampleModel,
+    TimeSeriesModel,
+)
 
 DEFAULT_CLASS_VARS = {
     "time_field": "created_at",
@@ -23,8 +29,8 @@ DEFAULT_CLASS_VARS = {
 }
 
 
-class UnitSample(BaseSample):
-    """Concrete stream table built on BaseSample."""
+class UnitSample(SampleModel):
+    """Concrete stream table built on SampleModel."""
 
     created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
     stream_id = fields.IntField()
@@ -34,8 +40,8 @@ class UnitSample(BaseSample):
         table = "sample_mixin_unit_events"
 
 
-class UnitTimeSeriesEvent(BaseTimeSeriesModel):
-    """Same shape through the BaseTimeSeriesModel subclass."""
+class UnitTimeSeriesEvent(TimeSeriesModel):
+    """Same shape through the TimeSeriesModel subclass."""
 
     created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
     stream_id = fields.IntField()
@@ -45,7 +51,7 @@ class UnitTimeSeriesEvent(BaseTimeSeriesModel):
         table = "sample_mixin_unit_time_series_events"
 
 
-class CustomUnitSample(BaseSample):
+class CustomUnitSample(SampleModel):
     """Overrides every ClassVar with a matching column."""
 
     time_field = "ts"
@@ -64,36 +70,32 @@ class CustomUnitSample(BaseSample):
 
 
 class TestIdentityBases:
-    """BaseSample owns the BigInt pk; SampleMixin owns none."""
+    """SampleModel owns the BigInt pk; SampleMixin is a plain class owning none."""
 
-    def test_base_sample_pk_is_a_single_bigint(self) -> None:
-        fields_map = BaseSample._meta.fields_map
-        assert BaseSample._meta.pk_attr == "id"
+    def test_sample_model_pk_is_a_single_bigint(self) -> None:
+        fields_map = SampleModel._meta.fields_map
+        assert SampleModel._meta.pk_attr == "id"
         assert sorted(fields_map) == ["id"]
         assert isinstance(fields_map["id"], fields.BigIntField)
         assert [name for name, field in fields_map.items() if field.pk] == ["id"]
 
-    def test_sample_mixin_has_no_primary_key(self) -> None:
-        assert SampleMixin._meta.fields_map == {}
-        assert [
-            field for field in SampleMixin._meta.fields_map.values() if field.pk
-        ] == []
-        assert "id" not in SampleMixin._meta.fields_map
+    def test_sample_mixin_is_plain_and_has_no_primary_key(self) -> None:
+        assert not hasattr(SampleMixin, "_meta")
+        assert not issubclass(SampleMixin, Model)
+        assert not hasattr(SampleMixin, "id")
 
-    def test_time_series_base_extends_base_sample(self) -> None:
-        assert BaseTimeSeriesModel is not BaseSample
-        assert issubclass(BaseTimeSeriesModel, BaseSample)
-        assert BaseTimeSeriesModel._meta.pk_attr == "id"
-        assert isinstance(
-            BaseTimeSeriesModel._meta.fields_map["id"], fields.BigIntField
-        )
+    def test_time_series_base_extends_sample_model(self) -> None:
+        assert TimeSeriesModel is not SampleModel
+        assert issubclass(TimeSeriesModel, SampleModel)
+        assert TimeSeriesModel._meta.pk_attr == "id"
+        assert isinstance(TimeSeriesModel._meta.fields_map["id"], fields.BigIntField)
 
     def test_subclassing_time_series_base_emits_no_warning(self) -> None:
-        """Subclassing BaseTimeSeriesModel is silent — no warning is raised."""
+        """Subclassing TimeSeriesModel is silent — no warning is raised."""
         with warnings.catch_warnings():
             warnings.simplefilter("error")
 
-            class TimeSeriesSubclassEvent(BaseTimeSeriesModel):
+            class TimeSeriesSubclassEvent(TimeSeriesModel):
                 created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
                 stream_id = fields.IntField()
                 value = fields.FloatField()
@@ -101,11 +103,20 @@ class TestIdentityBases:
                 class Meta:
                     table = "sample_mixin_unit_time_series_subclass"
 
-        assert issubclass(TimeSeriesSubclassEvent, BaseSample)
+        assert issubclass(TimeSeriesSubclassEvent, SampleModel)
         assert TimeSeriesSubclassEvent._meta.pk_attr == "id"
         assert isinstance(
             TimeSeriesSubclassEvent._meta.fields_map["id"], fields.BigIntField
         )
+
+
+class TestExports:
+    """Sample primitives live under ``tortoise_extended.models`` only."""
+
+    @pytest.mark.parametrize("name", ["SampleMixin", "SampleModel", "TimeSeriesModel"])
+    def test_not_exported_from_root(self, name: str) -> None:
+        assert not hasattr(tortoise_extended, name)
+        assert name not in tortoise_extended.__all__
 
 
 class TestClassVarDefaults:

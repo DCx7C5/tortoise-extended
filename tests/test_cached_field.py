@@ -15,6 +15,7 @@ published failure matrix; partial instances; both write policies; MRO.
 import ast
 import importlib
 import inspect
+import logging
 from datetime import date, datetime, time
 from decimal import Decimal
 from enum import IntEnum, StrEnum
@@ -41,7 +42,6 @@ from tortoise.models import Model
 
 from tortoise_extended import (
     CachedField,
-    CachedFieldsMixin,
     RedisPrimaryField,
     cached_get,
     cached_invalidate,
@@ -74,7 +74,7 @@ from tortoise_extended.fields.pgcrypto import PGPEncryptedField
 from tortoise_extended.fields.url import URLField
 from tortoise_extended.fields.uuid import UUID4Field, UUID7Field
 from tortoise_extended.fields.vector import VectorField
-from tortoise_extended.models.cacheable_model import BaseCacheableModel
+from tortoise_extended.models import CacheableModel, CachedFieldsMixin
 from tortoise_extended.models.versioned import VersionMixin
 
 _CODEC = CacheCodec()
@@ -246,6 +246,45 @@ class DescribedOverrideItem(Model):
 
     #: Comment the metaclass must not turn into the column description
     title = CachedField(CharField(max_length=64), description="wrap")
+
+    class Meta:
+        app = "shop"
+
+
+class _PlainCachedMixin:
+    """Plain mixin that keeps its ``CachedField`` as a class attribute.
+
+    A Tortoise ``Model`` subclass strips field objects from its own class
+    namespace, but a plain mixin does not — so on an instance that never
+    loaded ``title``, ``hasattr`` is true and ``getattr`` returns the
+    ``CachedField`` object. The partial-instance guards must check
+    ``__dict__``, not ``hasattr``.
+    """
+
+    title = CachedField(CharField(max_length=64), ttl=60)
+
+
+class _NoDbModelBase(Model):
+    """Abstract base whose persistence is a no-op for unit hook tests."""
+
+    class Meta:
+        abstract = True
+
+    async def save(
+        self,
+        using_db: object = None,
+        update_fields: object = None,
+        force_create: bool = False,
+        force_update: bool = False,
+    ) -> None:
+        return None
+
+    async def delete(self, using_db: object = None) -> None:
+        return None
+
+
+class MixedCachedHookItem(CachedFieldsMixin, _PlainCachedMixin, _NoDbModelBase):
+    """``CachedFieldsMixin`` model whose cached field survives as a class attr."""
 
     class Meta:
         app = "shop"
@@ -949,6 +988,125 @@ class TestPartialInstances:
             await cached_get(partial, "title", backend=_RecordingBackend())
         assert "not loaded" in str(excinfo.value)
 
+    async def test_cached_get_rejects_absent_plain_mixin_field_despite_hasattr(
+        self,
+    ) -> None:
+        partial = MixedCachedHookItem.construct(id=42)
+        object.__setattr__(partial, "_partial", True)
+        partial.__dict__.pop("title", None)
+        assert "title" not in partial.__dict__
+        assert hasattr(partial, "title") is True
+        assert isinstance(partial.title, CachedField)
+        with pytest.raises(
+            ValueError,
+            match=r"MixedCachedHookItem\.title is not loaded on this instance",
+        ):
+            await cached_get(partial, "title", backend=_RecordingBackend())
+
+    async def test_cached_get_returns_a_loaded_plain_mixin_field(self) -> None:
+        backend = _RecordingBackend()
+        loaded = MixedCachedHookItem.construct(id=42, title="hello")
+        assert "title" in loaded.__dict__
+        assert await cached_get(loaded, "title", backend=backend) == "hello"
+        field = _field(MixedCachedHookItem, "title")
+        assert backend.set_calls[0][0] == field.cached_key(loaded)
+        assert _CODEC.decode(backend.set_calls[0][1]) == "hello"
+
+    async def test_prefetch_skips_a_partial_missing_its_plain_mixin_field(
+        self,
+    ) -> None:
+        backend = _RecordingBackend()
+        field = _field(MixedCachedHookItem, "title")
+        loaded = MixedCachedHookItem.construct(id=1, title="a")
+        partial = MixedCachedHookItem.construct(id=2)
+        object.__setattr__(partial, "_partial", True)
+        partial.__dict__.pop("title", None)
+        assert hasattr(partial, "title") is True
+        await prefetch_cached([loaded, partial], "title", backend=backend)
+        loaded_key = field.cached_key(loaded)
+        assert backend.get_many_calls == [[loaded_key]]
+        assert len(backend.set_many_calls) == 1
+        mapping, ttl = backend.set_many_calls[0]
+        assert mapping == {loaded_key: _CODEC.encode("a")}
+        assert ttl == 60
+        assert field.cached_key(partial) not in backend.stored
+
+    async def test_prefetch_all_partial_missing_field_touches_no_backend(
+        self,
+    ) -> None:
+        backend = _RecordingBackend()
+        partial = MixedCachedHookItem.construct(id=2)
+        object.__setattr__(partial, "_partial", True)
+        partial.__dict__.pop("title", None)
+        await prefetch_cached([partial], "title", backend=backend)
+        assert backend.get_many_calls == []
+        assert backend.set_many_calls == []
+
+    async def test_save_hook_skips_a_field_absent_from_a_partial_instance(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = _RecordingBackend()
+        field = _field(MixedCachedHookItem, "title")
+        monkeypatch.setattr(field, "_backend", backend)
+        partial = MixedCachedHookItem.construct(id=42)
+        object.__setattr__(partial, "_partial", True)
+        partial.__dict__.pop("title", None)
+        assert hasattr(partial, "title") is True
+        # A field omitted from update_fields is the invalidation branch; the
+        # __dict__ guard must skip it entirely instead of deleting the key.
+        await partial.save(update_fields=["id"])
+        assert backend.delete_calls == []
+        assert backend.set_calls == []
+        assert backend.stored == {}
+
+    async def test_save_hook_does_not_encode_an_absent_field_on_full_partial_save(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        backend = _RecordingBackend()
+        field = _field(MixedCachedHookItem, "title")
+        monkeypatch.setattr(field, "_backend", backend)
+        partial = MixedCachedHookItem.construct(id=42)
+        object.__setattr__(partial, "_partial", True)
+        partial.__dict__.pop("title", None)
+        with caplog.at_level(logging.WARNING):
+            await partial.save()
+        assert backend.set_calls == []
+        assert backend.delete_calls == []
+        assert not any(
+            "not cacheable" in record.getMessage() for record in caplog.records
+        )
+
+    async def test_save_hook_caches_a_loaded_field_as_before(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = _RecordingBackend()
+        field = _field(MixedCachedHookItem, "title")
+        monkeypatch.setattr(field, "_backend", backend)
+        loaded = MixedCachedHookItem.construct(id=7, title="hello")
+        await loaded.save()
+        key = field.cached_key(loaded)
+        payload = _CODEC.encode("hello")
+        assert backend.set_calls == [(key, payload, 60)]
+        assert backend.stored == {key: payload}
+
+    async def test_delete_hook_invalidates_the_key_without_reading_the_field(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        backend = _RecordingBackend()
+        field = _field(MixedCachedHookItem, "title")
+        monkeypatch.setattr(field, "_backend", backend)
+        partial = MixedCachedHookItem.construct(id=42)
+        object.__setattr__(partial, "_partial", True)
+        partial.__dict__.pop("title", None)
+        key = field.cached_key(partial)
+        backend.stored[key] = _CODEC.encode("stale")
+        await partial.delete()
+        assert backend.delete_calls == [key]
+        assert backend.stored == {}
+        assert backend.set_calls == []
+
 
 # ---------------------------------------------------------------------------
 # Both field kinds and the MRO contract
@@ -987,12 +1145,16 @@ class _VersionedCached(CachedFieldsMixin, VersionMixin, Model):
         app = "shop"
 
 
-class _CacheableCached(CachedFieldsMixin, BaseCacheableModel, Model):
+class _CacheableCached(CachedFieldsMixin, CacheableModel):
     class Meta:
         app = "shop"
 
 
 class TestMro:
+    def test_cached_fields_mixin_is_plain(self) -> None:
+        assert not hasattr(CachedFieldsMixin, "_meta")
+        assert not issubclass(CachedFieldsMixin, Model)
+
     def test_version_mixin_combination_builds(self) -> None:
         mro = _VersionedCached.mro()
         assert issubclass(_VersionedCached, CachedFieldsMixin)
@@ -1001,7 +1163,7 @@ class TestMro:
     def test_cacheable_base_combination_builds(self) -> None:
         mro = _CacheableCached.mro()
         assert issubclass(_CacheableCached, CachedFieldsMixin)
-        assert mro.index(CachedFieldsMixin) < mro.index(BaseCacheableModel)
+        assert mro.index(CachedFieldsMixin) < mro.index(CacheableModel)
 
     def test_save_and_delete_shapes_match_tortoise(self) -> None:
         def shape(fn: object) -> list[tuple[str, object, object]]:

@@ -306,7 +306,7 @@ re-exports plus the real submodules below). Importing the old paths raises
 - `tortoise_extended.indexes` — `HNSWIndex`, `IVFFlatIndex`, `GiSTIndex`
 - `tortoise_extended.expressions` — `RecursiveCTE`, `GraphTraversal`,
   `HybridSearch`, `shortest_path`, `all_paths`, `find_cycles`
-- `tortoise_extended.models` — `BaseModel`, `BaseNode`, `BaseGraphEdgeModel`, `BaseHierarchyModel`, `BaseSample`, `BaseCacheableModel`
+- `tortoise_extended.models` — `Model`, `Node`, `Edge`, `HierarchyModel`, `SampleModel`, `CacheableModel`
 - `tortoise_extended.timescale` — `HypertableManager`, ...
 - `tortoise_extended.cache` — `RedisCache`, `CachedQuerySet`, `cached`, `cached_method`, `invalidate`
 - `tortoise_extended.migrations.operations` — `CreateHypertable`, ...

@@ -1,4 +1,4 @@
-"""Integration tests for BaseNode helper methods against live PostgreSQL.
+"""Integration tests for Node helper methods against live PostgreSQL.
 
 Requires the docker stack (see ``docker-compose.dev.yml``): PostgreSQL 18 on
 ``127.0.0.1:5434``, database ``tortoise_test``.
@@ -14,7 +14,7 @@ from tortoise import Tortoise
 
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise_extended.exceptions import GraphError
-from tortoise_extended.models import BaseNode
+from tortoise_extended.models import Node
 from tests._pg_env import database_url, pg_skip_reason
 
 
@@ -37,15 +37,15 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 
-class ItGraphNode(BaseNode):
-    """BaseNode subclass under test."""
+class ItGraphNode(Node):
+    """Node subclass under test."""
 
     class Meta:
         table = "graph_node_it_nodes"
         indexes = (("namespace", "depth"),)
 
 
-class ItGraphNodeGuarded(BaseNode):
+class ItGraphNodeGuarded(Node):
     """Subclass with orphan-delete protection enabled."""
 
     _block_orphan_delete = True
@@ -152,7 +152,7 @@ async def _make_tree() -> tuple[ItGraphNode, ItGraphNode, ItGraphNode, ItGraphNo
 
 
 # ---------------------------------------------------------------------------
-# BaseNode helpers
+# Node helpers
 # ---------------------------------------------------------------------------
 
 

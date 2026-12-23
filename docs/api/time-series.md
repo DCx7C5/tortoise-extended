@@ -1,6 +1,6 @@
 # Time-Series Models (TimescaleDB)
 
-`BaseTimeSeriesModel` (a time-series subclass of `BaseSample`) turns any Tortoise model into a
+`TimeSeriesModel` (a time-series subclass of `SampleModel`) turns any Tortoise model into a
 time-series table: hypertable + optional stream dimension, a composite
 `(stream, time DESC)` index, compression/retention policies, COPY-based
 bulk ingestion, and typed ORM-style query helpers that wrap the raw SQL
@@ -11,8 +11,9 @@ Requires PostgreSQL + TimescaleDB.
 ## Quick Reference
 
 ```python
-from tortoise_extended import BaseTimeSeriesModel, BaseSample, TimeBucketRow
-# BaseTimeSeriesModel is a time-series subclass of BaseSample (same behaviour)
+from tortoise_extended import TimeBucketRow
+from tortoise_extended.models import SampleModel, TimeSeriesModel
+# TimeSeriesModel is a time-series subclass of SampleModel (same behaviour)
 ```
 
 ## Model
@@ -20,10 +21,10 @@ from tortoise_extended import BaseTimeSeriesModel, BaseSample, TimeBucketRow
 ```python
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise import fields
-from tortoise_extended import BaseTimeSeriesModel
+from tortoise_extended.models import TimeSeriesModel
 
 
-class Event(BaseTimeSeriesModel):
+class Event(TimeSeriesModel):
     created_at = fields.DatetimeField(use_tz=True)
     stream_id = fields.IntField()
     value = fields.FloatField()
@@ -33,8 +34,8 @@ class Event(BaseTimeSeriesModel):
         table = "events"
 ```
 
-`BaseTimeSeriesModel` subclasses `BaseSample`, which extends `BaseModel` (the
-BigInt `id` is inherited); subclass it and add your own columns. `BaseSample`
+`TimeSeriesModel` subclasses `SampleModel`, which extends `Model` (the
+BigInt `id` is inherited); subclass it and add your own columns. `SampleModel`
 remains the identity base and `SampleMixin` the pk-free alternative.
 Configuration is class-level:
 
@@ -132,7 +133,7 @@ for cases that do not need raw SQL.
 
 ## Stream + vector hybrid
 
-`BaseTimeSeriesModel`, `VectorField` and `HNSWIndex` compose directly: a time-series table can
+`TimeSeriesModel`, `VectorField` and `HNSWIndex` compose directly: a time-series table can
 carry a pgvector embedding column and be queried for the nearest neighbours inside a time (and
 stream) window. No separate base class exists — add the `VectorField` to the subclass and the
 index to the table.
@@ -141,10 +142,11 @@ index to the table.
 import tortoise_extended  # noqa: F401 — apply patches (before Tortoise.init())
 from tortoise import fields
 from pypika_tortoise import ValueWrapper
-from tortoise_extended import BaseTimeSeriesModel, CosineDistance, VectorField
+from tortoise_extended import CosineDistance, VectorField
+from tortoise_extended.models import TimeSeriesModel
 
 
-class EventEmbedding(BaseTimeSeriesModel):
+class EventEmbedding(TimeSeriesModel):
     created_at = fields.DatetimeField(use_tz=True)
     stream_id = fields.IntField()
     value = fields.FloatField(default=0.0)

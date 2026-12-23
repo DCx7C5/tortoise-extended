@@ -46,7 +46,7 @@ from tortoise import connections
 from tortoise.backends.base.client import BaseDBAsyncClient
 
 from tortoise_extended._quote import quote_literal
-from tortoise_extended._types import JsonScalar, RowMapping, RowValue
+from tortoise_extended._types import CacheValue, JsonScalar, RowMapping, RowValue
 from tortoise_extended.exceptions import TimescaleError
 
 
@@ -102,19 +102,82 @@ class JobInfo(msgspec.Struct):
 
 
 def _jsonb_literal(value: dict[str, JsonScalar]) -> str:
-    """Encode a dict as a quoted ``jsonb`` SQL literal."""
+    """Encode a dict of JSON scalars as a quoted ``jsonb`` SQL literal.
+
+    Args:
+        value: The job config mapping; every value must be a JSON scalar.
+
+    Returns:
+        The quoted ``jsonb`` literal.
+
+    Raises:
+        TimescaleError: If a value is not a JSON scalar (e.g. a nested dict or
+            list), so the flat :data:`JsonScalar` contract is enforced at the
+            write boundary as well as on read.
+    """
+    raw = cast(dict[str, CacheValue], value)
+    for key, item in raw.items():
+        if item is None or isinstance(item, str | int | float | bool):
+            continue
+        msg = (
+            f"Job config value for {key!r} must be a JSON scalar, got "
+            f"{type(item).__name__}"
+        )
+        raise TimescaleError(msg)
     return f"{quote_literal(json.dumps(value, sort_keys=True))}::jsonb"
 
 
-def _decode_jsonb(value: RowValue) -> dict[str, JsonScalar] | None:
-    """Decode a ``config`` jsonb column that may arrive as dict or JSON text."""
+def _decode_jsonb(value: RowValue, *, job_id: int) -> dict[str, JsonScalar] | None:
+    """Decode and validate a ``config`` jsonb column.
+
+    Accepts the decoded mapping or JSON text, requires a flat JSON object whose
+    values are JSON scalars (the declared :data:`JsonScalar` contract), and
+    raises :class:`TimescaleError` naming *job_id* otherwise.
+
+    Args:
+        value: The raw ``config`` column value.
+        job_id: Scheduler job id, used in error messages.
+
+    Returns:
+        The validated scalar map, or ``None`` when the column is SQL NULL.
+
+    Raises:
+        TimescaleError: If the value is not valid JSON, not a JSON object, or
+            contains a non-scalar value.
+    """
     if value is None:
         return None
-    if isinstance(value, dict):
-        return cast("dict[str, JsonScalar]", cast(object, value))
+    decoded: CacheValue
     if isinstance(value, str):
-        return cast("dict[str, JsonScalar]", cast(object, json.loads(value)))
-    return None
+        try:
+            decoded = cast(CacheValue, json.loads(value))
+        except json.JSONDecodeError as exc:
+            msg = f"Job {job_id}: config is not valid JSON: {exc}"
+            raise TimescaleError(msg) from exc
+    elif isinstance(value, dict):
+        decoded = cast(CacheValue, value)
+    else:
+        msg = (
+            f"Job {job_id}: unexpected config column value of type "
+            f"{type(value).__name__}"
+        )
+        raise TimescaleError(msg)
+    if not isinstance(decoded, dict):
+        msg = (
+            f"Job {job_id}: config JSON must be an object, got {type(decoded).__name__}"
+        )
+        raise TimescaleError(msg)
+    validated: dict[str, JsonScalar] = {}
+    for key, item in decoded.items():
+        if item is None or isinstance(item, str | int | float | bool):
+            validated[key] = item
+            continue
+        msg = (
+            f"Job {job_id}: config value for {key!r} must be a JSON scalar, "
+            f"got {type(item).__name__}"
+        )
+        raise TimescaleError(msg)
+    return validated
 
 
 class JobsManager:
@@ -373,7 +436,8 @@ class JobsManager:
             List of :class:`JobInfo` structs ordered by ``job_id``.
 
         Raises:
-            TimescaleError: If the job list cannot be queried.
+            TimescaleError: If the job list cannot be queried or a job's
+                ``config`` is not a flat JSON object of scalars.
 
         Example (illustrative; needs async context + configured DB)::
 
@@ -445,7 +509,9 @@ class JobsManager:
                         owner=cast(str, row["owner"]),
                         scheduled=cast(bool, row["scheduled"]),
                         fixed_schedule=cast(bool, row["fixed_schedule"]),
-                        config=_decode_jsonb(row.get("config")),
+                        config=_decode_jsonb(
+                            row.get("config"), job_id=cast(int, row["job_id"])
+                        ),
                         next_start=cast(str | None, row["next_start"]),
                         initial_start=cast(str | None, row["initial_start"]),
                         hypertable_schema=cast(str | None, row["hypertable_schema"]),
@@ -468,7 +534,7 @@ class JobsManager:
                         cast(str, row[8]),
                         cast(bool, row[9]),
                         cast(bool, row[10]),
-                        _decode_jsonb(row[11]),
+                        _decode_jsonb(row[11], job_id=cast(int, row[0])),
                         cast(str | None, row[12]),
                         cast(str | None, row[13]),
                         cast(str | None, row[14]),

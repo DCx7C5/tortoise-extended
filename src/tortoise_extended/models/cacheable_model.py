@@ -1,13 +1,13 @@
-"""BaseCacheableModel mixin for Tortoise ORM models.
+"""CacheableModel base for Tortoise ORM models.
 
 Provides automatic Redis caching for model instances.
 
 Usage:
 
     from tortoise import fields
-    from tortoise_extended.models.cacheable_model import BaseCacheableModel
+    from tortoise_extended.models.cacheable_model import CacheableModel
 
-    class Entity(BaseCacheableModel):
+    class Entity(CacheableModel):
         _cache_ttl = 600
         _cache_fields = ["title", "type"]
 
@@ -32,8 +32,8 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from typing import TYPE_CHECKING, ClassVar, Self, cast, override
 
-from tortoise import models
 from tortoise.exceptions import DoesNotExist
+from tortoise.models import Model as TortoiseModel
 from tortoise.queryset import QuerySet
 
 from tortoise_extended._types import (
@@ -47,6 +47,7 @@ from tortoise_extended.cache._coerce import coerce_cache_value
 from tortoise_extended.cache.base import CacheBackend, CacheKey, Serializer
 from tortoise_extended.cache.redis import RedisCache
 from tortoise_extended.exceptions import CacheDataError, CacheError
+from tortoise_extended.models.base import Model
 
 if TYPE_CHECKING:
     from tortoise.backends.base.client import BaseDBAsyncClient
@@ -54,7 +55,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class BaseCacheableModel(models.Model):
+class CacheableModel(Model):
     """Model base with automatic Redis caching.
 
     Cache hits are **read-only proxies**: they are built with
@@ -195,7 +196,7 @@ class BaseCacheableModel(models.Model):
         return instances
 
     @classmethod
-    def _to_cache(cls, instance: models.Model) -> SerializedRecord:
+    def _to_cache(cls, instance: TortoiseModel) -> SerializedRecord:
         """Serialize instance to cache format."""
         data: SerializedRecord = {
             "_model": cls.__name__,
@@ -246,7 +247,7 @@ class BaseCacheableModel(models.Model):
         construct = cast(Callable[..., Self], cls.construct)
         return construct(**kwargs)
 
-    async def rehydrate(self) -> BaseCacheableModel:
+    async def rehydrate(self) -> CacheableModel:
         """Load this cache-hit instance from the database.
 
         Cache hits are built with ``Model.construct()`` and are not marked

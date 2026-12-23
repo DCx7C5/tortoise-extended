@@ -75,7 +75,9 @@ results = await connections.get("default").execute_query(str(cte), [])
 > **Illustrative.** Machine-dependent — reproduce on your hardware with
 > `uv run python benchmarks/bench_graph_traversal.py` (docker PG required).
 
-**Best practice:** Limit traversal depth to 2-3 hops for most use cases.
+**Best practice:** Limit traversal depth to 2-3 hops for most use cases. Hop depth (not fan-out)
+is the documented cliff — see the hop-depth decision table, index matrix and when-to-switch
+guidance in [Performance Tuning → Graph Traversal](../guides/performance.md#graph-traversal-optimization).
 
 ## Python API
 
@@ -214,8 +216,9 @@ for row in matches:
     print(f"Match: {row.name}")
 ```
 
-For true pg_trgm similarity scoring, compute it inline with a raw expression
-(see `../guides/performance.md`).
+For pg_trgm similarity scoring, use the annotate builders (`similarity`, `word_similarity`,
+`strict_word_similarity`, `show_trgm`) or the trigram filter operators — see
+[pg_trgm](../api/trigram.md).
 
 ### Pattern 3: Community Exploration
 
@@ -263,14 +266,20 @@ if path:
 
 ### Indexing
 
-```sql
--- Graph traversal indexes
-CREATE INDEX ix_relationships_source ON relationships(source_entity_id);
-CREATE INDEX ix_relationships_target ON relationships(target_entity_id);
+`Edge` already declares the composites graph walks need — `(source_id, edge_type)`,
+`(target_id, edge_type)` and `(source_id, target_id, edge_type)`:
 
--- Composite index for common traversal pattern
-CREATE INDEX ix_relationships_source_type ON relationships(source_entity_id, type);
+```sql
+-- Edge / custom edge table indexes (Edge enforces these at class creation)
+CREATE INDEX ix_relationships_source_type ON relationships(source_id, edge_type);
+CREATE INDEX ix_relationships_target_type ON relationships(target_id, edge_type);
+CREATE INDEX ix_relationships_pair_type   ON relationships(source_id, target_id, edge_type);
 ```
+
+A custom edge table with the same columns should declare the same three composites; the
+per-access-pattern matrix (including the `node_key` join index and `NodeMixin`'s
+`(namespace, depth)`) lives in
+[Performance Tuning → Index Strategy](../guides/performance.md#index-strategy).
 
 ### Index Usage
 
@@ -281,12 +290,8 @@ table — PostgreSQL picks them automatically:
 -- Verify the planner is using them
 EXPLAIN ANALYZE
 SELECT * FROM relationships
-WHERE source_entity_id = $1 AND type = 'member_of';
+WHERE source_id = $1 AND edge_type = 'member_of';
 ```
-
-The `BaseGraphEdgeModel` base class already indexes `source_id` / `target_id` /
-`edge_type`. For custom edge tables, add the same three indexes plus the
-composite `(source_id, edge_type)` pattern above.
 
 ### Materialized Views
 
@@ -321,4 +326,4 @@ REFRESH MATERIALIZED VIEW entity_neighbors;
 | Setup complexity | Low | Medium | High |
 | Maintenance | Low | Medium | High |
 
-**Recommendation:** Use PostgreSQL recursive CTEs for 85% of GraphRAG use cases (1-2 hops). Only consider Neo4j for extremely deep traversals or complex graph algorithms.
+**Recommendation:** Use PostgreSQL recursive CTEs for 85% of GraphRAG use cases (1-2 hops). Only consider Neo4j for extremely deep traversals or complex graph algorithms. For the full `ltree` / external-engine decision table see [Performance Tuning → When to Switch](../guides/performance.md#when-to-switch).

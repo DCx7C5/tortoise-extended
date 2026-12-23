@@ -14,22 +14,46 @@ What the package provides:
 - **`HNSWIndex` / `IVFFlatIndex` / `GiSTIndex` / `TrigramIndex`** — pgvector, ltree and pg_trgm index types
 - **pgvector filters** — `__l1_distance`, `__l2_distance`, `__cosine_distance`, `__inner_product`; bit-only `__hamming_distance` / `__jaccard_distance` on `BitVectorField`
 - **`RecursiveCTE` / `GraphTraversal` / pathfinding** — recursive CTE builders and graph helpers
-- **`HybridSearch`** — weighted vector + full-text search
-- **Model base classes** — `BaseModel`, `BaseUserModel`, `BaseSoftDeleteModel` +
-  `SoftDeleteQuerySet`, `NodeMixin` / `BaseNode` (pk-free adjacency-list mixin + UUID7
-  identity), `BaseGraphEdgeModel` / `BaseHierarchyModel`, `BaseCacheableModel`,
-  `SampleMixin` / `BaseSample` (pk-free TimescaleDB stream mixin + BigInt identity),
-  `UnifiedIdModel` (BigInt pk + UUID7 `uid` for cross-table refs), `TimestampMixin`;
-  `BaseGraphNodeModel` remains as a deprecated alias of `BaseNode`, and
-  `BaseTimeSeriesModel` is the time-series base subclassing `BaseSample` (all opt-in
-  abstract bases under `tortoise_extended.models`)
+  (explicit `node_key` join field; `PathNode` results with UUID `id`)
+- **`Graph` / `GraphVectorSearch`** — model-class facade and single-query graph + vector compositor
+- **Orphan cleanup & polymorphic refs** — `Edge.for_node` / `Edge.delete_for_node` /
+  `NodeMixin.delete_edges()`, `PolymorphicRefMixin` + `ref_label` / `resolve_ref_model`
+- **`HybridSearch`** — weighted vector + full-text search; soft-delete-aware, optional
+  `namespace=` tenant scoping and typed parameterized general `filters` (model field name
+  -> scalar equality / `None` IS NULL, or tuple/list / `"<field>__in"` for `__in`)
+- **`HybridRetriever` / `RetrieverHit`** — one-call retrieval over `HybridSearch` +
+  `GraphVectorSearch` + `GraphTraversal`, fused (RRF / weighted / custom), hydrated
+  into typed `RetrieverHit` structs, with namespace scoping and general `filters`
+  (forwarded to the hybrid branch and applied to the hydrated graph hits) and an
+  optional reranker hook
+- **Decay & recency scoring** (`expressions/decay.py`) — pure deterministic
+  `decay_score` / `recency_score` exponential half-life helpers (root-exported)
+- **Optional adapter protocols** (`adapters.py`) — public structural `typing.Protocol`
+  contracts for specialized graph engines (`BaseGraphEngineAdapter`), BM25 / keyword
+  rankers (`BaseBM25RankerAdapter`), external re-rankers (`BaseRerankerAdapter`, composes
+  with the `HybridRetriever` reranker hook) and in-database embedding / LLM calls
+  (`BaseEmbeddingAdapter`, `BaseLLMAdapter` — P3/niche, opt-in). Purely optional typing
+  surface: no hard dependencies, never in `lifecycle.EXTENSIONS` or Docker init;
+  `pg_search` / ParadeDB and Apache AGE stay optional/non-integrated
+- **Model base classes** — root abstract `Model` (BigInt pk; every base inherits it),
+  `UserModel`, `SoftDeleteModel` + `SoftDeleteQuerySet`, plain `NodeMixin` / `Node`
+  (pk-free adjacency-list mixin + UUID7 identity), `Edge` / `HierarchyModel`,
+  `CacheableModel`, plain `SampleMixin` / `SampleModel` (pk-free TimescaleDB stream
+  mixin + BigInt identity), `UnifiedIdModel` (BigInt pk + UUID7 `uid` for cross-table
+  refs), `UnifiedNode`, `SoftDeleteNode`, `TimeSeriesModel`; plain mixins
+  `CachedFieldsMixin` / `VersionMixin` / `PolymorphicRefMixin` (with `ref_label` /
+  `resolve_ref_model`) and field-only `TimestampMixin` / `TimestampEndMixin` /
+  `TemporalMemoryMixin` (+ `supersede` helper) / `ProvenanceMixin` (+
+  `ExtractionMetadata` TypedDict contract) — all
+  model primitives are imported from `tortoise_extended.models` only (not re-exported
+  at the package root; `PolymorphicRefError` is a root exception)
 - **`LTreeField` + ltree filters** — PostgreSQL `ltree` hierarchical column type
 - **`pg_trgm`** — trigram similarity filters + annotate builders (`expressions/trigram_filters.py`,
   `expressions/trigram.py`) and `TrigramIndex` (`indexes/trigram_index.py`)
 - **`CharField`** — validated `varchar` column (`tortoise_extended.fields.char`)
 - **`CharEnumField`** — `TEXT`-backed enum column (`tortoise_extended.fields.char_enum`)
-- **pgcrypto** — `Digest` / `DigestHex` / `HMACDigest` and `PGPSymEncrypt` / `PGPSymDecrypt`
-  (`expressions/pgcrypto.py`), plus `PGPEncryptedField` — a `bytea` column for ciphertext
+- **pgcrypto** — `Digest` / `DigestHex` / `HMACDigest` (`expressions/pgcrypto.py`), plus
+  `PGPEncryptedField` — a `bytea` column for application-produced ciphertext
   (`fields/pgcrypto.py`)
 - **COPY ingestion** — `Model.bulk_insert` (patch site 7): one asyncpg `COPY` per batch for any
   model, refusing relation-bearing models (a flat record would drop the value) and requiring
@@ -38,7 +62,7 @@ What the package provides:
   `CompressionManager`, `RetentionPolicy`, `JobsManager` (background jobs),
   `ContinuousAggregateManager`, and migration operations (`CreateHypertable`,
   `CreateContinuousAggregate`)
-- **Redis caching** (optional `redis` extra) — `RedisCache`, `BaseCacheableModel`, `CachedQuerySet`,
+- **Redis caching** (optional `redis` extra) — `RedisCache`, `CacheableModel`, `CachedQuerySet`,
   `@cached`, `@cached_method`, `@invalidate`
 - **Cached fields** (optional `redis` extra) — `CachedField` (Postgres-authoritative, cache-aside) and
   `RedisPrimaryField` (Redis-first, write-through) wrap an inner scalar field and mirror its column;
@@ -180,8 +204,10 @@ Always run the CLI gate below; when the PyCharm MCP server is connected, also ru
 ```
 src/tortoise_extended/
 ├── __init__.py              # Public API + monkey-patch application (_apply_patches)
+├── _endpoint.py             # UUID endpoint-field guard (is_uuid_field, has_uuid_endpoints)
 ├── _quote.py                # shared SQL identifier/literal quoting (timescale + migrations)
 ├── _types.py                # concrete type aliases + duck-typed protocols
+├── adapters.py              # optional structural Protocols (graph engine, BM25 ranker, reranker, embedding/LLM)
 ├── bulk.py                  # bulk_insert — asyncpg COPY ingestion for any model (patch site 7)
 ├── exceptions.py            # exception hierarchy (VectorFieldError, GraphTraversalError, ...)
 ├── lifecycle.py             # ensure_extensions / setup — extension, schema and hypertable fan-out
@@ -189,22 +215,24 @@ src/tortoise_extended/
 ├── queryset.py              # QuerySet.random + random_ordering (ORDER BY RANDOM())
 ├── py.typed                 # PEP 561 typed-package marker
 ├── models/
-│   ├── base.py                # BaseModel (BigInt pk)
-│   ├── user.py                # BaseUserModel (Django-style email/password auth)
+│   ├── base.py                # Model (BigInt pk)
+│   ├── user.py                # UserModel (Django-style email/password auth)
 │   ├── mixins.py              # TimestampMixin / TimestampEndMixin (created_at/updated_at)
-│   ├── soft_delete.py         # BaseSoftDeleteModel + SoftDeleteQuerySet
-│   ├── soft_delete_node.py    # BaseSoftDeleteNode + SoftDeleteNodeQuerySet (subtree soft delete)
-│   ├── node.py                # NodeMixin + BaseNode (adjacency-list, pk-free mixin, UUID7 identity)
-│   ├── graph_node.py          # BaseGraphNodeModel (deprecated alias of BaseNode, UUID4 pk)
-│   ├── graph_edge.py          # BaseGraphEdgeModel (typed/weighted edges, UUID pks)
-│   ├── hierarchy_model.py     # BaseHierarchyModel (ltree-path hierarchy)
-│   ├── cacheable_model.py     # BaseCacheableModel (model-level Redis caching)
+│   ├── soft_delete.py         # SoftDeleteModel + SoftDeleteQuerySet
+│   ├── soft_delete_node.py    # SoftDeleteNode + SoftDeleteNodeQuerySet (subtree soft delete)
+│   ├── node.py                # plain NodeMixin + Node (adjacency-list, UUID7 identity) + slotted NodeTree
+│   ├── graph_edge.py          # Edge (typed/weighted edges, UUID4 pks)
+│   ├── polymorphic.py         # PolymorphicRefMixin + ref_label / resolve_ref_model (cross-table refs)
+│   ├── hierarchy_model.py     # HierarchyModel (ltree-path hierarchy)
+│   ├── cacheable_model.py     # CacheableModel (model-level Redis caching)
 │   ├── cached_mixin.py        # CachedFieldsMixin (write-through/delete for cached fields)
-│   ├── sample.py              # SampleMixin + BaseSample (TimescaleDB multi-stream, pk-free mixin, BigInt identity)
+│   ├── sample.py              # SampleMixin + SampleModel (TimescaleDB multi-stream, pk-free mixin, BigInt identity)
 │   ├── unified.py             # UnifiedIdModel (BigInt pk + UUID7 uid)
 │   ├── versioned.py           # VersionMixin (optimistic locking: version + guarded save)
-│   ├── unified_node.py        # BaseUnifiedNode (UnifiedIdModel + NodeMixin, integer parent_id)
-│   └── time_series.py         # BaseTimeSeriesModel (time-series base, subclass of BaseSample)
+│   ├── temporal.py            # TemporalMemoryMixin + supersede (bi-temporal validity, no hard DELETE)
+│   ├── provenance.py          # ProvenanceMixin + ExtractionMetadata (source/confidence/extraction_metadata)
+│   ├── unified_node.py        # UnifiedNode (UnifiedIdModel + NodeMixin, integer parent_id)
+│   └── time_series.py         # TimeSeriesModel (time-series base, subclass of SampleModel)
 ├── fields/
 │   ├── char.py            # CharField (validated varchar column)
 │   ├── char_enum.py       # CharEnumField (TEXT-backed enum column)
@@ -235,17 +263,20 @@ src/tortoise_extended/
 │   ├── graph.py             # Graph — model-class facade over traversal, pathfinding, vector search
 │   ├── graph_vector_search.py  # GraphVectorSearch (graph + vector compositor)
 │   ├── pathfinding.py       # shortest_path, all_paths, find_cycles
-│   ├── hybrid_search.py     # HybridSearch (vector + FTS weighted scoring)
+│   ├── hybrid_search.py     # HybridSearch (vector + FTS weighted scoring + general filters)
+│   ├── hybrid_retriever.py  # HybridRetriever (hybrid + graph retrieval, fusion, hydration)
+│   ├── decay.py             # decay_score / recency_score exponential half-life helpers
+│   ├── _node_key.py         # node join-key resolution (node_key_column)
 │   ├── fusion.py            # rank/score fusion + MMR diversity re-ranking
 │   ├── distinct_on.py       # PostgreSQL DISTINCT ON as hydrated models
 │   ├── ltree_filters.py     # ltree query operators
 │   ├── ltree_functions.py   # nlevel/subltree/subpath/lca/ltree2text/text2ltree builders
-│   ├── pgcrypto.py          # digest/hmac + pgp_sym_* SQL wrappers
+│   ├── pgcrypto.py          # digest/hmac SQL wrappers
 │   ├── trigram.py           # similarity/word_similarity/strict_word_similarity/show_trgm builders
 │   ├── trigram_filters.py   # pg_trgm similarity operators + filter map for text columns
 │   ├── windows.py           # row_number / rank / dense_rank / ntile + windowed aggregates
 │   ├── _soft_delete.py      # soft-delete column detection (soft_delete_column)
-│   └── _edge_filter.py      # shared edge-type filter (et_clause) + live-row predicate
+│   └── _edge_filter.py      # shared edge-type filter (et_clause) + live-row predicate/namespace helpers
 ├── migrations/
 │   └── operations.py        # CreateHypertable, CreateContinuousAggregate
 ├── cache/
@@ -253,7 +284,7 @@ src/tortoise_extended/
 │   ├── redis.py             # RedisCache, RedisCacheBackend
 │   ├── queryset.py          # CachedQuerySet
 │   ├── decorators.py        # cached, cached_method, invalidate
-│   └── _coerce.py           # cache-coercion helpers for BaseCacheableModel
+│   └── _coerce.py           # cache-coercion helpers for CacheableModel
 ├── timescale/
 │   ├── hypertable.py        # HypertableManager
 │   ├── stream.py            # TimeBucketRow + stream helpers (COPY ingestion, rollups)
@@ -459,7 +490,7 @@ docker compose -f docker-compose.dev.yml down        # stop
 - `tortoise-orm>=1.1.7,<1.2` — with the `[asyncpg]` extra (the ORM being extended)
 - `msgspec>=0.21.0` — fast serialization
 - `pypika-tortoise>=0.6.5,<0.7` — query builder used by expressions
-- `argon2-cffi>=25.1.0` — argon2id password hashing for `BaseUserModel` (the only auth runtime dep)
+- `argon2-cffi>=25.1.0` — argon2id password hashing for `UserModel` (the only auth runtime dep)
 - `pglast>=8.9,<9` — PostgreSQL's own grammar (C extension) used to validate continuous-aggregate
   queries in `timescale/continuous_aggregate.py`; replaces the previous regex shape check
 - optional: `redis[hiredis]>=7.0.0` (the `redis` extra)

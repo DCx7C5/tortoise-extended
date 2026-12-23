@@ -77,30 +77,106 @@ class TestModelsAllCoversReexports:
         models_pkg = importlib.import_module("tortoise_extended.models")
         models_all: list[str] = getattr(models_pkg, "__all__", [])
         expected = {
-            "BaseCacheableModel",
-            "BaseGraphEdgeModel",
-            "BaseGraphNodeModel",
-            "BaseHierarchyModel",
-            "BaseModel",
-            "BaseNode",
-            "BaseSample",
-            "BaseSoftDeleteModel",
-            "BaseSoftDeleteNode",
-            "BaseTimeSeriesModel",
-            "BaseUnifiedNode",
-            "BaseUserModel",
+            "CacheableModel",
             "CachedFieldsMixin",
+            "Edge",
+            "ExtractionMetadata",
+            "HierarchyModel",
+            "Model",
+            "Node",
             "NodeMixin",
             "NodeTree",
+            "PolymorphicRefMixin",
+            "ProvenanceMixin",
             "SampleMixin",
+            "SampleModel",
+            "SoftDeleteModel",
+            "SoftDeleteNode",
             "SoftDeleteNodeQuerySet",
             "SoftDeleteQuerySet",
+            "TemporalMemoryMixin",
+            "TimeSeriesModel",
             "TimestampEndMixin",
             "TimestampMixin",
             "UnifiedIdModel",
+            "UnifiedNode",
+            "UserModel",
             "VersionMixin",
+            "ref_label",
+            "resolve_ref_model",
+            "supersede",
         }
         assert set(models_all) == expected
+        assert models_all == sorted(models_all)
+
+
+_MODEL_PRIMITIVES = (
+    "CacheableModel",
+    "CachedFieldsMixin",
+    "Edge",
+    "ExtractionMetadata",
+    "HierarchyModel",
+    "Model",
+    "Node",
+    "NodeMixin",
+    "NodeTree",
+    "PolymorphicRefMixin",
+    "ProvenanceMixin",
+    "SampleMixin",
+    "SampleModel",
+    "SoftDeleteModel",
+    "SoftDeleteNode",
+    "SoftDeleteNodeQuerySet",
+    "SoftDeleteQuerySet",
+    "TemporalMemoryMixin",
+    "TimeSeriesModel",
+    "TimestampEndMixin",
+    "TimestampMixin",
+    "UnifiedIdModel",
+    "UnifiedNode",
+    "UserModel",
+    "VersionMixin",
+    "ref_label",
+    "resolve_ref_model",
+    "supersede",
+)
+
+
+class TestRootDoesNotExportModelPrimitives:
+    """Model primitives live under ``tortoise_extended.models`` only."""
+
+    @pytest.mark.parametrize("primitive", _MODEL_PRIMITIVES)
+    def test_primitive_absent_from_root(self, primitive: str) -> None:
+        assert not hasattr(tortoise_extended, primitive)
+        assert primitive not in _top_level_all
+
+
+_REMOVED_MODEL_NAMES = (
+    "BaseGraphNodeModel",
+    "BaseModel",
+    "BaseUserModel",
+    "BaseSoftDeleteModel",
+    "BaseSoftDeleteNode",
+    "BaseCacheableModel",
+    "BaseHierarchyModel",
+    "BaseSample",
+    "BaseTimeSeriesModel",
+    "BaseNode",
+    "BaseGraphEdgeModel",
+    "BaseUnifiedNode",
+)
+
+
+class TestRemovedBaseNames:
+    """Every ``Base*`` primitive name was renamed or removed outright — no alias remains."""
+
+    @pytest.mark.parametrize("removed_name", _REMOVED_MODEL_NAMES)
+    def test_old_name_is_gone_from_both_packages(self, removed_name: str) -> None:
+        models_pkg = importlib.import_module("tortoise_extended.models")
+        assert not hasattr(tortoise_extended, removed_name)
+        assert removed_name not in _top_level_all
+        assert not hasattr(models_pkg, removed_name)
+        assert removed_name not in getattr(models_pkg, "__all__", [])
 
 
 class TestRemovedAlias:
@@ -115,29 +191,52 @@ class TestRemovedAlias:
         assert "BaseEventStreamModel" not in getattr(models_pkg, "__all__", [])
 
 
+class TestRemovedPGPSymWrappers:
+    """``PGPSymEncrypt`` / ``PGPSymDecrypt`` were removed outright — no shim remains."""
+
+    @pytest.mark.parametrize("removed_name", ["PGPSymEncrypt", "PGPSymDecrypt"])
+    def test_name_is_gone_from_package_attributes(self, removed_name: str) -> None:
+        """The removed name is not an attribute of the root, expressions or pgcrypto module."""
+        expr_pkg = importlib.import_module("tortoise_extended.expressions")
+        pgcrypto_mod = importlib.import_module("tortoise_extended.expressions.pgcrypto")
+        assert not hasattr(tortoise_extended, removed_name)
+        assert not hasattr(expr_pkg, removed_name)
+        assert not hasattr(pgcrypto_mod, removed_name)
+
+    @pytest.mark.parametrize("removed_name", ["PGPSymEncrypt", "PGPSymDecrypt"])
+    def test_name_is_gone_from_all_lists(self, removed_name: str) -> None:
+        """The removed name is absent from the root, expressions and module __all__ lists."""
+        expr_pkg = importlib.import_module("tortoise_extended.expressions")
+        pgcrypto_mod = importlib.import_module("tortoise_extended.expressions.pgcrypto")
+        assert removed_name not in _top_level_all
+        assert removed_name not in getattr(expr_pkg, "__all__", [])
+        assert removed_name not in getattr(pgcrypto_mod, "__all__", [])
+
+
 class TestTimeSeriesRename:
-    """``BaseLiveStreamModel`` was renamed to ``BaseTimeSeriesModel`` — no alias remains."""
+    """``BaseTimeSeriesModel`` was renamed to ``TimeSeriesModel`` — models only."""
 
-    def test_removed_identifier_is_gone(self) -> None:
-        """The removed name is absent from both packages and their __all__ lists."""
+    @pytest.mark.parametrize(
+        "removed_name", ["BaseLiveStreamModel", "BaseTimeSeriesModel"]
+    )
+    def test_removed_identifier_is_gone(self, removed_name: str) -> None:
+        """The removed names are absent from both packages and their __all__ lists."""
         models_pkg = importlib.import_module("tortoise_extended.models")
-        assert not hasattr(tortoise_extended, "BaseLiveStreamModel")
-        assert "BaseLiveStreamModel" not in _top_level_all
-        assert not hasattr(models_pkg, "BaseLiveStreamModel")
-        assert "BaseLiveStreamModel" not in getattr(models_pkg, "__all__", [])
+        assert not hasattr(tortoise_extended, removed_name)
+        assert removed_name not in _top_level_all
+        assert not hasattr(models_pkg, removed_name)
+        assert removed_name not in getattr(models_pkg, "__all__", [])
 
-    def test_time_series_name_is_reexported(self) -> None:
-        """The new name is present in both packages, both __all__ lists and its module."""
+    def test_time_series_name_is_models_only(self) -> None:
+        """The new name lives in ``tortoise_extended.models``, not the root."""
         models_pkg = importlib.import_module("tortoise_extended.models")
         time_series_mod = importlib.import_module(
             "tortoise_extended.models.time_series"
         )
-        assert "BaseTimeSeriesModel" in getattr(models_pkg, "__all__", [])
-        assert "BaseTimeSeriesModel" in _top_level_all
-        assert tortoise_extended.BaseTimeSeriesModel is models_pkg.BaseTimeSeriesModel
-        assert (
-            tortoise_extended.BaseTimeSeriesModel is time_series_mod.BaseTimeSeriesModel
-        )
+        assert "TimeSeriesModel" in getattr(models_pkg, "__all__", [])
+        assert "TimeSeriesModel" not in _top_level_all
+        assert not hasattr(tortoise_extended, "TimeSeriesModel")
+        assert models_pkg.TimeSeriesModel is time_series_mod.TimeSeriesModel
 
 
 class TestFieldsAllSubsetOfTopLevel:

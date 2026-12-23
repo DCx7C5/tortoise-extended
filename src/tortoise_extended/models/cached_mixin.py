@@ -18,13 +18,12 @@ ORM's own save guard. After ``delete()`` each cached field's key is removed.
 
 Usage::
 
-    from tortoise import models
     from tortoise.fields import CharField
 
     from tortoise_extended.fields.cached import CachedField
-    from tortoise_extended.models.cached_mixin import CachedFieldsMixin
+    from tortoise_extended.models import CachedFieldsMixin, Model
 
-    class Article(CachedFieldsMixin, models.Model):
+    class Article(CachedFieldsMixin, Model):
         #: URL slug
         slug = CachedField(CharField(max_length=64), ttl=60)
 
@@ -38,15 +37,19 @@ Usage::
 
 import logging
 from collections.abc import Iterable
-from typing import cast, override
+from typing import TYPE_CHECKING, cast, override
 
 from tortoise.backends.base.client import BaseDBAsyncClient
-from tortoise.models import Model
 
 from tortoise_extended._types import CacheScalar
 from tortoise_extended.exceptions import CacheError, CacheSerializationError
 from tortoise_extended.fields._cache_codec import CacheCodec
 from tortoise_extended.fields._cached_base import _CachedFieldBase
+
+if TYPE_CHECKING:
+    from tortoise.models import Model as _MixinBase
+else:
+    _MixinBase = object
 
 logger = logging.getLogger(__name__)
 
@@ -54,23 +57,24 @@ _CODEC = CacheCodec()
 """Stateless codec shared by the hooks (safe for concurrent tasks/threads)."""
 
 
-class CachedFieldsMixin(Model):
+class CachedFieldsMixin(_MixinBase):
     """Write-through cache hooks for models that declare cache fields.
 
-    Abstract: mix it in **outermost**, before the identity base and any other
-    mixin::
+    A plain class at runtime (statically typed as a Tortoise ``Model`` for the
+    full model surface): mix it in **outermost**, before the identity base and
+    any other mixin::
 
-        class Entity(CachedFieldsMixin, models.Model): ...
-        class Entity(CachedFieldsMixin, BaseCacheableModel, models.Model): ...
-        class Entity(CachedFieldsMixin, VersionMixin, models.Model): ...
+        class Entity(CachedFieldsMixin, Model): ...
+        class Entity(CachedFieldsMixin, CacheableModel): ...
+        class Entity(CachedFieldsMixin, VersionMixin, Model): ...
 
     The position is load-bearing, not stylistic. ``VersionMixin.save()`` runs
     its guarded update through ``QuerySet.update()`` directly and never calls
-    ``Model.save()`` (``models/versioned.py:197-202``), so with the order
+    ``Model.save()`` (``models/versioned.py:204-209``), so with the order
     reversed — ``(VersionMixin, CachedFieldsMixin, Model)`` — a versioned update
     commits while the write-through hook never runs and the key silently keeps
     the previous value. Do not justify the order with "each class calls
-    ``super()``": the guarded update path does not. ``BaseCacheableModel`` also
+    ``super()``": the guarded update path does not. ``CacheableModel`` also
     defines ``save()``/``delete()``; keeping the cached mixin outermost makes
     the cached-key hook run after every inner hook.
 
@@ -145,7 +149,7 @@ class CachedFieldsMixin(Model):
         )
         written = None if update_fields is None else set(update_fields)
         for name, field in type(self)._cached_fields():
-            if not hasattr(self, name):
+            if name not in self.__dict__:
                 logger.debug(
                     "%s.%s is not loaded; skipping its cache write",
                     type(self).__name__,

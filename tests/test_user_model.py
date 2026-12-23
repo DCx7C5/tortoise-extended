@@ -1,4 +1,4 @@
-"""Tests for ``BaseUserModel`` — Django-style email/password auth.
+"""Tests for ``UserModel`` — Django-style email/password auth.
 
 Covers user creation (email normalization, role flags), argon2id password
 hashing, DB persistence round-trips, and login bookkeeping. Runs against the
@@ -10,16 +10,17 @@ from datetime import UTC, datetime
 
 import pytest
 from tortoise import Tortoise
+from tortoise import fields as tf
 from tortoise.exceptions import IntegrityError
 
 from tortoise_extended.fields import CharField
-from tortoise_extended.models import BaseUserModel
+from tortoise_extended.models import Model, UserModel
 from tests._pg_env import database_url, pg_skip_reason
 
 # --- Test models ---------------------------------------------------------
 
 
-class User(BaseUserModel):
+class User(UserModel):
     display_name = CharField(max_length=64, null=True)
 
     class Meta:
@@ -71,25 +72,29 @@ class TestModelShape:
     """Abstract base contract and exports."""
 
     async def test_abstract_meta(self) -> None:
-        assert BaseUserModel._meta.abstract is True
+        assert UserModel._meta.abstract is True
 
     async def test_username_field(self) -> None:
-        assert BaseUserModel.USERNAME_FIELD == "email"
+        assert UserModel.USERNAME_FIELD == "email"
 
     async def test_str_returns_email(self) -> None:
         user = await User.create_user("alice@example.com", "s3cret!")
         assert str(user) == "alice@example.com"
 
-    async def test_exports_top_level(self) -> None:
-        from tortoise_extended import BaseUserModel as TopBase
+    async def test_exports_models_only(self) -> None:
+        """UserModel lives in ``tortoise_extended.models`` only, not the root."""
+        import tortoise_extended
 
-        assert TopBase is BaseUserModel
+        assert not hasattr(tortoise_extended, "UserModel")
+        assert "UserModel" not in tortoise_extended.__all__
+
+    async def test_pk_is_bigint_and_is_a_model_subclass(self) -> None:
+        assert issubclass(UserModel, Model)
+        assert isinstance(UserModel._meta.fields_map["id"], tf.BigIntField)
+        assert UserModel._meta.pk_attr == "id"
 
     async def test_normalize_email(self) -> None:
-        assert (
-            BaseUserModel.normalize_email("  Alice@Example.COM  ")
-            == "alice@example.com"
-        )
+        assert UserModel.normalize_email("  Alice@Example.COM  ") == "alice@example.com"
 
 
 class TestUserCreation:

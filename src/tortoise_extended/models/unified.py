@@ -1,6 +1,6 @@
 """Abstract base model with BigInt pk + UUID7 unified identifier.
 
-Extends :class:`~tortoise_extended.models.base.BaseModel` with a ``uid``
+Extends :class:`~tortoise_extended.models.base.Model` with a ``uid``
 column (:class:`~tortoise_extended.fields.uuid.UUID7Field`) — a time-ordered
 UUID7 for cross-table and external references.  The BigInt ``id`` remains the
 internal FK target; ``uid`` is the globally unique reference used when a
@@ -45,18 +45,18 @@ Usage (illustrative; needs async context + configured DB)::
 
 from tortoise_extended.fields.uuid import UUID7Field
 
-from .base import BaseModel
+from .base import Model
 
 
-class UnifiedIdModel(BaseModel):
+class UnifiedIdModel(Model):
     """Abstract base: BigInt pk + UUID7 unified id for cross-table refs.
 
-    Inherits :class:`~tortoise_extended.models.base.BaseModel`'s
+    Inherits :class:`~tortoise_extended.models.base.Model`'s
     ``id = BigIntField(primary_key=True)`` and adds a ``uid`` column — a
     time-ordered UUID7 for use as a globally unique cross-table identifier.
 
     Attributes:
-        id: 64-bit auto-increment primary key (inherited from ``BaseModel``).
+        id: 64-bit auto-increment primary key (inherited from ``Model``).
         uid: Time-ordered UUID7, unique + indexed.  Use this for
             cross-table foreign keys, polymorphic references, cache keys,
             and external/public identifiers.

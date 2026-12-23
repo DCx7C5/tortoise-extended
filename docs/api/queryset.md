@@ -72,7 +72,7 @@ recent = await distinct_on(
 
 | Argument | Meaning |
 |---|---|
-| `target` | A model class, or a queryset carrying only its model and connection — `Model.all()`, optionally `.using_db(...)`. On a `BaseSoftDeleteModel`, the `deleted_at IS NULL` condition `SoftDeleteQuerySet` injects into `all()` is accepted, because the helper re-applies that same condition itself (unless `include_deleted=True`); any other carried state raises `ValueError`. A model **instance** is neither form and raises `TypeError` up front. |
+| `target` | A model class, or a queryset carrying only its model and connection — `Model.all()`, optionally `.using_db(...)`. On a `SoftDeleteModel`, the `deleted_at IS NULL` condition `SoftDeleteQuerySet` injects into `all()` is accepted, because the helper re-applies that same condition itself (unless `include_deleted=True`); any other carried state raises `ValueError`. A model **instance** is neither form and raises `TypeError` up front. |
 | `*on` | Model field name(s) identifying a group. Required. |
 | `order_by` | Model field name(s) picking the winner; a leading `-` means `DESC`. Must begin with the `on` columns — this helper requires it, so the winning row per group is defined and the output stable. Defaults to the `on` columns ascending (so the *first* row per group wins). |
 | `limit` | Optional maximum number of groups, an integer of at least 1. A `bool` is refused by name: `bool` is an `int` in Python, but PostgreSQL rejects `LIMIT true` with `argument of LIMIT must be type bigint, not type boolean`. |

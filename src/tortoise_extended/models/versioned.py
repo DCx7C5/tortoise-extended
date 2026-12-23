@@ -9,9 +9,9 @@ instead of overwriting the other writer.
 Usage::
 
     from tortoise import fields
-    from tortoise_extended import BaseModel, VersionMixin
+    from tortoise_extended.models import Model, VersionMixin
 
-    class Document(BaseModel, VersionMixin):
+    class Document(VersionMixin, Model):
         title = fields.CharField(max_length=200)
         body = fields.TextField()
 
@@ -52,7 +52,7 @@ docstring says so instead of pretending otherwise.
 """
 
 from collections.abc import Iterable
-from typing import cast, override
+from typing import TYPE_CHECKING, cast, override
 
 from tortoise import fields
 from tortoise.backends.base.client import BaseDBAsyncClient
@@ -63,18 +63,25 @@ from tortoise.exceptions import (
 )
 from tortoise.expressions import F
 from tortoise.fields.base import DatabaseDefault
-from tortoise.models import Model
 from tortoise.queryset import QuerySet
 from tortoise.timezone import localtime
 
 from tortoise_extended.exceptions import VersionMismatchError
 
+if TYPE_CHECKING:
+    from tortoise.models import Model as _MixinBase
+else:
+    _MixinBase = object
 
-class VersionMixin(Model):
+
+class VersionMixin(_MixinBase):
     """Add an optimistic-lock ``version`` column and a guarded ``save()``.
 
-    Abstract: stack it on an identity base (``BaseModel``, ``BaseNode``, …) and
-    declare ``Meta.table`` in the concrete model.
+    A plain class at runtime (statically typed as a Tortoise ``Model`` for the
+    full model surface). Stack it **mixin-first** on an identity base
+    (``Model``, ``Node``, …) and declare ``Meta.table`` in the concrete model::
+
+        class Document(VersionMixin, Model): ...
 
     Attributes:
         version: Row version, starting at ``0`` and incremented by every
@@ -174,13 +181,13 @@ class VersionMixin(Model):
         self._validate_update_fields(names)
         self._check_partial(names)
         await self._set_async_default_field()
-        if not hasattr(self, "version"):
+        if "version" not in self.__dict__:
             raise IncompleteInstanceError(
                 f"{type(self).__name__} has no in-memory version: a guarded save "
                 f"needs the version the instance was loaded with, so reload the "
                 f"row"
             )
-        expected = self.version
+        expected = self.__dict__["version"]
         if expected is None:
             raise IncompleteInstanceError(
                 f"{type(self).__name__} holds no version: a guarded save needs "
@@ -293,12 +300,12 @@ class VersionMixin(Model):
                 f"with the relevant update_field provided"
             )
         for name in names:
-            if not hasattr(self, self._meta.pk_attr):
+            if self._meta.pk_attr not in self.__dict__:
                 raise IncompleteInstanceError(
                     f"{type(self).__name__} is a partial model without primary "
                     f"key fetchd. Partial update not available"
                 )
-            if not hasattr(self, name):
+            if name not in self.__dict__:
                 raise IncompleteInstanceError(
                     f"{type(self).__name__} is a partial model, field {name!r} is "
                     f"not available"
@@ -317,8 +324,11 @@ class VersionMixin(Model):
         """
         values: dict[str, object] = {}
         for name, field_obj in self._meta.fields_map.items():
-            if getattr(field_obj, "auto_now", False) and hasattr(self, name):
-                values[name] = getattr(self, name)
+            # Instance dict, not hasattr: a plain mixin's Field object stays a
+            # class attribute (``VersionMixin.version``, ``TimestampMixin.updated_at``),
+            # so hasattr is true on a partial instance that never loaded it.
+            if getattr(field_obj, "auto_now", False) and name in self.__dict__:
+                values[name] = self.__dict__[name]
         return values
 
     def _restore_auto_now(self, values: dict[str, object]) -> None:

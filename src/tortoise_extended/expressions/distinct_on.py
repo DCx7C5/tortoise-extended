@@ -56,7 +56,8 @@ asyncpg-shaped ``execute_query_dict``. Any other connection is refused with
 
 Soft-delete note: the ``deleted_at IS NULL`` filter selects on the **column**,
 not on a field name. A model declares the column either as a field named
-``deleted_at`` (the usual ``BaseSoftDeleteModel`` shape) or as another field
+``deleted_at`` (the usual
+:class:`~tortoise_extended.models.soft_delete.SoftDeleteModel` shape) or as another field
 projected onto it (``removed_at = fields.DatetimeField(source_field="deleted_at")``);
 both get the filter unless ``include_deleted=True``.
 """
@@ -123,7 +124,7 @@ def _q_objects_without_soft_delete_default[M: Model](
     """Return ``target``'s q-objects minus the soft-delete default condition.
 
     ``SoftDeleteQuerySet.__init__`` injects ``Q(deleted_at__isnull=True)`` at
-    ``_sd_index``, so ``Model.all()`` on a ``BaseSoftDeleteModel`` is never an
+    ``_sd_index``, so ``Model.all()`` on a ``SoftDeleteModel`` is never an
     empty-q-objects queryset. ``distinct_on`` re-applies that exact condition
     itself (unless ``include_deleted=True``), so the injected entry is not
     caller state and is dropped here. Everything else survives: a caller
@@ -170,7 +171,7 @@ def _target_model[M: Model](target: type[M] | QuerySet[M]) -> type[M]:
     ``ValueError`` for bad arguments even before a connection exists.
 
     :param target: A model class, or an unfiltered queryset (``Model.all()``,
-        optionally ``.using_db(...)``). On a ``BaseSoftDeleteModel`` the
+        optionally ``.using_db(...)``). On a ``SoftDeleteModel`` the
         ``deleted_at IS NULL`` condition that ``SoftDeleteQuerySet`` injects
         into every default queryset is accepted, because the helper re-applies
         that same condition itself unless ``include_deleted=True``.
@@ -434,7 +435,7 @@ async def distinct_on[M: Model](
 
     :param target: Model class, or a queryset carrying nothing but its model
         and connection (``Model.all()``, optionally ``.using_db(...)``; on a
-        ``BaseSoftDeleteModel`` the injected ``deleted_at IS NULL`` filter is
+        ``SoftDeleteModel`` the injected ``deleted_at IS NULL`` filter is
         accepted because the helper re-applies it). Any other state raises
         ``ValueError``; an instance or a ``Model.get(...)`` result raises
         ``TypeError``.

@@ -1,33 +1,43 @@
 # Model Bases
 
 Reusable abstract model primitives: a `BigInt` primary-key base, a timestamp
-mixin, soft delete, graph node/edge/hierarchy bases, model-level Redis
-caching, field-level Redis caching, and a TimescaleDB time-series base. All
-are opt-in — nothing is forced on a model that doesn't need it.
+mixin, bi-temporal memory and provenance fields ([Memory](memory.md)), soft delete, graph
+node/edge/hierarchy bases, model-level Redis caching, field-level Redis
+caching, and a TimescaleDB time-series base. All are opt-in — nothing is
+forced on a model that doesn't need it.
 
 ## Imports
 
 ```python
-from tortoise_extended import (
-    BaseModel,
-    UnifiedIdModel,
-    TimestampMixin,
-    TimestampEndMixin,
-    VersionMixin,
-    BaseSoftDeleteModel,
-    SoftDeleteQuerySet,
-    BaseSoftDeleteNode,
-    SoftDeleteNodeQuerySet,
-    BaseNode,
-    BaseUnifiedNode,
-    BaseGraphNodeModel,
-    BaseGraphEdgeModel,
-    BaseHierarchyModel,
-    BaseCacheableModel,
+from tortoise_extended.models import (
+    CacheableModel,
     CachedFieldsMixin,
-    BaseSample,
-    BaseTimeSeriesModel,
-    BaseUserModel,
+    Edge,
+    ExtractionMetadata,
+    HierarchyModel,
+    Model,
+    Node,
+    NodeMixin,
+    NodeTree,
+    PolymorphicRefMixin,
+    ProvenanceMixin,
+    SampleMixin,
+    SampleModel,
+    SoftDeleteModel,
+    SoftDeleteNode,
+    SoftDeleteNodeQuerySet,
+    SoftDeleteQuerySet,
+    TemporalMemoryMixin,
+    TimeSeriesModel,
+    TimestampEndMixin,
+    TimestampMixin,
+    UnifiedIdModel,
+    UnifiedNode,
+    UserModel,
+    VersionMixin,
+    ref_label,
+    resolve_ref_model,
+    supersede,
 )
 ```
 
@@ -36,28 +46,44 @@ from tortoise_extended import (
 | Need | Use | Notes |
 |------|-----|-------|
 | No extra columns, Tortoise default | plain `tortoise.models.Model` | auto `IntField` pk |
-| 64-bit JOIN-fast primary key | `BaseModel` | internal-only tables |
-| `created_at` / `updated_at` columns | `TimestampMixin` | stackable with any base |
-| Optimistic locking (`version` column) | `VersionMixin` | guarded `save()`, see below |
-| Soft delete (`deleted_at`, auto-filtered) | `BaseSoftDeleteModel` | pairs with `SoftDeleteQuerySet` |
-| Soft-deleted graph nodes (whole subtree) | `BaseSoftDeleteNode` | `BaseSoftDeleteModel` + `NodeMixin`, see below |
+| 64-bit JOIN-fast primary key | `Model` | root abstract base (BigInt pk); every extended base inherits it |
+| `created_at` / `updated_at` columns | `TimestampMixin` | field-only; may follow the identity base |
+| Bi-temporal validity (`valid_from` / `valid_to` / `recorded_at`) | `TemporalMemoryMixin` | field-only; pair with `supersede()`, see [Memory](memory.md) |
+| Provenance (`source` / `confidence` / `extraction_metadata`) | `ProvenanceMixin` | field-only; nullable, partial-tolerant, typed by `ExtractionMetadata`, see [Memory](memory.md) |
+| Optimistic locking (`version` column) | `VersionMixin` | method-overriding — place first in the bases, see below |
+| Soft delete (`deleted_at`, auto-filtered) | `SoftDeleteModel` | pairs with `SoftDeleteQuerySet` |
+| Soft-deleted graph nodes (whole subtree) | `SoftDeleteNode` | `SoftDeleteModel` + `NodeMixin`, paired as `(SoftDeleteNode, Node)`, see below |
 | Cross-table / external refs | `UnifiedIdModel` | BigInt pk + UUID7 `uid`, see below |
-| Graph nodes / edges | `BaseNode` / `BaseGraphEdgeModel` | `BaseGraphNodeModel` is the deprecated alias, see [Graph](graph.md) |
-| BigInt-keyed graph nodes | `BaseUnifiedNode` | `NodeMixin` + UUID7 `uid`, integer `parent_id`, see below |
-| ltree trees | `BaseHierarchyModel` | see [Graph](graph.md) |
-| Redis row caching | `BaseCacheableModel` | see [Cache](cache.md) |
+| Polymorphic ref to one saved model | `PolymorphicRefMixin` | field-only mixin (`ref_type` + `ref_uid`) with `set_ref` / `get_ref`, see below |
+| Graph nodes / edges | `Node` / `Edge` | `Node` UUID7 pk, `Edge` UUID4 pk, see [Graph](graph.md) and endpoint rules below |
+| BigInt-keyed graph nodes | `UnifiedNode` | `NodeMixin` + UUID7 `uid`, integer `parent_id`, see below |
+| ltree trees | `HierarchyModel` | see [Graph](graph.md) |
+| Redis row caching | `CacheableModel` | see [Cache](cache.md) |
 | Field-level Redis cache (`CachedField` / `RedisPrimaryField`) | `CachedFieldsMixin` | mix in **outermost**, see below and [Caching](../guides/caching.md) |
-| Time-series tables | `BaseSample` | `BaseTimeSeriesModel` is the time-series subclass of `BaseSample`, see [Time-Series Models](time-series.md) |
-| Django-style email/password auth | `BaseUserModel` | argon2id, extends `BaseModel`; stack with `TimestampMixin` |
+| Time-series tables | `SampleModel` | `TimeSeriesModel` is the time-series subclass of `SampleModel`, see [Time-Series Models](time-series.md) |
+| Django-style email/password auth | `UserModel` | argon2id, extends `Model`; pair with `TimestampMixin` |
 
-> **Dependency note:** `BaseModel`, `TimestampMixin`, and `BaseSoftDeleteModel`
-> are independent of the graph/cache/timescale features — they extend plain
-> Tortoise `Model`. `BaseNode`, `BaseHierarchyModel`, and `BaseSample` declare
-> their own primary keys; do **not** combine them with `BaseModel` (two `id`
-> definitions = field collision).
+> **Root `Model` and base order.** The extended `Model` is the abstract root of
+> the hierarchy: `UserModel`, `SoftDeleteModel`, `CacheableModel`,
+> `HierarchyModel`, `UnifiedIdModel`, `SampleModel` and `TimeSeriesModel` all
+> inherit its `BigInt` `id`. `Node` overrides the primary key with `UUID7Field`;
+> `Edge` overrides it with `UUIDField(default=uuid4)`; `UnifiedNode`
+> (`UnifiedNode(NodeMixin, UnifiedIdModel)`) keeps `BigInt` `id` + UUID7 `uid`.
+> A plain `tortoise.models.Model` still gives Tortoise's default `IntField` pk.
 >
-> `UnifiedIdModel` (BigInt pk + UUID7 `uid` for cross-table references) is
-> shipped and exported from the top-level package.
+> **Never list root `Model` alongside a base that already inherits it** — e.g.
+> `(Model, SoftDeleteModel)` raises an MRO `TypeError`; write
+> `class X(SoftDeleteModel)`. All model primitives are imported from
+> `tortoise_extended.models`, never from the package root.
+>
+> **Plain mixins — order matters.** `NodeMixin`, `SampleMixin`,
+> `CachedFieldsMixin` and `VersionMixin` are plain classes (no `_meta`, no pk)
+> that override methods, so they go **first**, before the identity base:
+> `class X(NodeMixin, Model)`, `class X(VersionMixin, Model)`,
+> `class X(CachedFieldsMixin, CacheableModel)`. Field-only mixins
+> (`TimestampMixin`, `TimestampEndMixin`, `PolymorphicRefMixin`,
+> `TemporalMemoryMixin`, `ProvenanceMixin`) may follow the base:
+> `class X(Model, TimestampMixin)`.
 
 ---
 
@@ -103,17 +129,19 @@ does. Every instance is marked persisted after a successful `COPY`, so a later
 `instance.save()` updates the row instead of inserting a duplicate.
 
 Requires PostgreSQL (asyncpg backend). For stream tables the same method is also
-available on `SampleMixin` / `BaseSample`, which delegates to this
+available on `SampleMixin` / `SampleModel`, which delegates to this
 implementation — see [Time-Series Models](time-series.md#ingestion--copy).
 
-## BaseModel
+## Model
 
-Abstract base declaring `id = BigIntField(primary_key=True)`.
+Root abstract base declaring `id = BigIntField(primary_key=True)`; every model
+base in `tortoise_extended.models` inherits from it.
 
 Tortoise auto-creates `id = IntField(primary_key=True)` when a model declares
-no primary key; `BaseModel` exists for models that want a 64-bit key instead
+no primary key; `Model` exists for models that want a 64-bit key instead
 (JOIN-fast ints, large tables). Deliberately minimal — use
-`UnifiedIdModel` when a cross-table/external `uid` is needed too.
+`UnifiedIdModel` when a cross-table/external `uid` is needed too, or `Node` /
+`Edge` for their UUID primary keys.
 
 ### Fields
 
@@ -125,10 +153,10 @@ no primary key; `BaseModel` exists for models that want a 64-bit key instead
 
 ```python
 from tortoise import fields
-from tortoise_extended.models.base import BaseModel
+from tortoise_extended.models import Model
 
 
-class Account(BaseModel):
+class Account(Model):
     name = fields.CharField(max_length=64)
 
     class Meta:
@@ -139,7 +167,7 @@ class Account(BaseModel):
 
 ## UnifiedIdModel
 
-Abstract base extending `BaseModel` with a time-ordered UUID7 `uid` column.
+Abstract base extending `Model` with a time-ordered UUID7 `uid` column.
 The BigInt `id` stays the internal FK target; `uid` is the globally unique
 reference used when a key must point at "any table" (graph edges, polymorphic
 refs, cache keys, public API identifiers) without shared-sequence coordination.
@@ -155,7 +183,7 @@ refs, cache keys, public API identifiers) without shared-sequence coordination.
 
 ```python
 from tortoise import fields
-from tortoise_extended import UnifiedIdModel
+from tortoise_extended.models import UnifiedIdModel
 
 
 class Document(UnifiedIdModel):
@@ -172,6 +200,90 @@ doc.uid  # UUID7 (cross-table reference)
 
 > `uid` is opt-in: forcing it on every model adds a unique-index write per
 > insert and introduces two-ID confusion on internal-only tables.
+
+---
+
+## PolymorphicRefMixin — polymorphic references to saved models
+
+Plain, **field-only** mixin for a row that points at one saved model instance
+across tables without a per-target FK table: `class Mention(Model,
+PolymorphicRefMixin)`. It adds no methods overriding `save` / `delete`, so it
+may follow the identity base (like `TimestampMixin`).
+
+### Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `ref_type` | `CharField(max_length=64, null=True)` (`TEXT`-backed) | Target label `"{app}.{ModelName}"` |
+| `ref_uid` | `UUIDField(null=True, db_index=True)` | Target UUID identifier (declared `uid` when the target model has one, otherwise its UUID pk) |
+
+### Methods and helpers
+
+| Name | Description |
+|------|-------------|
+| `set_ref(target)` | Set both columns from `target`'s label and identifier (`uid` when the resolved model declares one, else UUID pk); `target=None` clears both columns. Raises `PolymorphicRefError` for a non-UUID pk, an unpersisted target (`_saved_in_db` is not `True` — incl. auto-UUID7 `Node` / `UnifiedNode` instances never saved), or a `None` identifier. The caller still calls `save()` to persist the columns. |
+| `await get_ref()` | Return `None` when either column is `NULL`; otherwise resolve the model from `ref_type` and fetch by `uid` when it declares one (else by `pk`); a missing row returns `None`. |
+| `ref_label(model)` | `f"{model._meta.app}.{model.__name__}"`; raises `PolymorphicRefError` when `_meta.app` is unset or empty. |
+| `resolve_ref_model(ref_type)` | Split one `"app.Model"` pair (both parts non-empty); guard `Tortoise.apps is None` and look up `Tortoise.apps[app][Model]`. Malformed, uninitialized, unknown app or unknown model raises `PolymorphicRefError`. |
+
+`models/polymorphic.py` imports no graph model module (no cycles).
+
+```python
+from tortoise import fields
+from tortoise_extended.models import Model, Node, PolymorphicRefMixin
+
+
+class Note(Model, PolymorphicRefMixin):
+    body = fields.TextField()
+
+    class Meta:
+        table = "notes"
+
+
+target = await Node.create(name="anchor")
+note = Note(body="see anchor")
+note.set_ref(target)     # ref_type="app.Node", ref_uid=target.pk
+await note.save()
+assert await note.get_ref() is not None
+```
+
+### Linking graph nodes and storage — both patterns
+
+| Pattern | Shape | When |
+|---------|-------|------|
+| Node wrapper + FK | One node row per referencable entity, and ordinary FK columns (or an `Edge`) on the referring rows | The referencing table is relational, and you want FK integrity and joins |
+| Polymorphic refs on nodes | `ref_type` / `ref_uid` columns via `PolymorphicRefMixin` on the referencing row, pointing at a saved `Node` (UUID7 pk), a `UnifiedNode.uid`, or a `UnifiedIdModel.uid` | One row must point at one of several model types without a per-target table |
+
+---
+
+## Graph endpoint rules and orphan cleanup
+
+`Edge`'s default `source_id` / `target_id` columns are `UUIDField`s and store
+a UUID identifier (a `Node` UUID7 pk, a `SoftDeleteNode` subclass stacked with
+`Node`, or a `UnifiedIdModel` / `UnifiedNode` `uid`). There is no foreign key
+and no `ON DELETE` cascade: deleting a node leaves its edges in place (the
+documented orphan policy). Clean them up explicitly with
+`Edge.for_node(node_id, ...)` (a QuerySet) or `await Edge.delete_for_node(...)`
+and `await node.delete_edges(...)` — see [Graph](graph.md#edge).
+
+**Endpoint resolution rule (scoped to UUID-endpoint edge models):**
+
+- Only when **both** configured endpoint fields (`source_id` / `target_id` by
+  default) derive from `tortoise.fields.UUIDField` does the node helper
+  validate UUID identifiers: it selects `"uid"` when the node model declares a
+  `uid` field, otherwise the primary key, and requires the value to be a
+  `UUID` (`GraphError` naming the model otherwise).
+- Mixed-endpoint models (one UUID, one non-UUID) and integer-keyed duck-typed
+  edge models (e.g. `HybridEdge` with `BigInt` endpoints) keep the
+  pk-type-agnostic contract: endpoints are the node's `pk` unchanged.
+- The node must be persisted (`_saved_in_db is True`), else `GraphError`
+  (`unpersisted`): an unsaved `Node` already has a non-`None` UUID7 pk.
+- **Asymmetry:** `NodeMixin` edge sugar (`connect` / `disconnect` /
+  `neighbours` / `delete_edges`) **auto-selects** `uid` when the node model
+  declares one, while `GraphTraversal`, pathfinding, `GraphVectorSearch` and
+  `Graph` join on the primary key by default and require an explicit
+  `node_key="uid"` (e.g. on a `UnifiedNode` model). Bare `SoftDeleteNode` has
+  a `BigInt` pk — stack `(SoftDeleteNode, Node)` for UUID7 identity.
 
 ---
 
@@ -192,20 +304,46 @@ canonical one. Stackable with any abstract base.
 
 ```python
 from tortoise import fields
-from tortoise_extended.models.base import BaseModel
-from tortoise_extended.models.mixins import TimestampMixin
+from tortoise_extended.models import Model, TimestampMixin
 
 
-class Account(BaseModel, TimestampMixin):
+class Account(Model, TimestampMixin):
     name = fields.CharField(max_length=64)
 
     class Meta:
         table = "accounts"
 ```
 
-> **Mixin-last convention:** the real model base (``BaseModel``,
-> ``BaseSoftDeleteModel``, …) goes **first**, mixins (``TimestampMixin``,
-> ``TimestampEndMixin``) go **last**.
+> **Base order:** method-overriding mixins (`NodeMixin`, `SampleMixin`,
+> `CachedFieldsMixin`, `VersionMixin`) go **first**, then the identity base;
+> field-only mixins (`TimestampMixin`, `TimestampEndMixin`,
+> `PolymorphicRefMixin`, `TemporalMemoryMixin`, `ProvenanceMixin`) may go
+> **after** the base —
+> `class Account(Model, TimestampMixin)` is correct. Never list root `Model`
+> alongside a base that already inherits it.
+
+---
+
+## TemporalMemoryMixin — bi-temporal validity
+
+Field-only mixin adding timezone-aware `valid_from`, `valid_to` and
+`recorded_at` columns plus the `supersede()` retirement helper (stamps
+`valid_to`/`recorded_at` with `update_fields`, never hard DELETE, composes
+with soft delete). Because it is field-only it follows the identity base:
+`class Fact(Model, TemporalMemoryMixin)`. Full API and behaviour —
+[Memory Primitives](memory.md).
+
+---
+
+## ProvenanceMixin — fact provenance
+
+Field-only mixin adding nullable `source` (`CharField(255)`), `confidence`
+(`FloatField`, `0.0`–`1.0` caller contract, no database check constraint) and
+`extraction_metadata` (`JSONField`, default `{}`, shape typed by
+`ExtractionMetadata`) columns. All three columns are partial-tolerant — each
+accepts `NULL`. Because it is field-only it follows the identity base:
+`class Fact(Model, ProvenanceMixin)`. Full API and behaviour —
+[Memory Primitives](memory.md#provenancemixin).
 
 ---
 
@@ -215,9 +353,9 @@ class Account(BaseModel, TimestampMixin):
 `save()` that refuses to overwrite a newer row:
 
 ```python
-from tortoise_extended import BaseModel, TimestampMixin, VersionMixin
+from tortoise_extended.models import Model, TimestampMixin, VersionMixin
 
-class Document(BaseModel, VersionMixin, TimestampMixin):
+class Document(VersionMixin, Model, TimestampMixin):
     title = fields.CharField(max_length=200)
 
     class Meta:
@@ -309,10 +447,10 @@ bypass paths are in the [Caching guide](../guides/caching.md). This section
 covers only what the mixin adds to the model.
 
 **Order matters — mix it in outermost.** `CachedFieldsMixin` must come first in
-the bases, before `VersionMixin` and before `BaseCacheableModel`:
+the bases, before `VersionMixin` and before `CacheableModel`:
 
 ```python
-class Doc(CachedFieldsMixin, VersionMixin, BaseModel):
+class Doc(CachedFieldsMixin, VersionMixin, Model):
     ...
 ```
 
@@ -341,9 +479,9 @@ core load path and needs its own decision.
 
 ---
 
-## BaseUserModel
+## UserModel
 
-Django-style email/password auth base. Extends `BaseModel` (BigInt pk);
+Django-style email/password auth base. Extends `Model` (BigInt pk);
 email is the login identifier (normalized to lowercase), admins are
 distinguished by `is_staff` / `is_superuser` flags on the same table
 (single-table Django pattern) rather than a separate admin model. Django's
@@ -376,10 +514,10 @@ blocked.
 ### Usage
 
 ```python
-from tortoise_extended import BaseUserModel
+from tortoise_extended.models import UserModel
 
 
-class User(BaseUserModel):
+class User(UserModel):
     class Meta:
         table = "users"
 
@@ -402,7 +540,7 @@ await user.save()
 
 ---
 
-## BaseSoftDeleteModel + SoftDeleteQuerySet
+## SoftDeleteModel + SoftDeleteQuerySet
 
 Soft-delete base (`deleted_at` column) paired with a queryset that
 auto-filters `deleted_at IS NULL`. Every `all()` / `filter()` / `get()` /
@@ -434,11 +572,10 @@ excludes soft-deleted rows; opt out per-query with `.with_deleted()` /
 
 ```python
 from tortoise import fields
-from tortoise_extended.models.base import BaseModel
-from tortoise_extended.models.soft_delete import BaseSoftDeleteModel
+from tortoise_extended.models import SoftDeleteModel
 
 
-class Account(BaseModel, BaseSoftDeleteModel):
+class Account(SoftDeleteModel):
     name = fields.CharField(max_length=64)
 
     class Meta:
@@ -465,21 +602,28 @@ await Account.with_deleted().hard_delete()  # physical delete
 - `SoftDeleteQuerySet.restore()` operates on the soft-deleted rows it
   matches; `hard_delete()` physically removes them.
 - Tortoise does **not** inherit `Meta.indexes` from abstract bases — redeclare
-  indexes on every concrete subclass. `NodeMixin`, `BaseGraphEdgeModel`, and
-  `BaseHierarchyModel` enforce this at class-creation time
+  indexes on every concrete subclass. `NodeMixin`, `Edge`, and
+  `HierarchyModel` enforce this at class-creation time
   (`NotImplementedError`); opt out deliberately with `indexes = ()`.
 
 ---
 
-## BaseSoftDeleteNode + SoftDeleteNodeQuerySet
+## SoftDeleteNode + SoftDeleteNodeQuerySet
 
-Subtree-aware soft delete: `BaseSoftDeleteModel` (the `deleted_at` column and
+Subtree-aware soft delete: `SoftDeleteModel` (the `deleted_at` column and
 the live-only manager surface) layered over `NodeMixin` (adjacency list,
-`child_count`, traversal helpers). Declare an identity base in front of it —
-`class Category(BaseSoftDeleteNode, BaseNode)` — and redeclare `Meta.indexes`.
+`child_count`, traversal helpers). Pair it with `Node` for UUID7 identity —
+`class Category(SoftDeleteNode, Node)` (the later `Node` base overrides the
+BigInt pk with UUID7) — and redeclare `Meta.indexes`.
 
-A plain `class X(BaseSoftDeleteModel, NodeMixin)` would bypass
-`NodeMixin.delete()` (the MRO reaches `BaseSoftDeleteModel.delete()`, which
+> **Bare `SoftDeleteNode` is BigInt-keyed.** `SoftDeleteNode` itself derives
+> its pk from `SoftDeleteModel` (root `Model`, `BigIntField`), so it is **not**
+> a UUID endpoint for default `Edge` columns. Stack `(SoftDeleteNode, Node)`
+> for a UUID7-keyed soft-deleting tree; bare `SoftDeleteNode` works with
+> integer-keyed edge models (the pk-agnostic path).
+
+A plain `class X(NodeMixin, SoftDeleteModel)` would bypass
+`NodeMixin.delete()` (the MRO reaches `SoftDeleteModel.delete()`, which
 only stamps `deleted_at`), so neither the parent `child_count` nor the
 children themselves would be handled. This base replaces both halves.
 
@@ -487,8 +631,8 @@ children themselves would be handled. This base replaces both halves.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `deleted_at` | `DatetimeField(null=True, default=None, db_index=True)` | `NULL` = live row (from `BaseSoftDeleteModel`) |
-| `parent_id` | inherited from the identity base (`BaseNode` UUID, `BaseUnifiedNode` BigInt), or declared by the concrete class over a bare identity base | Adjacency-list parent key |
+| `deleted_at` | `DatetimeField(null=True, default=None, db_index=True)` | `NULL` = live row (from `SoftDeleteModel`) |
+| `parent_id` | inherited from the identity base (`Node` UUID, `UnifiedNode` BigInt), or declared by the concrete class over a bare identity base | Adjacency-list parent key |
 | `depth` / `is_root` / `child_count` / `namespace` / `metadata_json` | — | from `NodeMixin` |
 
 ### Methods
@@ -530,10 +674,10 @@ is restored.
 ### Usage
 
 ```python
-from tortoise_extended import BaseNode, BaseSoftDeleteNode
+from tortoise_extended.models import Node, SoftDeleteNode
 
 
-class Category(BaseSoftDeleteNode, BaseNode):
+class Category(SoftDeleteNode, Node):
     class Meta:
         table = "categories"
         indexes = (("namespace", "depth"),)
@@ -555,7 +699,7 @@ await Category.only_deleted().filter(name="Electronics").restore()
 
 ## NodeMixin traversal helpers
 
-`NodeMixin` (and every `BaseNode` subclass) carries write/ancestry helpers on
+`NodeMixin` (and every `Node` subclass) carries write/ancestry helpers on
 top of the adjacency-list fields. The field tables and the query helpers
 (`children()`, `descendants()`, `subtree()`, `path_to_root()`, ...) are in
 [Graph](graph.md); this section covers the helpers added on top of them.
@@ -570,6 +714,7 @@ top of the adjacency-list fields. The field tables and the query helpers
 | `move_to(new_parent)` | `None` | Reparent this node and its subtree under `new_parent` (or detach to root with `None`) |
 | `connect(other, *, edge_type?, weight?, **attrs)` | `Model` | Create an edge to `other` through the configured `edge_model` |
 | `disconnect(other, *, edge_type?)` | `int` | Delete edges to `other`; returns the count |
+| `delete_edges(edge_model=None, *, edge_type?, using_db=None)` | `int` | Delete every edge referencing this node (orphan cleanup); returns the count |
 | `neighbours(*, edge_type?, direction="both", namespace?)` | `list[Self]` | Peer nodes reached through `edge_model` |
 | `validate_node()` | `list[str]` | Check this node's own invariants; empty list when valid |
 | `rebuild_derived(*, namespace?)` | `int` | Recompute `depth`/`is_root`/`child_count` from `parent_id`; returns rows changed |
@@ -692,6 +837,20 @@ deduplicates peers. Cross-namespace links and self-links raise `GraphError`
 (a self-link is allowed only when the edge model declares
 `allow_self_loops = True`). Full details: [graph](graph.md).
 
+**Endpoint rule:** when both configured edge endpoint fields derive from
+`UUIDField`, the endpoint identifier is `uid` when the node model declares one
+(else the UUID pk), the value must be a `UUID` (else `GraphError`), and the
+node must be persisted (`_saved_in_db is True`). Integer-keyed and
+mixed-endpoint edge models keep `pk` unchanged. `delete_edges()` removes every
+edge whose `source_id` or `target_id` equals this node's endpoint value (plus
+`namespace` when the edge model declares it, and `edge_type` when passed) —
+the explicit counterpart to the no-cascade orphan policy. See
+[Graph endpoint rules](#graph-endpoint-rules-and-orphan-cleanup) and
+[Graph cleanup helpers](graph.md#edge) for `Edge.for_node` / `delete_for_node`.
+Note the asymmetry: this edge sugar auto-selects `uid`, while traversal,
+pathfinding, `Graph` and `GraphVectorSearch` require an explicit
+`node_key="uid"`.
+
 ### validate_node
 
 `validate_node()` audits **one** node against its persisted row and returns a
@@ -699,7 +858,7 @@ list of human-readable errors (empty when valid): `is_root` vs `parent_id`,
 `depth` vs the parent's depth + 1, `child_count` vs the live child count, a
 missing parent (or one in another namespace), and a cycle in the parent
 chain. It is the adjacency-list counterpart of
-`BaseHierarchyModel.validate_hierarchy()`.
+`HierarchyModel.validate_hierarchy()`.
 
 ```python
 assert await laptops.validate_node() == []
@@ -742,7 +901,8 @@ assert (await macbook.root()).pk == electronics.pk
 
 ### NodeTree
 
-`NodeTree` is a `msgspec.Struct` pairing a hydrated node with its nested
+`NodeTree` is a plain generic slotted class (`__slots__ = ("node", "children")`,
+not a `msgspec.Struct`) pairing a hydrated node with its nested
 children (`node`, `children` — empty list for a leaf). `NodeMixin.to_tree(nodes)`
 (the classmethod is inherited by every node model) builds a whole forest in one
 O(n) pass keyed by `parent_id` — no per-node query and no recursion.
@@ -753,7 +913,7 @@ becomes a root of the returned forest: promotion is the normal case for a
 cycle leaves nodes unreachable from every root and raises `GraphError`.
 
 ```python
-from tortoise_extended import NodeTree
+from tortoise_extended.models import NodeTree
 
 forest = Category.to_tree(await electronics.descendants().all())
 
@@ -768,7 +928,7 @@ def walk(tree: NodeTree[Category], level: int = 0) -> None:
 
 ## SampleMixin
 
-Pk-free mixin behind `BaseSample` for TimescaleDB stream tables. The full
+Pk-free mixin behind `SampleModel` for TimescaleDB stream tables. The full
 surface — hypertable DDL (`setup()`), COPY ingestion (`bulk_insert()`) and the
 query helpers (`latest_per_stream()`, `time_series()`, `in_range()`) — lives in
 [Time-Series Models](time-series.md); the four ergonomic classmethods below cover
@@ -790,10 +950,10 @@ from datetime import UTC, datetime
 
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise import fields
-from tortoise_extended import BaseSample
+from tortoise_extended.models import SampleModel
 
 
-class Event(BaseSample):
+class Event(SampleModel):
     created_at = fields.DatetimeField(use_tz=True)
     stream_id = fields.IntField()
     value = fields.FloatField()
@@ -814,7 +974,7 @@ buckets = await Event.downsample(
 
 `record()` takes its time value from `at=` (or an explicit `created_at=`
 field). With `at=None` it only falls back to the time column's Python-level
-`default`: `BaseSample` declares no time column, so a subclass whose time
+`default`: `SampleModel` declares no time column, so a subclass whose time
 column has no default raises `TimescaleError` instead of inserting a row
 without a timestamp. A mapped shorthand that collides with an explicit field
 (`record(stream=1, stream_id=2)`) also raises `TimescaleError`.
@@ -876,13 +1036,13 @@ series data.
 
 ---
 
-## BaseUnifiedNode
+## UnifiedNode
 
 The BigInt-keyed graph node: `NodeMixin`'s adjacency-list fields and traversal
 helpers over `UnifiedIdModel`'s BigInt `id` + UUID7 `uid`. `parent_id` is a
 `BigIntField`, so tree links and JOINs stay integer-cheap; the cost is a `uid`
 unique-index write per insert and two identities per row (`id` for internal FK
-targets, `uid` for cross-table / external references). Use `BaseNode` when
+targets, `uid` for cross-table / external references). Use `Node` when
 UUID7 keys are enough; use this base when integer adjacency is the priority.
 
 ### Fields
@@ -900,10 +1060,10 @@ Plus the `NodeMixin` fields (`depth`, `is_root`, `child_count`, `namespace`,
 ### Usage
 
 ```python
-from tortoise_extended import BaseUnifiedNode
+from tortoise_extended.models import UnifiedNode
 
 
-class Category(BaseUnifiedNode):
+class Category(UnifiedNode):
     class Meta:
         table = "categories"
         indexes = (("namespace", "depth"),)  # must be redeclared
@@ -921,3 +1081,10 @@ forest = Category.to_tree(await root.descendants().all())
 > propagate `Meta.indexes` from abstract bases, and `NodeMixin`'s
 > `__init_subclass__` raises at class-creation time when it is missing.
 > `parent_id` itself is declared on the base, so subclasses never repeat it.
+
+> **UUID join key:** with default UUID-keyed `Edge` columns, the node helper
+> (`connect` / `disconnect` / `neighbours` / `delete_edges`) auto-selects `uid`
+> because `UnifiedNode` declares one, while `GraphTraversal`, pathfinding,
+> `GraphVectorSearch` and `Graph` default to the node primary key (`id`, here
+> `BigInt`) and require an explicit `node_key="uid"` (the UUID-field guard
+> rejects a concrete non-UUID default on UUID-endpoint edge models).

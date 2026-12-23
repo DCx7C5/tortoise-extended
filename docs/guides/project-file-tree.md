@@ -1,11 +1,11 @@
 # Project ↔ File Tree Wiring
 
 How to connect a `ProjectModel` entity to its `ProjectFileTree` using the
-ltree-based `BaseHierarchyModel` base class.
+ltree-based `HierarchyModel` base class.
 
-> **Why not `BaseNode`?** A file tree is a *tree* — it never forks and
-> rejoins. `BaseHierarchyModel` gives you materialized ltree paths backed by a
-> GiST index and `validate_hierarchy()`. Use `BaseNode`/`BaseGraphEdgeModel` only when files
+> **Why not `Node`?** A file tree is a *tree* — it never forks and
+> rejoins. `HierarchyModel` gives you materialized ltree paths backed by a
+> GiST index and `validate_hierarchy()`. Use `Node`/`Edge` only when files
 > must participate in arbitrary, cyclic, or cross-project links.
 
 ## Models
@@ -13,8 +13,8 @@ ltree-based `BaseHierarchyModel` base class.
 ```python
 import tortoise_extended  # noqa: F401 — patches must apply first
 from tortoise import fields, models
-from tortoise_extended.models.hierarchy_model import BaseHierarchyModel
-from tortoise_extended.indexes.ltree_index import GiSTIndex
+from tortoise_extended import GiSTIndex
+from tortoise_extended.models import HierarchyModel
 
 
 class ProjectModel(models.Model):
@@ -25,7 +25,7 @@ class ProjectModel(models.Model):
         table = "projects"
 
 
-class ProjectFileTree(BaseHierarchyModel):
+class ProjectFileTree(HierarchyModel):
     """One ltree tree per project."""
 
     project = fields.ForeignKeyField(
@@ -47,7 +47,7 @@ class ProjectFileTree(BaseHierarchyModel):
         )
 ```
 
-The `namespace` column (inherited from `BaseHierarchyModel`) mirrors
+The `namespace` column (inherited from `HierarchyModel`) mirrors
 `project.id` so every tree query stays partition-safe **without a join** —
 all inherited helpers (`get_ancestors`, `get_descendants`, `get_root`)
 filter on it automatically.

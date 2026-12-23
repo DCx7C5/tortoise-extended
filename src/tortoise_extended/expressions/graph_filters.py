@@ -12,7 +12,7 @@ operators are not all defined on every pgvector type (measured against the
 - ``BitVectorField``: ``<~>`` (Hamming) and ``<%>`` (Jaccard) — ``bit`` only
 """
 
-from typing import TYPE_CHECKING, TypeAlias, cast
+from typing import TYPE_CHECKING, cast
 
 from asyncpg.types import BitString
 from pypika_tortoise.enums import Comparator
@@ -29,14 +29,12 @@ from tortoise_extended.fields.sparse_vector import format_sparsevec
 if TYPE_CHECKING:
     from tortoise.models import Model
 
-_VectorValue: TypeAlias = (
-    list[float] | tuple[float, ...] | str | dict[int, float] | BitString
-)
+type _VectorValue = list[float] | tuple[float, ...] | str | dict[int, float] | BitString
 """A query vector: a dense float sequence, a pgvector literal string, a
 1-based ``dict[int, float]`` sparse vector (encoded by the filter encoder), or
 an asyncpg ``BitString`` (the encoded form of a ``bit`` query vector)."""
 
-_VectorFilterValue: TypeAlias = (
+type _VectorFilterValue = (
     _VectorValue | list[_VectorValue | float] | tuple[_VectorValue | float, ...]
 )
 """A similarity-filter value: plain vector or ``[vector, threshold]`` compound."""

@@ -106,7 +106,7 @@ def _require_loaded(instance: Model, name: str) -> None:
     :param name: The attribute name.
     :raises ValueError: If *name* is not loaded on *instance*.
     """
-    if not hasattr(instance, name):
+    if name not in instance.__dict__:
         msg = (
             f"{type(instance).__name__}.{name} is not loaded on this instance "
             "(partial/deferred load); call refresh_from_db() or load the field"
@@ -274,7 +274,7 @@ async def prefetch_cached(
     for instance in instances:
         if instance.pk is None:
             continue
-        if not hasattr(instance, name):
+        if name not in instance.__dict__:
             continue
         eligible.append(instance)
         keys.append(field.cached_key(instance))

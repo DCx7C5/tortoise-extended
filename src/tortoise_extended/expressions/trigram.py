@@ -44,15 +44,13 @@ distance operators (``<->`` …) with ``<=`` thresholds, use the QuerySet filter
 in :mod:`tortoise_extended.expressions.trigram_filters`.
 """
 
-from typing import TypeAlias
-
 from pypika_tortoise.terms import Term, ValueWrapper
 from pypika_tortoise.terms import Function as PypikaFunction
 from tortoise.expressions import CombinedExpression, Expression, F, Function
 
 # A value argument to a pg_trgm function: a field name, an ``F()`` reference,
 # a combined/plain expression, or a raw pypika term.
-TrigramArg: TypeAlias = str | F | CombinedExpression | Function | Term
+type TrigramArg = str | F | CombinedExpression | Function | Term
 
 
 def _pattern_term(pattern: TrigramArg) -> Term | Expression:

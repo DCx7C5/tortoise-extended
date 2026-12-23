@@ -71,7 +71,7 @@ class LifecycleProbe(Model):
 STREAM_TABLE = "test_lifecycle_stream"
 
 
-class LifecycleStream(SampleMixin):
+class LifecycleStream(SampleMixin, Model):
     """Stream table whose schema only ``generate_schemas`` can create.
 
     ``created_at`` is the primary key and the space dimension is disabled:

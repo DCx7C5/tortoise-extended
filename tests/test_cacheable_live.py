@@ -1,8 +1,8 @@
-"""Live-Redis coverage of ``BaseCacheableModel`` model-level caching.
+"""Live-Redis coverage of ``CacheableModel`` model-level caching.
 
 The fake-backend tests in ``test_cacheable_model.py`` exercise the same
 code paths through ``MockRedisBackend``. This module instead wires
-``BaseCacheableModel`` to the **real** ``RedisCache`` backend (by leaving
+``CacheableModel`` to the **real** ``RedisCache`` backend (by leaving
 ``_cache_backend = None`` so ``_get_backend()`` routes through
 ``RedisCache.get_backend()``), giving end-to-end coverage of the
 model-level lifecycle with a live Redis connection:
@@ -30,7 +30,7 @@ from tortoise import Tortoise, fields
 from tortoise_extended.cache.base import CacheBackend
 from tortoise_extended.cache.redis import RedisCache
 from tortoise_extended.fields import CharField
-from tortoise_extended.models.cacheable_model import BaseCacheableModel
+from tortoise_extended.models.cacheable_model import CacheableModel
 from tests._pg_env import database_url, pg_skip_reason
 from tests._redis_env import redis_skip_reason, redis_url
 
@@ -59,7 +59,7 @@ DB_URL = database_url()
 # ---------------------------------------------------------------------------
 
 
-class LiveCacheRecord(BaseCacheableModel):
+class LiveCacheRecord(CacheableModel):
     """Cacheable model routed through the real Redis backend."""
 
     _cache_ttl = 300
@@ -117,7 +117,7 @@ async def _live_redis_backend() -> AsyncGenerator[None, None]:
 
 
 class TestLiveCacheableModel:
-    """``BaseCacheableModel`` save/get_cached/filter_cached/refresh/delete
+    """``CacheableModel`` save/get_cached/filter_cached/refresh/delete
     against a live Redis connection."""
 
     @staticmethod
@@ -128,7 +128,7 @@ class TestLiveCacheableModel:
 
     @staticmethod
     def _backend() -> CacheBackend:
-        """The exact live Redis backend BaseCacheableModel uses."""
+        """The exact live Redis backend CacheableModel uses."""
         return LiveCacheRecord._get_backend()
 
     @staticmethod

@@ -74,7 +74,7 @@ class TestUnifiedIdModel:
     """UnifiedIdModel: BigInt pk + UUID7 uid for cross-table references."""
 
     async def test_inherits_bigint_pk(self) -> None:
-        """``id`` is inherited from BaseModel as a BigIntField primary key."""
+        """``id`` is inherited from Model as a BigIntField primary key."""
         pk_field = UnifiedThing._meta.fields_map["id"]
         assert isinstance(pk_field, tf.BigIntField)
         assert pk_field.pk

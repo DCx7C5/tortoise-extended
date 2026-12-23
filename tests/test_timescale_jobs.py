@@ -22,6 +22,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from datetime import datetime
+from typing import cast
 
 import pytest
 from tortoise import Tortoise, connections, fields
@@ -401,6 +402,38 @@ class TestJobsManager:
         assert job is not None
         assert job.config is None
 
+    async def test_list_jobs_rejects_non_object_config(self) -> None:
+        """A job whose ``config`` JSON is not an object raises ``TimescaleError``."""
+        job_id = await _add_job()
+        await _exec("SELECT alter_job($1, config => $2::jsonb)", [job_id, "[1, 2]"])
+        with pytest.raises(
+            TimescaleError, match=f"Job {job_id}: config JSON must be an object"
+        ):
+            await JobsManager.list_jobs(proc_name=PROC)
+
+    async def test_list_jobs_rejects_nested_config(self) -> None:
+        """A ``config`` containing nested objects raises ``TimescaleError``."""
+        job_id = await _add_job()
+        await _exec(
+            "SELECT alter_job($1, config => $2::jsonb)",
+            [job_id, '{"nested": {"k": 1}}'],
+        )
+        with pytest.raises(
+            TimescaleError,
+            match=f"Job {job_id}: config value for 'nested' must be a JSON scalar",
+        ):
+            await JobsManager.list_jobs(proc_name=PROC)
+
+    async def test_add_job_rejects_nested_config(self) -> None:
+        """A nested ``config`` mapping is rejected at the write boundary."""
+        with pytest.raises(TimescaleError, match="must be a JSON scalar"):
+            await JobsManager.add_job(
+                PROC,
+                schedule_interval="1 day",
+                config={"nested": cast(str | int | float | bool | None, {"k": 1})},
+                initial_start=FAR_FUTURE,
+            )
+
     async def test_list_jobs_filters_by_proc_name(self) -> None:
         """The ``proc_name`` filter narrows the catalog to the named procedure."""
         await _add_job()
@@ -761,6 +794,15 @@ class TestChunkOperations:
             assert "hypercube" in str(excinfo.value).lower()
         finally:
             await _exec(f"DROP TABLE IF EXISTS {ATTACH_TABLE} CASCADE")
+
+    async def test_attach_chunk_wraps_unserializable_slices(self) -> None:
+        """Non-JSON-serializable slice bounds raise ``TimescaleError``."""
+        with pytest.raises(TimescaleError, match="Failed to attach chunk"):
+            await HypertableManager.attach_chunk(
+                CHUNK_TABLE,
+                ATTACH_TABLE,
+                {"created_at": [datetime.now(), datetime.now()]},
+            )
 
     @pytest.mark.parametrize(
         "call",

@@ -1,4 +1,4 @@
-"""Tests for :class:`tortoise_extended.VersionMixin` and the optimistic-lock
+"""Tests for :class:`tortoise_extended.models.VersionMixin` and the optimistic-lock
 contract it promises.
 
 Every case runs against a live PostgreSQL (see ``docker-compose.dev.yml``):
@@ -29,12 +29,9 @@ from tortoise.exceptions import (
 )
 
 import tortoise_extended
-from tortoise_extended import (
-    BaseModel,
-    TimestampMixin,
-    VersionMixin,
-    VersionMismatchError,
-)
+import tortoise_extended.models as models_pkg
+from tortoise_extended import VersionMismatchError
+from tortoise_extended.models import Model, TimestampMixin, VersionMixin
 from tests._pg_env import database_url, pg_skip_reason
 
 # ---------------------------------------------------------------------------
@@ -46,8 +43,9 @@ PLAIN_TABLE = "test_version_plain"
 REQUIRED_TABLE = "test_version_required_plain"
 
 
-class Doc(BaseModel, TimestampMixin, VersionMixin):
-    """Concrete model stacking the version guard on the identity + timestamp bases."""
+class Doc(VersionMixin, Model, TimestampMixin):
+    """Concrete model stacking the method-overriding mixin first, then identity
+    and the field-only timestamp mixin."""
 
     title = fields.CharField(max_length=64)
     body = fields.CharField(max_length=128, default="")
@@ -56,8 +54,9 @@ class Doc(BaseModel, TimestampMixin, VersionMixin):
         table = TABLE
 
 
-class Plain(VersionMixin):
-    """The mixin directly on ``Model``: tortoise supplies the auto ``id`` pk."""
+class Plain(VersionMixin, Model):
+    """The mixin first on the identity base: the root ``Model`` supplies the
+    BigInt ``id`` pk."""
 
     label = fields.CharField(max_length=32)
     #: Nullable forward relation so ``Doc`` gains the reverse accessor
@@ -70,7 +69,7 @@ class Plain(VersionMixin):
         table = PLAIN_TABLE
 
 
-class RequiredPlain(VersionMixin):
+class RequiredPlain(VersionMixin, Model):
     """A non-null forward relation: the guarded payload must key the column.
 
     ``required_doc`` has no ``NULL`` escape, so the guarded ``UPDATE`` has to
@@ -531,7 +530,7 @@ class TestVersionGuardAgainstPostgres:
         assert row.title == "partial"
 
     async def test_version_mixin_works_directly_on_model(self) -> None:
-        """``class Plain(VersionMixin)`` gets an auto pk and the same guard."""
+        """``class Plain(VersionMixin, Model)`` gets the BigInt pk and the guard."""
         plain = Plain(label="one")
         await plain.save()
         assert plain.pk is not None
@@ -576,15 +575,18 @@ class TestVersionGuardAgainstPostgres:
         assert row.label == "two"
         assert row.required_doc_id == doc.pk
 
-    def test_public_exports_and_abstract_base(self) -> None:
-        """Both names are exported, listed in ``__all__``, and the base is abstract.
+    def test_public_exports_and_plain_mixin(self) -> None:
+        """``VersionMixin`` is a plain models-only mixin; the error stays at root.
 
-        A concrete ``VersionMixin`` would create its own default table; the
-        ``abstract`` flag is what makes stacking it on an identity base work.
+        The mixin overrides ``save()`` so it must precede the identity base in
+        a model's bases; being a plain class it carries no ``_meta``.
         """
-        assert tortoise_extended.VersionMixin is VersionMixin
-        assert "VersionMixin" in tortoise_extended.__all__
+        assert models_pkg.VersionMixin is VersionMixin
+        assert "VersionMixin" in models_pkg.__all__
+        assert not hasattr(tortoise_extended, "VersionMixin")
+        assert "VersionMixin" not in tortoise_extended.__all__
         assert tortoise_extended.VersionMismatchError is VersionMismatchError
         assert "VersionMismatchError" in tortoise_extended.__all__
         assert issubclass(VersionMismatchError, Exception)
-        assert VersionMixin._meta.abstract is True
+        assert not hasattr(VersionMixin, "_meta")
+        assert not issubclass(VersionMixin, Model)

@@ -22,9 +22,10 @@ Turns any subclass into a multi-stream time-series table:
   - :meth:`SampleMixin.in_range` — pure-ORM time/stream filter.
 
 :class:`SampleMixin` is pk-free so it combines with any identity base;
-:class:`BaseSample` pairs it with the :class:`~tortoise_extended.models.base.BaseModel`
-``BigIntField`` primary key.  :class:`~tortoise_extended.models.time_series.BaseTimeSeriesModel`
-is the time-series base subclassing :class:`BaseSample`.
+:class:`SampleModel` pairs it with the :class:`~tortoise_extended.models.base.Model`
+``BigIntField`` primary key (mixin first: ``class Event(SampleMixin, Model)``).
+:class:`~tortoise_extended.models.time_series.TimeSeriesModel` is the time-series
+base subclassing :class:`SampleModel`.
 
 Requires: TimescaleDB extension
 
@@ -46,9 +47,9 @@ Usage::
 
     import tortoise_extended  # noqa: F401 — apply patches
     from tortoise import fields
-    from tortoise_extended.models import BaseSample
+    from tortoise_extended.models import SampleModel
 
-    class Event(BaseSample):
+    class Event(SampleModel):
         created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
         stream_id = fields.IntField()
         value = fields.FloatField()
@@ -85,7 +86,6 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, ClassVar, Literal, Self, cast, override
 
 from tortoise import connections
-from tortoise.models import Model
 
 from tortoise_extended._quote import quote_ident
 from tortoise_extended._types import CoercedValue, RowValue
@@ -97,7 +97,7 @@ from tortoise_extended.bulk import (
     omit_db_default_fields as _omit_db_default_fields,
 )
 from tortoise_extended.exceptions import TimescaleError
-from tortoise_extended.models.base import BaseModel
+from tortoise_extended.models.base import Model
 from tortoise_extended.timescale.compression import CompressionManager
 from tortoise_extended.timescale.hypertable import HypertableManager
 from tortoise_extended.timescale.retention import RetentionPolicy
@@ -115,7 +115,10 @@ from tortoise_extended.timescale.stream import (
 )
 
 if TYPE_CHECKING:
+    from tortoise.models import Model as _MixinBase
     from tortoise.queryset import QuerySet
+else:
+    _MixinBase = object
 
 _NUMERIC_FIELD_TYPES: tuple[type[int] | type[float] | type[Decimal], ...] = (
     int,
@@ -133,11 +136,12 @@ express.
 """
 
 
-class SampleMixin(Model):
-    """Pk-free abstract mixin for multi-stream time-series tables.
+class SampleMixin(_MixinBase):
+    """Pk-free plain mixin for multi-stream time-series tables.
 
     Concrete subclasses declare their own fields (including a primary key —
-    combine with :class:`BaseSample` for a ``BigIntField`` id) and **must**
+    combine with :class:`SampleModel` for a ``BigIntField`` id, or list this
+    mixin first: ``class Event(SampleMixin, Model)``) and **must**
     set ``class Meta: table = "..."``. Configuration is class-level:
 
     * ``time_field`` — time partition column (default ``"created_at"``).
@@ -343,7 +347,7 @@ class SampleMixin(Model):
                 column carries no usable default.
 
         Note:
-            ``at=None`` has no universal fallback: :class:`BaseSample`
+            ``at=None`` has no universal fallback: :class:`SampleModel`
             declares no time column, and tortoise-orm 1.1.x exposes no
             Python-level default for ``auto_now`` / ``auto_now_add``
             (``Field.default`` stays ``None``). The value is therefore
@@ -810,13 +814,14 @@ class SampleMixin(Model):
         return result
 
 
-class BaseSample(BaseModel, SampleMixin):
+class SampleModel(SampleMixin, Model):
     """Time-series identity base: BigInt primary key + stream helpers.
 
-    :class:`~tortoise_extended.models.base.BaseModel` comes first so its
-    ``BigIntField`` id is the only primary key; :class:`SampleMixin` adds the
-    hypertable DDL, COPY ingestion and rollup helpers.  Subclasses declare
-    their own columns and ``Meta.table``.
+    :class:`SampleMixin` comes first (the plain-mixin base-order rule), then
+    :class:`~tortoise_extended.models.base.Model` supplies the ``BigIntField``
+    id as the only primary key; :class:`SampleMixin` adds the hypertable DDL,
+    COPY ingestion and rollup helpers.  Subclasses declare their own columns
+    and ``Meta.table``.
     """
 
     class Meta:

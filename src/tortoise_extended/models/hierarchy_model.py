@@ -1,6 +1,6 @@
 """Abstract Tortoise ORM model for ltree-based hierarchy operations.
 
-Provides BaseHierarchyModel base class for tree structures using PostgreSQL
+Provides the HierarchyModel base class for tree structures using PostgreSQL
 ltree materialized paths combined with adjacency-list fields. Subclasses
 inherit ltree path queries, ancestor/descendant traversal, subtree moves,
 and hierarchy validation — all backed by declared Tortoise fields.
@@ -11,9 +11,9 @@ Usage::
 
     from tortoise import fields
     from tortoise_extended.exceptions import HierarchyError
-    from tortoise_extended.models.hierarchy_model import BaseHierarchyModel
+    from tortoise_extended.models.hierarchy_model import HierarchyModel
 
-    class Category(BaseHierarchyModel):
+    class Category(HierarchyModel):
         slug = fields.CharField(max_length=50)
 
         class Meta:
@@ -34,11 +34,11 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, NoReturn, Self, override
 
 from pypika_tortoise.context import SqlContext
-from pypika_tortoise.terms import Term, ValueWrapper
 from pypika_tortoise.terms import Function as PypikaFunction
+from pypika_tortoise.terms import Term, ValueWrapper
 from tortoise import fields
 from tortoise.expressions import F, Function
-from tortoise.models import Model
+from tortoise.models import Model as TortoiseModel
 from tortoise.queryset import QuerySet
 from tortoise.transactions import in_transaction
 
@@ -47,6 +47,7 @@ from tortoise_extended.exceptions import HierarchyError
 from tortoise_extended.fields import CharField
 from tortoise_extended.fields.ltree import LTreeField
 from tortoise_extended.indexes.ltree_index import GiSTIndex
+from tortoise_extended.models.base import Model
 
 if TYPE_CHECKING:
     from tortoise.backends.base.client import BaseDBAsyncClient
@@ -118,7 +119,7 @@ def _path_to_str(path: list[str] | str | None) -> str:
 # ── Model ───────────────────────────────────────────────────────────────
 
 
-class BaseHierarchyModel(Model):
+class HierarchyModel(Model):
     """Abstract base for ltree-path hierarchy models.
 
     Combines PostgreSQL ltree materialized paths with adjacency-list columns
@@ -137,10 +138,6 @@ class BaseHierarchyModel(Model):
 
     # ── Fields ───────────────────────────────────────────────────────────
 
-    id = fields.BigIntField(
-        primary_key=True,
-        description="Unique identifier for the hierarchy node",
-    )
     path = LTreeField(
         max_length=1024,
         description="Materialized ltree path from root to this node "
@@ -250,7 +247,7 @@ class BaseHierarchyModel(Model):
 
     def get_ancestors(
         self, *, include_self: bool = False, namespace: str | None = None
-    ) -> QuerySet[BaseHierarchyModel] | QuerySet[Self]:
+    ) -> QuerySet[HierarchyModel] | QuerySet[Self]:
         """Return all ancestor nodes from root down to this node's parent.
 
         Uses the ltree ``@>`` (ancestor-of) operator so PostgreSQL can walk
@@ -271,7 +268,7 @@ class BaseHierarchyModel(Model):
         if not path_str:
             return type(self).filter(pk__in=[])
 
-        q: QuerySet[Self] | QuerySet[BaseHierarchyModel] = (
+        q: QuerySet[Self] | QuerySet[HierarchyModel] = (
             type(self)
             .filter(
                 path__ancestor_of=path_str,
@@ -287,7 +284,7 @@ class BaseHierarchyModel(Model):
 
     def get_descendants(
         self, *, include_self: bool = False, namespace: str | None = None
-    ) -> QuerySet[BaseHierarchyModel] | QuerySet[Self]:
+    ) -> QuerySet[HierarchyModel] | QuerySet[Self]:
         """Return all descendant nodes below this node.
 
         Uses the ltree ``<@`` (descendant-of) operator so PostgreSQL can walk
@@ -308,7 +305,7 @@ class BaseHierarchyModel(Model):
         if not path_str:
             return type(self).filter(pk__in=[])
 
-        q: QuerySet[Self] | QuerySet[BaseHierarchyModel] = (
+        q: QuerySet[Self] | QuerySet[HierarchyModel] = (
             type(self)
             .filter(
                 path__descendant_of=path_str,
@@ -322,7 +319,7 @@ class BaseHierarchyModel(Model):
 
         return q
 
-    def get_children(self) -> QuerySet[Self] | QuerySet[BaseHierarchyModel]:
+    def get_children(self) -> QuerySet[Self] | QuerySet[HierarchyModel]:
         """Return direct children — nodes exactly one depth level below.
 
         Uses the adjacency-list ``parent_id`` for a precise one-hop query
@@ -342,7 +339,7 @@ class BaseHierarchyModel(Model):
 
     def get_siblings(
         self, *, include_self: bool = False
-    ) -> QuerySet[Self] | QuerySet[BaseHierarchyModel]:
+    ) -> QuerySet[Self] | QuerySet[HierarchyModel]:
         """Return sibling nodes that share the same parent and depth.
 
         Uses the adjacency-list ``parent_id`` for matching.  Results are
@@ -357,7 +354,7 @@ class BaseHierarchyModel(Model):
         if self.parent_id is None:
             return type(self).filter(pk__in=[])
 
-        q: QuerySet[Self] | QuerySet[BaseHierarchyModel] = (
+        q: QuerySet[Self] | QuerySet[HierarchyModel] = (
             type(self)
             .filter(
                 parent_id=self.parent_id,
@@ -373,7 +370,7 @@ class BaseHierarchyModel(Model):
 
     # ── Tree Queries (async — execute immediately) ───────────────────────
 
-    async def get_root(self) -> BaseHierarchyModel | Self | None:
+    async def get_root(self) -> HierarchyModel | Self | None:
         """Fetch the root node of this node's tree.
 
         Extracts the first ltree label and looks up the node with that exact
@@ -398,7 +395,7 @@ class BaseHierarchyModel(Model):
         )
         return root
 
-    async def get_path_to_root(self) -> list[Self] | list[BaseHierarchyModel]:
+    async def get_path_to_root(self) -> list[Self] | list[HierarchyModel]:
         """Fetch every node on the path from this node up to the root.
 
         Builds intermediate ltree labels from the path string, bulk-fetches
@@ -713,7 +710,7 @@ class BaseHierarchyModel(Model):
     @override
     def bulk_create(
         cls,
-        objects: Iterable[Model],
+        objects: Iterable[TortoiseModel],
         batch_size: int | None = None,
         ignore_conflicts: bool = False,
         update_fields: Iterable[str] | None = None,
@@ -744,7 +741,7 @@ class BaseHierarchyModel(Model):
     @override
     def bulk_update(
         cls,
-        objects: Iterable[Model],
+        objects: Iterable[TortoiseModel],
         fields: Iterable[str],
         batch_size: int | None = None,
         using_db: BaseDBAsyncClient | None = None,
@@ -883,7 +880,7 @@ class BaseHierarchyModel(Model):
         if changed:
             # Bypass this class's own guard: rebuild_paths IS the repair
             # path that guard points at.
-            _ = await super(BaseHierarchyModel, cls).bulk_update(
+            _ = await super(HierarchyModel, cls).bulk_update(
                 changed, fields=["path", "depth"]
             )
         return len(changed)

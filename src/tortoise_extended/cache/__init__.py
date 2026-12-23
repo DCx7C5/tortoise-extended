@@ -7,7 +7,7 @@ Provides:
 - @cached_method: Method-level caching decorator
 - @invalidate: Cache invalidation utilities
 
-The model-level caching base (``BaseCacheableModel``) lives in
+The model-level caching base (``CacheableModel``) lives in
 ``tortoise_extended.models.cacheable_model``.
 
 Usage:
@@ -26,6 +26,7 @@ from tortoise_extended.cache.base import (
     CacheKey,
     CacheNamespace,
     JSONSerializer,
+    MsgPackSerializer,
     NullSerializer,
     PickleSerializer,
     Serializer,
@@ -40,6 +41,7 @@ __all__ = [
     "CacheNamespace",
     "CachedQuerySet",
     "JSONSerializer",
+    "MsgPackSerializer",
     "NullSerializer",
     "PickleSerializer",
     "RedisCache",

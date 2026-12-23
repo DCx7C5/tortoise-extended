@@ -1,4 +1,4 @@
-"""Integration tests for BaseGraphEdgeModel query classmethods against PostgreSQL.
+"""Integration tests for Edge query classmethods against PostgreSQL.
 
 Covers ``between``, ``between_any``, ``outgoing`` and ``incoming`` including the
 optional ``edge_type`` branches (lines previously uncovered).
@@ -15,12 +15,12 @@ import pytest
 from tortoise import Tortoise
 
 import tortoise_extended  # noqa: F401 — apply patches
-from tortoise_extended.models import BaseGraphEdgeModel, BaseNode
+from tortoise_extended.models import Edge, Node
 from tests._pg_env import database_url, pg_skip_reason
 
 
-class QueryEdge(BaseGraphEdgeModel):
-    """Concrete BaseGraphEdgeModel subclass used by the query tests."""
+class QueryEdge(Edge):
+    """Concrete Edge subclass used by the query tests."""
 
     class Meta:
         table = "query_edges"
@@ -32,16 +32,16 @@ class QueryEdge(BaseGraphEdgeModel):
         )
 
 
-class QueryNode(BaseNode):
-    """Concrete BaseNode subclass used by the query tests."""
+class QueryNode(Node):
+    """Concrete Node subclass used by the query tests."""
 
     class Meta:
         table = "query_nodes"
         indexes = (("namespace", "depth"),)
 
 
-class GuardNode(BaseNode):
-    """BaseNode subclass with the orphan-delete guard enabled."""
+class GuardNode(Node):
+    """Node subclass with the orphan-delete guard enabled."""
 
     _block_orphan_delete = True
 
@@ -109,7 +109,7 @@ async def _make_edges() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
 
 
 class TestBetween:
-    """BaseGraphEdgeModel.between() classmethod."""
+    """Edge.between() classmethod."""
 
     @pytest.mark.asyncio
     async def test_without_edge_type(self) -> None:
@@ -133,7 +133,7 @@ class TestBetween:
 
 
 class TestBetweenAny:
-    """BaseGraphEdgeModel.between_any() classmethod (source OR target)."""
+    """Edge.between_any() classmethod (source OR target)."""
 
     @pytest.mark.asyncio
     async def test_matches_both_directions(self) -> None:
@@ -151,7 +151,7 @@ class TestBetweenAny:
 
 
 class TestOutgoing:
-    """BaseGraphEdgeModel.outgoing() classmethod."""
+    """Edge.outgoing() classmethod."""
 
     @pytest.mark.asyncio
     async def test_outgoing_all(self) -> None:
@@ -168,7 +168,7 @@ class TestOutgoing:
 
 
 class TestIncoming:
-    """BaseGraphEdgeModel.incoming() classmethod."""
+    """Edge.incoming() classmethod."""
 
     @pytest.mark.asyncio
     async def test_incoming_all(self) -> None:
@@ -191,7 +191,7 @@ class TestIncoming:
 
 
 class TestPathToRootCycleGuard:
-    """BaseNode.path_to_root() defensive cycle guard."""
+    """Node.path_to_root() defensive cycle guard."""
 
     @pytest.mark.asyncio
     async def test_cycle_terminates(self) -> None:
@@ -208,7 +208,7 @@ class TestPathToRootCycleGuard:
 
 
 class TestOrphanDeleteGuard:
-    """BaseNode._block_orphan_delete orphan policy guard."""
+    """Node._block_orphan_delete orphan policy guard."""
 
     @pytest.mark.asyncio
     async def test_delete_blocked_with_children(self) -> None:
@@ -259,7 +259,7 @@ class TestReparentChildCountSync:
 
 
 class TestMetaIndexesGuard:
-    """TODO 3007 — ``BaseGraphEdgeModel.__init_subclass__`` index guard.
+    """TODO 3007 — ``Edge.__init_subclass__`` index guard.
 
     Tortoise does not propagate ``Meta.indexes`` from the abstract base, so the
     guard raises at class-creation time instead of silently building an edge
@@ -270,25 +270,25 @@ class TestMetaIndexesGuard:
         """A concrete subclass with ``Meta.table`` but no ``indexes`` must raise."""
         with pytest.raises(NotImplementedError, match=r"\.Meta must redeclare indexes"):
 
-            class _NoIndexesEdge(BaseGraphEdgeModel):
+            class _NoIndexesEdge(Edge):
                 class Meta:
                     table = "guard_no_indexes_edges"
 
     def test_empty_indexes_tuple_is_accepted(self) -> None:
         """``indexes = ()`` is the documented deliberate opt-out."""
 
-        class _OptedOutEdge(BaseGraphEdgeModel):
+        class _OptedOutEdge(Edge):
             class Meta:
                 table = "guard_opted_out_edges"
                 indexes = ()
 
-        assert issubclass(_OptedOutEdge, BaseGraphEdgeModel)
+        assert issubclass(_OptedOutEdge, Edge)
         assert _OptedOutEdge._meta.db_table == "guard_opted_out_edges"
 
     def test_abstract_without_indexes_is_allowed(self) -> None:
         """``Meta.abstract = True`` returns before the indexes check."""
 
-        class _AbstractEdge(BaseGraphEdgeModel):
+        class _AbstractEdge(Edge):
             class Meta:
                 abstract = True
 
@@ -298,5 +298,5 @@ class TestMetaIndexesGuard:
         """No ``Meta`` at all is rejected by the same guard."""
         with pytest.raises(NotImplementedError, match="must declare a Meta class"):
 
-            class _NoMetaEdge(BaseGraphEdgeModel):
+            class _NoMetaEdge(Edge):
                 pass

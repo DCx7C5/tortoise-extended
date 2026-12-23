@@ -2,30 +2,30 @@
 
 Base classes for graph traversal with adjacency list pattern and ltree hierarchies.
 
-> **Naming:** `BaseNode` (+ `NodeMixin`) and `BaseSample` (+ `SampleMixin`) are the primary
-> bases. `BaseGraphNodeModel` below is a deprecated alias of `BaseNode` kept for
-> compatibility — build new models on `BaseNode`. The time-series base `BaseTimeSeriesModel`
-> is the non-deprecated subclass (see [Time-Series Models](time-series.md)).
+> **Naming:** `Node` (+ plain `NodeMixin`) and `SampleModel` (+ plain `SampleMixin`)
+> are the primary bases; `TimeSeriesModel` is the time-series subclass of `SampleModel`
+> (see [Time-Series Models](time-series.md)). All model primitives are imported from
+> `tortoise_extended.models`.
 
 ## Imports
 
 ```python
-from tortoise_extended import (
-    BaseNode,
+from tortoise_extended import GiSTIndex
+from tortoise_extended.models import (
+    Edge,
+    HierarchyModel,
+    Node,
     NodeMixin,
-    BaseGraphNodeModel,  # deprecated alias of BaseNode
-    BaseGraphEdgeModel,
-    BaseHierarchyModel,
-    GiSTIndex,
 )
 ```
 
 ---
 
-## BaseNode
+## Node
 
-Primary graph-node base: `NodeMixin` (pk-free adjacency-list fields and
-traversal helpers) layered over a time-ordered `UUID7Field` primary key and
+Primary graph-node base `Node(NodeMixin, Model, TimestampMixin)`: the plain
+`NodeMixin` adjacency-list fields and traversal helpers layered over root
+`Model`'s identity (overridden to a time-ordered `UUID7Field` primary key) and
 `TimestampMixin`. Subclass it and add only your extra columns.
 
 ### Fields
@@ -50,7 +50,7 @@ Traversal methods (`children()`, `descendants()`, `ancestors()`, `siblings()`,
 | Method | Result | Description |
 |--------|--------|-------------|
 | `add_child(**values)` | `Self` | Create a child with `parent_id` / `depth` / `namespace` derived (async) |
-| `bulk_add_children(rows, *, using_db=None)` | `list` | Seed one level in one transaction |
+| `bulk_add_children(parent, rows, *, using_db=None)` | `list` | Seed one level in one transaction (classmethod; `parent=None` for roots) |
 | `root()` | `Self` | Walk to the root node (async) |
 | `is_ancestor_of(other)` / `is_descendant_of(other)` | `bool` | Ancestry checks (async) |
 | `to_tree(nodes)` | `list[NodeTree]` | Classmethod: build a nested forest from a flat node slice |
@@ -67,10 +67,10 @@ columns. Full contracts: [Models → NodeMixin](models.md).
 
 ```python
 from tortoise import fields
-from tortoise_extended import BaseNode
+from tortoise_extended.models import Node
 
 
-class Category(BaseNode):
+class Category(Node):
     description = fields.TextField(default="")
 
     class Meta:
@@ -80,87 +80,17 @@ class Category(BaseNode):
 
 ---
 
-## BaseGraphNodeModel (deprecated alias of `BaseNode`)
+## Edge
 
-> Deprecated: `BaseGraphNodeModel` is the UUID4-pinned compatibility alias of
-> `BaseNode` (`models/node.py`). New models should derive from `BaseNode`.
-
-Abstract base class for graph nodes with adjacency list traversal. It is a thin
-subclass of `BaseNode`, not a standalone model: it inherits the `NodeMixin` /
-`TimestampMixin` columns (`parent_id`, `depth`, `namespace`, timestamps) and pins
-`id` to a `UUID4Field` for compatibility. Subclass it and add only your extra
-columns.
+Abstract base class for typed, weighted graph edges. Extends root `Model`
+and declares all of its own fields, overriding `id` with a `UUIDField`
+(`default=uuid4`) primary key.
 
 ### Fields
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | `UUIDField` | Primary key |
-| `name` | `CharField(100)` | Node name |
-| `parent_id` | `UUIDField(null=True)` | Parent node ID |
-| `depth` | `IntField(default=0)` | Hierarchy depth (root=0) |
-| `is_root` | `BooleanField(default=False)` | True if root node |
-| `child_count` | `IntField(default=0)` | Denormalized child count |
-| `namespace` | `CharField(100, default="default")` | Multi-tenant namespace |
-| `metadata_json` | `JSONField(default=dict)` | Arbitrary metadata |
-| `created_at` | `DatetimeField(auto_now_add=True)` | Created timestamp |
-| `updated_at` | `DatetimeField(auto_now=True)` | Updated timestamp |
-
-### Methods
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `children()` | `QuerySet` | Direct children, ordered by name |
-| `descendants(max_depth)` | `QuerySet` | All descendants within depth |
-| `ancestors()` | `QuerySet` | All ancestors, ordered by depth |
-| `siblings()` | `QuerySet` | Siblings (same parent, excluding self) |
-| `path_to_root()` | `list[BaseGraphNodeModel]` | Path from root to this node |
-| `subtree(max_depth)` | `list[BaseGraphNodeModel]` | BFS subtree traversal |
-| `is_leaf` | `bool` | Property: no children |
-
-### Usage
-
-```python
-from tortoise import fields
-from tortoise_extended import BaseGraphNodeModel
-
-
-class Category(BaseGraphNodeModel):
-    description = fields.TextField(default="")
-
-    class Meta:
-        table = "categories"
-        # Tortoise does NOT inherit Meta.indexes from the abstract base —
-        # redeclare them on every concrete subclass.
-        indexes = (("namespace", "depth"),)
-
-
-# Create root
-root = await Category.create(name="Electronics", is_root=True, depth=0)
-
-# Create child
-laptops = await Category.create(
-    name="Laptops",
-    parent_id=root.id,
-    depth=1,
-)
-
-# Query children
-kids = await laptops.children().all()
-```
-
----
-
-## BaseGraphEdgeModel
-
-Abstract base class for typed, weighted graph edges. Extends `Model` directly
-and declares all of its own fields.
-
-### Fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | `UUIDField` | Primary key |
+| `id` | `UUIDField(default=uuid4)` | Primary key (UUID4 override of root `Model.id`) |
 | `source_id` | `UUIDField(index=True)` | Source node ID |
 | `target_id` | `UUIDField(index=True)` | Target node ID |
 | `edge_type` | `CharField(50, index=True)` | Relationship type |
@@ -179,6 +109,8 @@ and declares all of its own fields.
 | `between_any(node_id, edge_type?, namespace?)` | Edges where node is source OR target |
 | `outgoing(source_id, edge_type?, namespace?)` | Outgoing edges from a node |
 | `incoming(target_id, edge_type?, namespace?)` | Incoming edges to a node |
+| `for_node(node_id, *, source_field="source_id", target_field="target_id", edge_type?, namespace?)` | Edges where `source_field` OR `target_field` equals `node_id` (field names validated; `edge_type`/`namespace` applied only when given) |
+| `await delete_for_node(node_id, *, source_field="source_id", target_field="target_id", edge_type?, namespace?, using_db?)` | Delete edges touching `node_id` (via `for_node`); returns the row count |
 
 ### Properties
 
@@ -190,27 +122,56 @@ and declares all of its own fields.
 
 ```python
 from tortoise import fields
-from tortoise_extended import BaseGraphEdgeModel
+from tortoise_extended.models import Edge
 
 
-class Relationship(BaseGraphEdgeModel):
+class Relationship(Edge):
     class Meta:
         table = "relationships"
+        indexes = (("source_id", "target_id"),)  # abstract Meta.indexes is not inherited
 
 
-# Create edge
+# Create edge (endpoints store node UUID identifiers — Node's UUID7 pk)
 rel = await Relationship.create(
-    source_id=node1.id,
-    target_id=node2.id,
+    source_id=node1.pk,
+    target_id=node2.pk,
     edge_type="parent_of",
     weight=1.0,
 )
 
 # Query edges
-outgoing = await Relationship.outgoing(node1.id, edge_type="parent_of")
-between = await Relationship.between(node1.id, node2.id)
-any_edge = await Relationship.between_any(node1.id)
+outgoing = await Relationship.outgoing(node1.pk, edge_type="parent_of")
+between = await Relationship.between(node1.pk, node2.pk)
+any_edge = await Relationship.between_any(node1.pk)
 ```
+
+### Endpoint rule and orphan cleanup
+
+`source_id` / `target_id` are plain `UUIDField` columns — **no foreign key and
+no `ON DELETE` cascade**. The endpoint identifier is a UUID: a `Node`'s UUID7
+`pk`, a `UnifiedIdModel` / `UnifiedNode` `uid`, or a `SoftDeleteNode` subclass
+stacked with `Node`. A bare `SoftDeleteNode` has a `BigInt` pk (from
+`SoftDeleteModel`), so stack `class X(SoftDeleteNode, Node)` when it should be
+an endpoint of a default `Edge`; mixed graphs with several node types add a
+discriminator column. Deleting a node leaves its edges in place — clean them up
+explicitly:
+
+```python
+edges = await Relationship.for_node(node1.pk, edge_type="parent_of")
+removed = await Relationship.delete_for_node(node1.pk)
+assert removed == len(edges)
+# or from the node side (NodeMixin edge sugar): await node1.delete_edges()
+```
+
+The runtime endpoint resolution rule applies **only when both configured
+endpoint columns derive from `tortoise.fields.UUIDField`**: the node identifier
+is `uid` when the node model declares that field, otherwise its UUID primary
+key, and the value must be a `UUID` (else `GraphError`). Integer-keyed or
+mixed-endpoint edge models (one UUID endpoint, one integer endpoint, like the
+`HybridEdge` below) keep the pk-type-agnostic contract: endpoints are the
+node's `pk` unchanged. The node must be persisted (`_saved_in_db is True`),
+otherwise `GraphError` (`unpersisted`) — an unsaved `Node` already holds a
+non-`None` UUID7 pk.
 
 ---
 
@@ -220,7 +181,10 @@ any_edge = await Relationship.between_any(node1.id)
 node class at one and the three helpers become available:
 
 ```python
-class HybridEdge(BaseModel):
+from tortoise_extended.models import Model, NodeMixin
+
+
+class HybridEdge(Model):
     source_id = fields.BigIntField(db_index=True)
     target_id = fields.BigIntField(db_index=True)
     edge_type = fields.CharField(max_length=50, default="link")
@@ -232,7 +196,7 @@ class HybridEdge(BaseModel):
         indexes = (("source_id", "target_id"),)
 
 
-class HybridNode(BaseModel, NodeMixin):
+class HybridNode(NodeMixin, Model):
     parent_id = fields.BigIntField(null=True, db_index=True)
     edge_model = HybridEdge  # duck-typed: no import from models/node.py
 
@@ -245,6 +209,7 @@ class HybridNode(BaseModel, NodeMixin):
 |--------|---------|-------------|
 | `connect(other, *, edge_type?, weight?, **attrs)` | `Model` | Create an edge from this node to `other` |
 | `disconnect(other, *, edge_type?)` | `int` | Delete edges from this node to `other`; returns the count |
+| `delete_edges(edge_model=None, *, edge_type?, using_db?)` | `int` | Delete every edge touching this node (orphan cleanup); returns the count |
 | `neighbours(*, edge_type?, direction="both", namespace?)` | `list[Self]` | Peer nodes reached through `edge_model` |
 
 The edge model is **duck-typed**: only `source_id` and `target_id` are
@@ -252,6 +217,18 @@ required. `namespace`, `edge_type` and `weight` are passed only when the model
 declares them, and any other keyword must name a real field (unknown names
 raise `GraphError`). A node without `edge_model` raises `GraphError` listing
 the missing configuration.
+
+**Endpoint rule:** when both configured edge endpoint fields derive from
+`UUIDField`, the helper writes/filters the node identifier as `uid` when the
+node model declares it (else the UUID `pk`), requires the value to be a
+`UUID` and the node to be persisted (`_saved_in_db is True`, else `GraphError`
+containing `unpersisted`). Integer-keyed edge models (`HybridEdge` with
+`BigInt` endpoints, or mixed-endpoint models) keep the node's `pk` unchanged.
+`delete_edges()` deletes rows matching `source_id=endpoint OR
+target_id=endpoint` (plus `namespace` when the edge model declares it and
+`edge_type` when passed). Note the asymmetry: the edge sugar **auto-selects**
+`uid` when declared, while `GraphTraversal`, pathfinding, `GraphVectorSearch`
+and `Graph` default to the primary key and need an explicit `node_key="uid"`.
 
 ```python
 a = await HybridNode.create(namespace="shop", depth=0, is_root=True)
@@ -277,17 +254,18 @@ Rules:
 
 ---
 
-## BaseHierarchyModel
+## HierarchyModel
 
 Abstract base class providing tree operations over a PostgreSQL `LTreeField`
-materialized path. It extends `Model` directly and declares **all** of its own
-fields — subclass it and add only your extra columns.
+materialized path. It extends root `Model` (inheriting its `BigIntField` `id`)
+and declares all of its own remaining fields — subclass it and add only your
+extra columns.
 
 ### Declared Fields
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | `BigIntField` | Primary key |
+| `id` | `BigIntField` | Primary key (inherited from root `Model`) |
 | `path` | `LTreeField(1024)` | Materialized path (`"root.parent.child"`) |
 | `name` | `CharField(255)` | Node name (must equal the last path component) |
 | `parent_id` | `BigIntField(null=True, index=True)` | Parent node id (NULL for roots) |
@@ -306,8 +284,8 @@ so `await node.get_ancestors()` executes the query:
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `get_ancestors(include_self=False)` | `QuerySet` | All ancestors via ltree |
-| `get_descendants(include_self=False)` | `QuerySet` | All descendants via ltree |
+| `get_ancestors(*, include_self=False, namespace=None)` | `QuerySet` | All ancestors via ltree (namespace defaults to the instance namespace) |
+| `get_descendants(*, include_self=False, namespace=None)` | `QuerySet` | All descendants via ltree (namespace defaults to the instance namespace) |
 | `get_children()` | `QuerySet` | Direct children (one level) |
 | `get_siblings(include_self=False)` | `QuerySet` | Siblings (same parent) |
 | `get_root()` | `Model \| None` | Root node of this tree (async) |
@@ -367,10 +345,11 @@ them per node.
 
 ```python
 from tortoise import fields
-from tortoise_extended import BaseHierarchyModel, GiSTIndex
+from tortoise_extended import GiSTIndex
+from tortoise_extended.models import HierarchyModel
 
 
-class Category(BaseHierarchyModel):
+class Category(HierarchyModel):
     description = fields.TextField(default="")
 
     class Meta:
@@ -417,15 +396,24 @@ errors = await root.validate_hierarchy()
 
 ## Notes
 
-- `BaseNode` and `BaseGraphEdgeModel` are abstract — subclass them for concrete models
-  (`BaseGraphNodeModel` is the deprecated alias of `BaseNode`)
-- QuerySet-returning methods on `BaseGraphEdgeModel` are sync (not async) — they return lazy QuerySets
-- `BaseHierarchyModel.move_to()` updates all descendant paths atomically; `save()` refuses a persisted `parent_id` change
+- `Node` and `Edge` are abstract — subclass them for concrete models
+- QuerySet-returning methods on `Edge` are sync (not async) — they return lazy QuerySets
+- `HierarchyModel.move_to()` updates all descendant paths atomically; `save()` refuses a persisted `parent_id` change
 - `Meta.indexes` is not inherited from an abstract base. Tortoise does not propagate it, so every
   concrete subclass must redeclare it — and the three graph bases enforce that at class-creation
-  time: `NodeMixin`, `BaseGraphEdgeModel`, and `BaseHierarchyModel` raise `NotImplementedError`
+  time: `NodeMixin`, `Edge`, and `HierarchyModel` raise `NotImplementedError`
   when a concrete subclass omits `Meta.indexes`. Opt out deliberately with `indexes = ()`.
-- Use `namespace` field for multi-tenant graph isolation
+- Use `namespace` field for multi-tenant graph isolation. `Graph(namespace=...)` validates
+  passed nodes, writes `namespace` to edges, and forwards the namespace to `GraphTraversal`,
+  the pathfinding helpers and `GraphVectorSearch`, so their recursive CTEs filter on a
+  projected `namespace` column when the node or edge model declares one (models without the
+  column keep their SQL byte-identical). A model that maps a differently named field onto
+  the column (`source_field="namespace"`) is resolved through the projection, so validation
+  reads and edge writes use the real attribute. The low-level builders also accept an
+  optional `namespace=` directly; `HybridSearch` likewise scopes when its model declares a
+  `namespace` column, and accepts a general `filters=` mapping (parameterized equality /
+  `__in` predicates). For PostgreSQL-enforced tenant isolation see
+  [Tenant Security & Row Level Security](../guides/tenant-security.md).
 
 ---
 
@@ -437,10 +425,24 @@ is a composition facade over `GraphTraversal`, the pathfinding helpers
 (`shortest_path` / `find_cycles`) and `GraphVectorSearch` — it adds no SQL of
 its own.
 
-The node model must declare `id`, `name` and `depth` (the recursive-CTE
-contract of the traversal builders); the edge model must declare
-`source_id` / `target_id` (customizable). `namespace`, `edge_type` and
-`weight` are written only when the edge model declares them.
+The node model must declare `name` and `depth` plus the resolved node key
+field (the model's primary-key attribute by default, or the field named by
+`node_key` — the recursive-CTE contract of the traversal builders and
+pathfinding); the edge model must declare `source_id` / `target_id`
+(customizable). `node_key` accepts any projectable node field (for example
+`node_key="uid"` on a `UnifiedNode`-style model whose UUID is not its pk) and
+is forwarded unchanged to `GraphTraversal`, `_shortest_path`, `_find_cycles`
+and `GraphVectorSearch`; for UUID-endpoint edge models it must be a UUID
+field, and the **default** (no `node_key`) is the node model's primary key —
+a `GraphTraversalError` is raised if that default is not a UUID field against
+UUID endpoints. `namespace` is validated (a blank value raises `GraphError`)
+and forwarded to the traversal, pathfinding and vector-search builders so they
+scope on a projected `namespace` column; `edge_type` and `weight` are written
+only when the edge model declares them.
+
+Node results are hydrated with a query keyed by the **resolved node key**
+(`uid__in` when `node_key="uid"`), and the seed for `search()` also reads its
+`seed_id` from the resolved key (not `seed.pk`).
 
 ### Constructor
 
@@ -448,18 +450,21 @@ contract of the traversal builders); the edge model must declare
 from tortoise_extended import Graph
 
 graph = Graph(
-    node_model,                      # type[Model] — id / name / depth columns
+    node_model,                      # type[Model] — name / depth + node key columns
     edge_model,                      # type[Model] — source_id / target_id
     *,
-    namespace: str = "default",      # written to edges; required of every node
+    namespace: str = "default",      # written to edges; required of every node; scopes the builders
     source_field: str = "source_id",
     target_field: str = "target_id",
     edge_type_field: str = "edge_type",
+    node_key: str | None = None,     # join key field; default = node model pk
 )
 ```
 
 Raises `GraphError` when the edge model does not declare the configured
-source/target/edge-type fields.
+source/target/edge-type fields or when `namespace` is blank. A `node_key` that
+is not projectable (or not a UUID field against UUID endpoint columns) raises
+`GraphTraversalError` (a `GraphError` subclass).
 
 ### Methods
 
@@ -476,13 +481,27 @@ source/target/edge-type fields.
 graph-scoped search — its constructor takes `seed_id` / `max_hops` — and the
 facade does not invent a vector-only mode.
 
+### Depth warnings
+
+`Graph` adds no SQL and no warning of its own: the delegated builders warn.
+`neighbours` delegates to `GraphTraversal.neighbors`, `shortest_path` /
+`find_cycles` to the pathfinding helpers and `search` to
+`GraphVectorSearch.search`, so a result reaching `DEPTH_WARN_THRESHOLD` (`5`)
+hops raises the same `UserWarning` (naming the inner operation, the measured
+depth and the hop-depth guidance in [performance](../guides/performance.md#depth-limiting)).
+A single call produces at most one warning — the facade never duplicates it.
+
 ### Errors
 
 `GraphError` is raised for:
 
 - a node whose class is not the facade `node_model`;
 - a node outside the facade `namespace`;
-- an edge model missing the configured `source_field` / `target_field`.
+- an unpersisted node (`_saved_in_db` is not `True`, message contains `unpersisted`);
+- a blank `namespace`;
+- an edge model missing the configured `source_field` / `target_field` / `edge_type_field`;
+- a `node_key` that is not projectable on the node model or is not a UUID field
+  against UUID-derived edge endpoints (`GraphTraversalError`).
 
 ### Usage
 
@@ -499,4 +518,7 @@ peers = await graph.neighbours(a, direction="outgoing")   # [b]
 path = await graph.shortest_path(a, b, max_depth=4)      # [a, b]
 cycles = await graph.find_cycles()                       # []
 hits = await graph.search([0.1, 0.2, 0.3], seed=a, k=5)  # GraphVectorHit list
+
+# UnifiedNode-style model: declare node_key="uid" on the facade (or on each builder)
+graph = Graph(UnifiedEntity, Relationship, namespace="shop", node_key="uid")
 ```

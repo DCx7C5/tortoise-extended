@@ -10,7 +10,8 @@ Why the column decides: the column is what a ``WHERE`` clause can see, and a
 model projects one in either of two shapes.
 
 * the ordinary shape declares a field named ``deleted_at``
-  (``BaseSoftDeleteModel``); that field's ``source_field`` decides the column.
+  (:class:`~tortoise_extended.models.soft_delete.SoftDeleteModel`); that field's
+  ``source_field`` decides the column.
 * the renamed shape projects another field onto the same column —
   ``removed_at = fields.DatetimeField(source_field="deleted_at")`` — so the
   table has a ``deleted_at`` column although no field carries that name.
@@ -33,7 +34,8 @@ def soft_delete_column(model: type[Model]) -> str | None:
 
     The filter is decided by the **column**, not by a field name: a model
     declares the ``deleted_at`` column either through a field of that name
-    (the ``BaseSoftDeleteModel`` shape — its ``source_field`` decides the
+    (the :class:`~tortoise_extended.models.soft_delete.SoftDeleteModel` shape —
+    its ``source_field`` decides the
     column) or through a field named something else projected onto it
     (``removed_at = fields.DatetimeField(source_field="deleted_at")``). Both
     shapes yield the column; a field named ``deleted_at`` wins if a model ever

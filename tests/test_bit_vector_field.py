@@ -89,7 +89,7 @@ class TestBitVectorFieldUnit:
         field = BitVectorField(dimensions=DIMENSIONS)
         assert field.get_for_dialect("postgres", "SQL_TYPE") == "bit(4)"
 
-    @pytest.mark.parametrize("dimensions", [0, -1])
+    @pytest.mark.parametrize("dimensions", [0, -1, True, False, 4.0])
     def test_dimensions_must_be_positive(self, dimensions: int) -> None:
         with pytest.raises(ValueError, match="must be >= 1"):
             BitVectorField(dimensions=dimensions)

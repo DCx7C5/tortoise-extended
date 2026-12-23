@@ -19,7 +19,7 @@ They are optional. Nothing changes for models that do not use them.
 ## Requirements
 
 - The `redis` extra —
-  `uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.4.0"`.
+  `uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.5.0"`.
   (`uv add 'tortoise-extended[redis]'` resolves nothing: there is no PyPI release yet.)
 - `RedisCache.init(...)` before the first cache call. Field construction never touches
   Redis; the backend is resolved lazily on each operation.
@@ -83,7 +83,7 @@ never saved is lost on eviction, and the column returns the last saved value.
 cache consistent without extra calls:
 
 ```python
-from tortoise_extended import CachedFieldsMixin
+from tortoise_extended.models import CachedFieldsMixin, Model
 
 class Profile(CachedFieldsMixin, Model):
     id = fields.IntField(primary_key=True)
@@ -93,7 +93,7 @@ class Profile(CachedFieldsMixin, Model):
         table = "profiles"
 ```
 
-Put the mixin **first** in the bases. It composes with `BaseCacheableModel` and
+Put the mixin **first** in the bases. It composes with `CacheableModel` and
 `VersionMixin`, but it must be the outermost layer: `VersionMixin.save` performs its
 guarded update through `QuerySet.update()` without calling `Model.save()`, so a reversed
 order silently skips the cache write.

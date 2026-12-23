@@ -17,8 +17,7 @@ Why a dedicated type rather than a plain ``BinaryField``:
   is non-deterministic — an index on it can never be used for equality and
   signals a design error.
 
-Requires: nothing beyond ``bytea`` for the column. The ``pgp_sym_*`` helpers
-need ``CREATE EXTENSION IF NOT EXISTS pgcrypto;``.
+Requires: nothing beyond ``bytea`` for the column.
 
 Usage::
 
@@ -30,19 +29,6 @@ Usage::
 
     # Encrypt with the application's own encryptor, store the ciphertext ...
     doc = await Document.create(secret=encrypt_locally(plaintext))
-
-    # ... or encrypt inside the database and store the result in the column
-    await Document.filter(id=doc.id).update(
-        secret=PGPSymEncrypt(
-            "secret",
-            RawSQL("current_setting('app.encryption_key')"),
-        )
-    )
-
-    # Read plaintext back without storing it anywhere else
-    row = await Document.annotate(
-        clear=PGPSymDecrypt("secret", RawSQL("current_setting('app.encryption_key')"))
-    ).get(id=doc.id)
 """
 
 from typing import Unpack, override
@@ -56,10 +42,9 @@ from tortoise_extended._types import FieldDefaultValue, FieldInitKwargs
 class PGPEncryptedField(Field[bytes]):
     """PostgreSQL ``bytea`` column holding pgcrypto ciphertext.
 
-    Thin storage type: the application supplies the ciphertext bytes. Pair it
-    with :class:`~tortoise_extended.expressions.pgcrypto.PGPSymEncrypt` /
-    :class:`~tortoise_extended.expressions.pgcrypto.PGPSymDecrypt` (encrypt and
-    decrypt inside PostgreSQL) or any application-side encryptor.
+    Thin storage type: the application supplies the ciphertext bytes, pairing
+    the column with its own encryptor. Derive a blind index for lookups with
+    :class:`~tortoise_extended.expressions.pgcrypto.HMACDigest`.
 
     .. note::
 
@@ -140,9 +125,9 @@ class PGPEncryptedField(Field[bytes]):
         if isinstance(value, str):
             raise TypeError(
                 "PGPEncryptedField stores ciphertext bytes, not str: encrypt "
-                "the value first (PGPSymEncrypt(...) or an application-side "
-                "encryptor) and pass the resulting bytes. A str would be "
-                "stored as plain text in a column that only looks encrypted."
+                "the value first with an application-side encryptor and pass "
+                "the resulting bytes. A str would be stored as plain text in "
+                "a column that only looks encrypted."
             )
         # ``memoryview`` rejects anything that is not a bytes-like object, so a
         # value outside the contract (an int, a dict) fails here by name

@@ -1,6 +1,6 @@
 """Soft-delete model + queryset.
 
-Provides ``BaseSoftDeleteModel`` (a ``deleted_at`` column) and
+Provides ``SoftDeleteModel`` (a ``deleted_at`` column) and
 ``SoftDeleteQuerySet`` (auto-filters ``deleted_at IS NULL``).  Every
 ``all()``/``filter()``/``get()``/``count()``/``exists()``/``update()`` call
 on the default manager excludes soft-deleted rows; opt out per-query with
@@ -18,7 +18,7 @@ on the default manager excludes soft-deleted rows; opt out per-query with
 
 Verified against Tortoise ORM 1.1.7 internals: model entry points funnel
 through ``_db_queryset()`` / ``manager.get_queryset()``, so
-``BaseSoftDeleteModel`` overrides the classmethods and ``SoftDeleteQuerySet``
+``SoftDeleteModel`` overrides the classmethods and ``SoftDeleteQuerySet``
 injects the ``deleted_at IS NULL`` condition eagerly at construction time.
 This is what makes ``count()``/``exists()``/``update()``/``delete()`` —
 which snapshot ``_q_objects`` instead of going through
@@ -27,10 +27,9 @@ which snapshot ``_q_objects`` instead of going through
 Usage::
 
     from tortoise import fields
-    from tortoise_extended.models.base import BaseModel
-    from tortoise_extended.models.soft_delete import BaseSoftDeleteModel
+    from tortoise_extended.models.soft_delete import SoftDeleteModel
 
-    class Account(BaseModel, BaseSoftDeleteModel):
+    class Account(SoftDeleteModel):
         name = fields.CharField(max_length=64)
 
         class Meta:
@@ -50,20 +49,19 @@ Usage::
 """
 
 from datetime import UTC, datetime
-from typing import Self, TypeVar, cast, override
+from typing import Self, cast, override
 
 from tortoise import fields
 from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.expressions import Q
-from tortoise.models import Model
+from tortoise.models import Model as TortoiseModel
 from tortoise.queryset import QuerySet, QuerySetSingle
 
 from tortoise_extended._types import RowValue
+from tortoise_extended.models.base import Model
 
-MODEL = TypeVar("MODEL", bound=Model)
 
-
-class SoftDeleteQuerySet(QuerySet[MODEL]):
+class SoftDeleteQuerySet[MODELT: TortoiseModel](QuerySet[MODELT]):
     """QuerySet that excludes soft-deleted rows unless opted out.
 
     The default condition is injected into ``_q_objects`` at construction
@@ -71,7 +69,7 @@ class SoftDeleteQuerySet(QuerySet[MODEL]):
     ``count``, ``exists``, ``update``, ``delete``, ``get``) sees it.
     """
 
-    def __init__(self, model: type[MODEL]) -> None:
+    def __init__(self, model: type[MODELT]) -> None:
         super().__init__(model)
         self._sd_index: int | None = None
         self._sd_mode: int = 0
@@ -80,13 +78,13 @@ class SoftDeleteQuerySet(QuerySet[MODEL]):
             self._sd_index = len(self._q_objects) - 1
 
     @override
-    def _clone(self) -> SoftDeleteQuerySet[MODEL]:
-        qs = cast(SoftDeleteQuerySet[MODEL], super()._clone())
+    def _clone(self) -> SoftDeleteQuerySet[MODELT]:
+        qs = cast(SoftDeleteQuerySet[MODELT], super()._clone())
         qs._sd_index = self._sd_index
         qs._sd_mode = self._sd_mode
         return qs
 
-    def with_deleted(self) -> SoftDeleteQuerySet[MODEL]:
+    def with_deleted(self) -> SoftDeleteQuerySet[MODELT]:
         """Return a clone that includes soft-deleted rows."""
         clone = self._clone()
         if clone._sd_index is not None:
@@ -95,7 +93,7 @@ class SoftDeleteQuerySet(QuerySet[MODEL]):
         clone._sd_mode = 1
         return clone
 
-    def only_deleted(self) -> SoftDeleteQuerySet[MODEL]:
+    def only_deleted(self) -> SoftDeleteQuerySet[MODELT]:
         """Return a clone that matches only soft-deleted rows."""
         clone = self._clone()
         if clone._sd_index is not None:
@@ -152,7 +150,7 @@ class SoftDeleteQuerySet(QuerySet[MODEL]):
         return await super().delete()
 
 
-class BaseSoftDeleteModel(Model):
+class SoftDeleteModel(Model):
     """Abstract base adding soft-delete behavior via ``deleted_at``.
 
     Attributes:
@@ -172,7 +170,7 @@ class BaseSoftDeleteModel(Model):
 
     @classmethod
     @override
-    # QuerySet's MODEL TypeVar is invariant, so a narrower
+    # QuerySet's MODELT type parameter is invariant, so a narrower
     # SoftDeleteQuerySet[Self] return cannot be expressed in the base stub;
     # the widening is intentional (runtime override semantics unchanged).
     def _db_queryset(  # pyright: ignore[reportIncompatibleMethodOverride]

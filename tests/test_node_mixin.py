@@ -1,32 +1,31 @@
 """Unit tests for the graph node primitives in ``tortoise_extended.models.node``.
 
-Covers the split between the pk-free :class:`NodeMixin` and the UUID7
-identity base :class:`BaseNode`, the ``__init_subclass__`` guards, the
-UUID4 ``BaseGraphNodeModel`` compatibility alias, and the
+Covers the split between the plain :class:`NodeMixin` and the UUID7
+identity base :class:`Node`, the ``__init_subclass__`` guards, and the
 :class:`NodeTree` forest builder.  No database is used.
 """
 
 from typing import get_args
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import msgspec
 import pytest
 from tortoise import fields
 
 from tortoise_extended.exceptions import GraphError
-from tortoise_extended.fields.uuid import UUID4Field, UUID7Field
+from tortoise_extended.fields.uuid import UUID7Field
 from tortoise_extended.models import (
-    BaseGraphNodeModel,
-    BaseModel,
-    BaseNode,
+    Model,
+    Node,
     NodeMixin,
     NodeTree,
+    SoftDeleteModel,
 )
 from tortoise_extended.models.mixins import TimestampMixin
 
 
-class UnitHybridNode(BaseModel, NodeMixin):
-    """(BaseModel, NodeMixin) hybrid declaring its own BigInt parent key."""
+class UnitHybridNode(NodeMixin, Model):
+    """(NodeMixin, Model) hybrid declaring its own BigInt parent key."""
 
     parent_id = fields.BigIntField(null=True, db_index=True)
 
@@ -35,12 +34,12 @@ class UnitHybridNode(BaseModel, NodeMixin):
         indexes = ()
 
 
-class TwoIdentityBases(BaseModel, BaseNode):
-    """Documented caveat: two identity bases — the later base's ``id`` wins.
+class TwoIdentityBases(Node, SoftDeleteModel):
+    """Documented caveat: two sibling identity bases — the later base's ``id`` wins.
 
     ``ModelMeta`` merges abstract-base fields by plain assignment, so
-    ``BaseNode`` (listed second) overwrites ``BaseModel``'s BigInt ``id``
-    with its UUID7 field.  Tortoise does not raise for this; the test pins
+    ``SoftDeleteModel`` (listed second) overwrites ``Node``'s UUID7 ``id``
+    with its BigInt field.  Tortoise does not raise for this; the test pins
     the measured behaviour so a future upgrade that starts rejecting the
     combination is caught.
     """
@@ -49,34 +48,42 @@ class TwoIdentityBases(BaseModel, BaseNode):
         abstract = True
 
 
-class TwoIdentityBasesSwapped(BaseNode, BaseModel):
-    """Same caveat, reversed basis order: ``BaseModel`` is later, so BigInt wins."""
+class TwoIdentityBasesSwapped(SoftDeleteModel, Node):
+    """Same caveat, reversed basis order: ``Node`` is later, so UUID7 wins."""
 
     class Meta:
         abstract = True
 
 
-class TestBaseNodeIdentity:
-    """BaseNode: UUID7 identity plus inherited timestamps."""
+class TestNodeIdentity:
+    """Node: UUID7 identity plus inherited timestamps."""
 
     def test_pk_is_uuid7_field(self) -> None:
-        pk_field = BaseNode._meta.fields_map["id"]
+        pk_field = Node._meta.fields_map["id"]
         assert isinstance(pk_field, UUID7Field)
         assert pk_field.pk is True
-        assert BaseNode._meta.pk_attr == "id"
+        assert Node._meta.pk_attr == "id"
+
+    def test_is_a_model_subclass(self) -> None:
+        assert issubclass(Node, Model)
+
+    def test_parent_id_is_a_uuid_column(self) -> None:
+        parent_field = Node._meta.fields_map["parent_id"]
+        assert isinstance(parent_field, fields.UUIDField)
+        assert parent_field.null is True
 
     def test_auto_generates_time_ordered_uuid7(self) -> None:
-        first = BaseNode(name="first")
-        second = BaseNode(name="second")
+        first = Node(name="first")
+        second = Node(name="second")
         assert first.id.version == 7
         assert second.id.version == 7
         # Two consecutively generated ids come out time-ordered.
         assert first.id < second.id
 
     def test_timestamps_inherited_from_timestamp_mixin(self) -> None:
-        assert issubclass(BaseNode, TimestampMixin)
-        created_at = BaseNode._meta.fields_map["created_at"]
-        updated_at = BaseNode._meta.fields_map["updated_at"]
+        assert issubclass(Node, TimestampMixin)
+        created_at = Node._meta.fields_map["created_at"]
+        updated_at = Node._meta.fields_map["updated_at"]
         assert isinstance(created_at, fields.DatetimeField)
         assert isinstance(updated_at, fields.DatetimeField)
         assert created_at.auto_now_add is True
@@ -84,30 +91,34 @@ class TestBaseNodeIdentity:
 
 
 class TestNodeMixinIsPkFree:
-    """NodeMixin carries the shared node fields only — no identity, no time."""
+    """NodeMixin is a plain mixin: shared node fields only — no identity, no time."""
+
+    def test_is_a_plain_class_without_meta(self) -> None:
+        assert not hasattr(NodeMixin, "_meta")
+        assert not issubclass(NodeMixin, Model)
 
     def test_has_no_primary_key_or_id_field(self) -> None:
-        assert "id" not in NodeMixin._meta.fields_map
-        assert [
-            name for name, field in NodeMixin._meta.fields_map.items() if field.pk
-        ] == []
+        assert "id" not in NodeMixin.__annotations__
+        assert not hasattr(NodeMixin, "id")
 
     def test_has_no_timestamp_fields(self) -> None:
-        assert "created_at" not in NodeMixin._meta.fields_map
-        assert "updated_at" not in NodeMixin._meta.fields_map
+        assert not hasattr(NodeMixin, "created_at")
+        assert not hasattr(NodeMixin, "updated_at")
 
     def test_parent_id_is_annotation_only(self) -> None:
-        assert "parent_id" not in NodeMixin._meta.fields_map
+        assert "parent_id" not in NodeMixin.__dict__
         annotation = NodeMixin.__annotations__["parent_id"]
         assert set(get_args(annotation)) == {UUID, int, type(None)}
 
     def test_carries_only_the_shared_node_fields(self) -> None:
-        assert set(NodeMixin._meta.fields_map) == {
+        assert set(UnitHybridNode._meta.fields_map) == {
             "child_count",
             "depth",
+            "id",
             "is_root",
             "metadata_json",
             "namespace",
+            "parent_id",
         }
 
 
@@ -123,10 +134,8 @@ class TestIdentityCombination:
 
     def test_two_identity_bases_do_not_raise_and_later_base_wins(self) -> None:
         """Documented caveat: the later base's ``id`` overwrites the earlier one's."""
-        assert isinstance(TwoIdentityBases._meta.fields_map["id"], UUID7Field)
-        assert isinstance(
-            TwoIdentityBasesSwapped._meta.fields_map["id"], fields.BigIntField
-        )
+        assert isinstance(TwoIdentityBases._meta.fields_map["id"], fields.BigIntField)
+        assert isinstance(TwoIdentityBasesSwapped._meta.fields_map["id"], UUID7Field)
 
 
 class TestInitSubclassGuard:
@@ -135,7 +144,7 @@ class TestInitSubclassGuard:
     def test_concrete_without_indexes_raises(self) -> None:
         with pytest.raises(NotImplementedError, match="redeclare indexes"):
 
-            class NoIndexes(BaseModel, NodeMixin):
+            class NoIndexes(NodeMixin, Model):
                 parent_id = fields.BigIntField(null=True)
 
                 class Meta:
@@ -144,7 +153,7 @@ class TestInitSubclassGuard:
     def test_concrete_without_parent_id_raises(self) -> None:
         with pytest.raises(NotImplementedError, match="must declare a parent_id field"):
 
-            class NoParentId(BaseModel, NodeMixin):
+            class NoParentId(NodeMixin, Model):
                 class Meta:
                     table = "node_mixin_unit_no_parent"
                     indexes = ()
@@ -153,54 +162,41 @@ class TestInitSubclassGuard:
         assert UnitHybridNode.Meta.indexes == ()
         assert UnitHybridNode._meta.indexes == ()
 
+    def test_plain_non_model_subclass_is_exempt(self) -> None:
+        class PlainNode(NodeMixin):
+            pass
 
-class TestGraphNodeCompatibilityAlias:
-    """BaseGraphNodeModel stays on UUID4 identity and warns on subclassing."""
-
-    def test_ids_are_still_uuid4(self) -> None:
-        id_field = BaseGraphNodeModel._meta.fields_map["id"]
-        assert isinstance(id_field, UUID4Field)
-        assert id_field.default is uuid4
-        node = BaseGraphNodeModel(name="legacy")
-        assert node.id.version == 4
-
-    def test_alias_extends_base_node(self) -> None:
-        assert issubclass(BaseGraphNodeModel, BaseNode)
-        assert BaseGraphNodeModel._meta.pk_attr == "id"
-        assert [
-            name
-            for name, field in BaseGraphNodeModel._meta.fields_map.items()
-            if field.pk
-        ] == ["id"]
-
-    def test_subclassing_emits_exactly_one_deprecation_warning(self) -> None:
-        """Subclassing the alias warns once and names BaseNode as replacement."""
-        with pytest.warns(
-            DeprecationWarning,
-            match=r"subclass tortoise_extended\.models\.node\.BaseNode",
-        ) as record:
-
-            class LegacyAliasNode(BaseGraphNodeModel):
-                class Meta:
-                    table = "node_mixin_unit_legacy_alias"
-                    indexes = ()
-
-        assert len(record) == 1
-        # The warning does not stop the subclass from being created.
-        assert issubclass(LegacyAliasNode, BaseNode)
-        assert isinstance(LegacyAliasNode._meta.fields_map["id"], UUID4Field)
+        assert not issubclass(PlainNode, Model)
+        assert not hasattr(PlainNode, "_meta")
 
 
 class TestNodeTree:
     """NodeTree.to_tree: O(n) forest build with promotion and cycle detection."""
 
-    def test_is_a_msgspec_struct_with_an_empty_children_default(self) -> None:
-        assert issubclass(NodeTree, msgspec.Struct)
-        assert NodeTree.__struct_fields__ == ("node", "children")
-        node = UnitHybridNode(id=1, parent_id=None, depth=0)
-        tree = NodeTree(node=node)
-        assert tree.node is node
-        assert tree.children == []
+    def test_is_a_plain_slotted_class_with_a_fresh_children_default(self) -> None:
+        assert not issubclass(NodeTree, msgspec.Struct)
+        assert NodeTree.__slots__ == ("node", "children")
+        assert not hasattr(NodeTree, "__struct_fields__")
+        first_node = UnitHybridNode(id=1, parent_id=None, depth=0)
+        second_node = UnitHybridNode(id=2, parent_id=None, depth=0)
+        first = NodeTree(node=first_node)
+        second = NodeTree(node=second_node)
+        assert first.node is first_node
+        assert first.children == []
+        assert second.children == []
+        assert first.children is not second.children
+
+    def test_supports_positional_construction(self) -> None:
+        parent = UnitHybridNode(id=1, parent_id=None, depth=0)
+        child = UnitHybridNode(id=2, parent_id=1, depth=1)
+        child_tree = NodeTree(child)
+        tree = NodeTree(parent, [child_tree])
+        assert tree.node is parent
+        assert tree.children == [child_tree]
+
+    def test_instance_has_no_dict_with_slots(self) -> None:
+        tree = NodeTree(UnitHybridNode(id=1, parent_id=None, depth=0))
+        assert not hasattr(tree, "__dict__")
 
     def test_nests_children_by_parent_id(self) -> None:
         root = UnitHybridNode(id=1, parent_id=None, depth=0)
@@ -311,7 +307,7 @@ class TestEdgeModelContract:
             UnitHybridNode._require_edge_model()
 
     def test_edge_model_missing_peer_columns_raises(self) -> None:
-        class NotAnEdge(BaseModel):
+        class NotAnEdge(Model):
             """A model that is not usable as an edge table."""
 
             label = fields.CharField(max_length=10)
@@ -320,7 +316,7 @@ class TestEdgeModelContract:
                 table = "node_mixin_unit_not_edge"
                 indexes = ()
 
-        class NodeWithBadEdge(BaseModel, NodeMixin):
+        class NodeWithBadEdge(NodeMixin, Model):
             parent_id = fields.BigIntField(null=True, db_index=True)
             edge_model = NotAnEdge
 

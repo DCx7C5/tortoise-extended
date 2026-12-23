@@ -91,10 +91,21 @@ async def _clean(_db: None) -> AsyncGenerator[None]:
 class TestSparseVectorValidation:
     """``validate_sparse_vector`` / ``to_db_value`` reject bad mappings."""
 
-    @pytest.mark.parametrize("dimensions", [0, -1])
+    @pytest.mark.parametrize("dimensions", [0, -1, True, False, 4.0])
     def test_dimensions_must_be_positive(self, dimensions: int) -> None:
         with pytest.raises(ValueError, match="must be >= 1"):
             SparseVectorField(dimensions=dimensions)
+
+    def test_to_python_value_rejects_invalid_mapping(self) -> None:
+        """A native dict crossing the boundary is revalidated."""
+        field = SparseVectorField(dimensions=DIMENSIONS)
+        with pytest.raises(VectorFieldError, match="outside"):
+            field.to_python_value({0: 0.5})
+        with pytest.raises(VectorFieldError, match="positive ints"):
+            field.to_python_value({"1": 0.5})
+        bad = cast(SparseVectorValue, {1: float("nan")})
+        with pytest.raises(VectorFieldError, match="finite"):
+            field.to_python_value(bad)
 
     @pytest.mark.parametrize(
         "value",

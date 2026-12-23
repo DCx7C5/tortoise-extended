@@ -5,6 +5,8 @@ Tests cache backend, decorators, queryset caching, and model caching.
 
 from uuid import uuid4
 
+import msgspec
+import msgspec.msgpack
 import pytest
 
 from tortoise_extended.cache.base import (
@@ -12,6 +14,7 @@ from tortoise_extended.cache.base import (
     CacheKey,
     CacheNamespace,
     JSONSerializer,
+    MsgPackSerializer,
     NullSerializer,
     PickleSerializer,
     Serializer,
@@ -22,8 +25,8 @@ from tortoise_extended.cache.decorators import (
     cached_method,
     invalidate,
 )
-from tortoise_extended.models.cacheable_model import BaseCacheableModel
-from tortoise_extended.exceptions import CacheError
+from tortoise_extended.exceptions import CacheError, CacheSerializationError
+from tortoise_extended.models.cacheable_model import CacheableModel
 
 # Concrete subclasses with the ABC machinery disabled so the *abstract*
 # method bodies (which raise NotImplementedError) can be invoked directly.
@@ -142,6 +145,106 @@ class TestJSONSerializer:
         uid = uuid4()
         result = s.loads(s.dumps({"id": uid}))
         assert result["id"] == str(uid)
+
+
+class TestMsgPackSerializer:
+    def test_roundtrip(self) -> None:
+        s = MsgPackSerializer()
+        raw_bytes = b"\x00\x01\xff"
+        data = {
+            "str": "text",
+            "int": 42,
+            "float": 3.5,
+            "bool": True,
+            "none": None,
+            "list": [1, "two", None, [3]],
+            "dict": {"nested": {"k": "v"}},
+            "bytes": raw_bytes,
+        }
+        result = s.loads(s.dumps(data))
+        assert result == data
+        assert isinstance(result, dict)
+        decoded_bytes = result["bytes"]
+        assert isinstance(decoded_bytes, bytes)
+        assert decoded_bytes == raw_bytes
+
+    def test_dumps_returns_bytes(self) -> None:
+        s = MsgPackSerializer()
+        assert isinstance(s.dumps({"key": "value"}), bytes)
+
+    def test_out_of_range_int_raises_overflow(self) -> None:
+        s = MsgPackSerializer()
+        with pytest.raises(OverflowError):
+            s.dumps({"huge": 2**64})
+
+    def test_payload_over_max_size_rejected(self) -> None:
+        s = MsgPackSerializer(max_size=64)
+        payload = msgspec.msgpack.encode({"data": "x" * 100})
+        assert len(payload) > 64
+        with pytest.raises(CacheSerializationError, match="payload too large"):
+            s.loads(payload)
+
+    def test_payload_at_max_size_accepted(self) -> None:
+        payload = msgspec.msgpack.encode({"key": "value"})
+        s = MsgPackSerializer(max_size=len(payload))
+        assert s.loads(payload) == {"key": "value"}
+
+    @pytest.mark.parametrize("payload", [b"\xc1", b"\x80\xc0"])
+    def test_malformed_payload_raises_decode_error(self, payload: bytes) -> None:
+        s = MsgPackSerializer()
+        with pytest.raises(msgspec.DecodeError):
+            s.loads(payload)
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            msgspec.msgpack.encode({1: "x"}),
+            msgspec.msgpack.encode({"a": {2: "b"}}),
+        ],
+    )
+    def test_non_string_map_keys_rejected(self, payload: bytes) -> None:
+        s = MsgPackSerializer()
+        with pytest.raises(CacheSerializationError):
+            s.loads(payload)
+
+    @pytest.mark.parametrize("payload", [b"\xd4\x05\x00", b"\x91\xd4\x05\x00"])
+    def test_non_cachevalue_leaf_rejected(self, payload: bytes) -> None:
+        s = MsgPackSerializer()
+        with pytest.raises(CacheSerializationError):
+            s.loads(payload)
+
+    def test_deep_nesting_validated_iteratively(self) -> None:
+        s = MsgPackSerializer()
+        depth = 2000
+        node = s.loads(b"\x91" * depth + b"\xc0")
+        observed_depth = 0
+        while isinstance(node, list):
+            assert len(node) == 1
+            node = node[0]
+            observed_depth += 1
+        assert observed_depth == depth
+        assert node is None
+        with pytest.raises(CacheSerializationError):
+            s.loads(b"\x91" * depth + b"\xd4\x05\x00")
+
+    def test_exists_in_cache_package(self) -> None:
+        from tortoise_extended import cache
+        from tortoise_extended.cache import (
+            MsgPackSerializer as ExportedMsgPackSerializer,
+        )
+
+        assert ExportedMsgPackSerializer is MsgPackSerializer
+        assert "MsgPackSerializer" in cache.__all__
+
+    def test_backend_wiring(self) -> None:
+        backend = MockRedisBackend(serializer=MsgPackSerializer())
+        assert isinstance(backend.serializer, MsgPackSerializer)
+        payload = backend.serialize({"bytes": b"\x00\x01\xff"})
+        assert isinstance(payload, bytes)
+        decoded = backend.deserialize(payload)
+        assert isinstance(decoded, dict)
+        assert decoded == {"bytes": b"\x00\x01\xff"}
+        assert isinstance(decoded["bytes"], bytes)
 
 
 class TestPickleSerializer:
@@ -820,17 +923,17 @@ class TestCacheableModelKeyNamespace:
     invalidation must key on the real pk field name."""
 
     def test_get_and_filter_keys_are_distinct(self):
-        key_get = BaseCacheableModel._cache_key_for("get", id="1")
-        key_filter = BaseCacheableModel._cache_key_for("filter", id="1")
+        key_get = CacheableModel._cache_key_for("get", id="1")
+        key_filter = CacheableModel._cache_key_for("filter", id="1")
         assert key_get != key_filter
-        assert key_get == "18:BaseCacheableModel:3:get:2:id:1:1"
-        assert key_filter == "18:BaseCacheableModel:6:filter:2:id:1:1"
+        assert key_get == "14:CacheableModel:3:get:2:id:1:1"
+        assert key_filter == "14:CacheableModel:6:filter:2:id:1:1"
 
     def test_key_uses_given_pk_field_name(self):
         # Invalidation now passes the model's pk_attr instead of hardcoded "id"
-        key = BaseCacheableModel._cache_key_for("get", uid="abc")
-        assert key == "18:BaseCacheableModel:3:get:3:uid:3:abc"
-        assert key != BaseCacheableModel._cache_key_for("get", id="abc")
+        key = CacheableModel._cache_key_for("get", uid="abc")
+        assert key == "14:CacheableModel:3:get:3:uid:3:abc"
+        assert key != CacheableModel._cache_key_for("get", id="abc")
 
 
 class TestSingleFlight:

@@ -1,4 +1,4 @@
-"""Integration tests for ``BaseUnifiedNode`` — the BigInt-keyed node base.
+"""Integration tests for ``UnifiedNode`` — the BigInt-keyed node base.
 
 Requires the docker stack (see ``docker-compose.dev.yml``): PostgreSQL on
 ``127.0.0.1:5434``, database ``tortoise_test_unified``.  The module skips when
@@ -15,14 +15,23 @@ from tortoise import Tortoise
 from tortoise import fields as tf
 
 import tortoise_extended  # noqa: F401 — apply patches
+from tortoise_extended import Graph
+from tortoise_extended.exceptions import GraphError, GraphTraversalError
+from tortoise_extended.expressions._node_key import node_key_column
+from tortoise_extended.expressions.graph_traversal import GraphTraversal
 from tortoise_extended.fields.uuid import UUID7Field
-from tortoise_extended.models import BaseUnifiedNode, NodeMixin, UnifiedIdModel
+from tortoise_extended.models import (
+    Edge,
+    NodeMixin,
+    UnifiedIdModel,
+    UnifiedNode as UnifiedNodeBase,
+)
 from tests._pg_env import database_url, pg_skip_reason
 
 # --- Test model ------------------------------------------------------------
 
 
-class UnifiedNode(BaseUnifiedNode):
+class UnifiedNode(UnifiedNodeBase):
     """Concrete BigInt-keyed node: only ``Meta.table`` and ``Meta.indexes``."""
 
     name = tf.CharField(max_length=64, description="Human-readable node name")
@@ -30,6 +39,17 @@ class UnifiedNode(BaseUnifiedNode):
     class Meta:
         table = "unified_nodes"
         indexes = (("namespace", "depth"),)
+
+
+class UnifiedEdge(Edge):
+    """UUID-endpoint edge model for the ``UnifiedNode`` uid edge helpers."""
+
+    class Meta:
+        table = "unified_node_edges"
+        indexes = ()
+
+
+UnifiedNode.edge_model = UnifiedEdge
 
 
 # --- Config — skip entire module if PG is not available --------------------
@@ -47,7 +67,7 @@ pytestmark = pytest.mark.skipif(
 
 # --- Fixtures --------------------------------------------------------------
 
-_TABLES = ("unified_nodes",)
+_TABLES = ("unified_nodes", "unified_node_edges")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -73,7 +93,7 @@ async def _init_db() -> AsyncGenerator[None, None]:
 async def _clean_tables() -> AsyncGenerator[None, None]:
     """Truncate the node table before every test."""
     conn = Tortoise.get_connection("default")
-    await conn.execute_query("TRUNCATE unified_nodes CASCADE")
+    await conn.execute_query("TRUNCATE unified_nodes, unified_node_edges CASCADE")
     yield
 
 
@@ -89,7 +109,7 @@ async def _seed_chain() -> tuple[UnifiedNode, UnifiedNode, UnifiedNode]:
 
 
 class TestUnifiedNodeShape:
-    """BaseUnifiedNode merges BigInt identity, UUID7 uid and NodeMixin."""
+    """UnifiedNode merges BigInt identity, UUID7 uid and NodeMixin."""
 
     def test_identity_is_bigint_pk_plus_uuid7_uid(self) -> None:
         fields_map = UnifiedNode._meta.fields_map
@@ -111,8 +131,8 @@ class TestUnifiedNodeShape:
         assert UnifiedNode.ordering_field == "id"
 
     def test_base_is_abstract_and_declares_the_index(self) -> None:
-        assert BaseUnifiedNode.Meta.abstract is True
-        assert BaseUnifiedNode.Meta.indexes == (("namespace", "depth"),)
+        assert UnifiedNodeBase.Meta.abstract is True
+        assert UnifiedNodeBase.Meta.indexes == (("namespace", "depth"),)
 
     async def test_postgres_column_types(self) -> None:
         conn = Tortoise.get_connection("default")
@@ -211,15 +231,109 @@ class TestThreeLevelTree:
         assert rows[0]["total"] == rows[0]["distinct_uids"] == len(nodes)
 
 
+# --- node_key and uid-keyed edge helpers ----------------------------------
+
+
+class TestUidNodeKey:
+    """Traversal / Graph / edge helpers use ``uid`` for UUID endpoints."""
+
+    def test_default_node_key_rejected_for_uuid_endpoints(self) -> None:
+        with pytest.raises(GraphTraversalError, match="not a UUID field"):
+            GraphTraversal(UnifiedNode, UnifiedEdge)
+        with pytest.raises(GraphTraversalError, match="not a UUID field"):
+            Graph(UnifiedNode, UnifiedEdge)
+
+    def test_uid_node_key_resolves(self) -> None:
+        assert node_key_column(UnifiedNode, "uid", edge_model=UnifiedEdge) == (
+            "uid",
+            '"uid"',
+        )
+        with pytest.raises(GraphTraversalError, match="not a UUID field"):
+            node_key_column(UnifiedNode, edge_model=UnifiedEdge)
+
+    async def test_edge_helpers_store_and_filter_uid(self) -> None:
+        a = await UnifiedNode.create(namespace="shop", is_root=True, name="a")
+        b = await UnifiedNode.create(namespace="shop", is_root=True, name="b")
+
+        edge = await a.connect(b, edge_type="cites")
+        assert edge.source_id == a.uid
+        assert edge.target_id == b.uid
+        assert edge.source_id != a.pk
+
+        peers = await a.neighbours()
+        assert [node.uid for node in peers] == [b.uid]
+        assert await a.delete_edges() == 1
+        assert await UnifiedEdge.all().count() == 0
+
+    async def test_edge_helper_disconnect_filters_by_uid(self) -> None:
+        a = await UnifiedNode.create(namespace="shop", is_root=True, name="a")
+        b = await UnifiedNode.create(namespace="shop", is_root=True, name="b")
+        _ = await a.connect(b, edge_type="cites")
+        _ = await a.connect(b, edge_type="mentions")
+
+        assert await a.disconnect(b, edge_type="cites") == 1
+
+        remaining = await UnifiedEdge.all()
+        assert len(remaining) == 1
+        assert remaining[0].source_id == a.uid
+        assert remaining[0].target_id == b.uid
+        assert remaining[0].edge_type == "mentions"
+
+    async def test_unpersisted_node_rejected_by_edge_helpers(self) -> None:
+        saved = await UnifiedNode.create(namespace="shop", is_root=True, name="saved")
+        unsaved = UnifiedNode(namespace="shop", is_root=True, name="unsaved")
+        assert unsaved.pk is None
+        assert unsaved._saved_in_db is not True
+
+        with pytest.raises(GraphError, match="unpersisted"):
+            await unsaved.connect(saved, edge_type="cites")
+
+    async def test_uid_node_key_traversal_walks_uid(self) -> None:
+        a = await UnifiedNode.create(namespace="shop", is_root=True, name="a")
+        b = await UnifiedNode.create(namespace="shop", is_root=True, name="b")
+        _ = await a.connect(b, edge_type="cites")
+
+        rows = await GraphTraversal(
+            UnifiedNode, UnifiedEdge, node_key="uid"
+        ).descendants(a.uid)
+
+        assert [(row.id, row.name) for row in rows] == [(b.uid, "b")]
+        assert isinstance(rows[0].id, UUID)
+
+    async def test_graph_facade_node_key_uid_links_and_reads(self) -> None:
+        a = await UnifiedNode.create(namespace="shop", is_root=True, name="a")
+        b = await UnifiedNode.create(namespace="shop", is_root=True, name="b")
+        graph = Graph(UnifiedNode, UnifiedEdge, namespace="shop", node_key="uid")
+
+        edge = await graph.link(a, b, edge_type="cites")
+
+        assert edge.source_id == a.uid
+        assert edge.target_id == b.uid
+        outgoing = await graph.neighbours(a, direction="outgoing")
+        assert [node.uid for node in outgoing] == [b.uid]
+        path = await graph.shortest_path(a, b)
+        assert [node.uid for node in path] == [a.uid, b.uid]
+
+    async def test_unpersisted_node_rejected_by_graph(self) -> None:
+        saved = await UnifiedNode.create(namespace="shop", is_root=True, name="saved")
+        unsaved = UnifiedNode(namespace="shop", is_root=True, name="unsaved")
+        graph = Graph(UnifiedNode, UnifiedEdge, namespace="shop", node_key="uid")
+
+        assert unsaved.pk is None
+        assert unsaved._saved_in_db is not True
+        with pytest.raises(GraphError, match="unpersisted"):
+            await graph.link(unsaved, saved, edge_type="cites")
+
+
 # --- Exports ---------------------------------------------------------------
 
 
 class TestExports:
-    """BaseUnifiedNode is re-exported from the models package and top level."""
+    """``UnifiedNode`` is exported from the models package only."""
 
     def test_exports(self) -> None:
-        from tortoise_extended import BaseUnifiedNode as TopLevel
-        from tortoise_extended.models import BaseUnifiedNode as ModelsLevel
+        from tortoise_extended.models import UnifiedNode as ModelsLevel
 
-        assert TopLevel is BaseUnifiedNode
-        assert ModelsLevel is BaseUnifiedNode
+        assert ModelsLevel is UnifiedNodeBase
+        assert not hasattr(tortoise_extended, "UnifiedNode")
+        assert "UnifiedNode" not in tortoise_extended.__all__

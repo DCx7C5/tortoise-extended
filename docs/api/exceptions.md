@@ -26,6 +26,7 @@ TortoiseExtendedError
 ├── GraphError
 │   ├── GraphTraversalError
 │   └── HierarchyError
+├── PolymorphicRefError
 ├── RecursiveCTEError
 ├── HybridSearchError
 ├── PgCryptoError
@@ -50,8 +51,9 @@ TortoiseExtendedError
 | `VectorFieldError` | `VectorField` receives an invalid dimension or value |
 | `LTreeFieldError` | `LTreeField` path validation fails |
 | `IndexDefinitionError` | an index uses an invalid distance metric |
-| `GraphTraversalError` | traversal parameters are inconsistent |
+| `GraphTraversalError` | traversal parameters are inconsistent (unknown edge fields, invalid `node_key`, unsupported `direction`/`distance_metric`, a default non-UUID key against UUID endpoint columns) |
 | `HierarchyError` | a hierarchy move/operation is invalid (e.g. moving a node into its own descendant) |
+| `PolymorphicRefError` | a polymorphic reference cannot be built or resolved: `set_ref` given a non-UUID pk / unpersisted target / `None` identifier; `ref_label` on a model whose `_meta.app` is unset; `resolve_ref_model` with a malformed `"app.Model"` label, uninitialized `Tortoise.apps`, or unknown app/model |
 | `RecursiveCTEError` | a CTE is built without an anchor or union query |
 | `HybridSearchError` | `HybridSearch` gets an unsupported `distance_metric` |
 | `PgCryptoError` | a pgcrypto helper (`Digest`, `DigestHex`, `HMACDigest`) gets an algorithm outside the six pgcrypto accepts (`md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`), rejected at construction time |
@@ -67,7 +69,7 @@ TortoiseExtendedError
 
 ## Fail-open cache behavior
 
-Cache reads and writes are fail-open: the cache decorators, `BaseCacheableModel`,
+Cache reads and writes are fail-open: the cache decorators, `CacheableModel`,
 and `CachedQuerySet` catch `CacheError` (covering both domain errors and
 translated Redis infrastructure failures) and fall back to the database —
 they never fail the primary operation because of a cache problem.

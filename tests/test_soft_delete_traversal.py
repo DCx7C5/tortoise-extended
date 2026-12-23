@@ -26,7 +26,10 @@ import tortoise_extended  # noqa: F401 - apply patches
 from tortoise_extended import VectorField
 from tortoise_extended.expressions._edge_filter import et_clause, live_predicate
 from tortoise_extended.expressions._soft_delete import soft_delete_column
-from tortoise_extended.expressions.graph_traversal import GraphTraversal
+from tortoise_extended.expressions.graph_traversal import (
+    DEPTH_WARN_THRESHOLD,
+    GraphTraversal,
+)
 from tortoise_extended.expressions.graph_vector_search import GraphVectorSearch
 from tortoise_extended.expressions.pathfinding import all_paths, shortest_path
 from tests._pg_env import database_url, pg_skip_reason
@@ -56,6 +59,7 @@ class SdNode(Model):
     id = fields.IntField(primary_key=True)
     name = fields.CharField(max_length=50)
     depth = fields.IntField(default=0)
+    namespace = fields.CharField(max_length=100, default="default")
     deleted_at = fields.DatetimeField(null=True)
 
     class Meta:
@@ -70,6 +74,7 @@ class SdEdge(Model):
     target_id = fields.IntField()
     edge_type = fields.CharField(max_length=20, default="rel")
     is_bidirectional = fields.BooleanField(default=False)
+    namespace = fields.CharField(max_length=100, default="default")
     deleted_at = fields.DatetimeField(null=True)
 
     class Meta:
@@ -272,6 +277,16 @@ async def _ids(rows) -> list[int]:
     return sorted(row.id for row in rows)
 
 
+async def _deep_chain(length: int) -> list[SdNode]:
+    """Seed a linear live chain of *length* ``SdNode`` rows (ids 1..length)."""
+    nodes = [
+        await SdNode.create(id=i + 1, name=f"n{i}", depth=i) for i in range(length)
+    ]
+    for i in range(length - 1):
+        await SdEdge.create(source_id=nodes[i].id, target_id=nodes[i + 1].id)
+    return nodes
+
+
 # ---------------------------------------------------------------------------
 # Predicate helper - pure unit tests (no DB needed, but skipped with the module)
 # ---------------------------------------------------------------------------
@@ -285,6 +300,17 @@ class TestLivePredicate:
     def test_predicate_uses_the_projected_column(self) -> None:
         """A renamed soft-delete field is filtered by its mapped column."""
         assert live_predicate("n", "removed_at") == "n.removed_at IS NULL"
+
+    def test_predicate_quotes_non_bare_column(self) -> None:
+        """Columns that would fold differently unquoted are double-quoted."""
+        assert live_predicate("n", "RemovedAt") == 'n."RemovedAt" IS NULL'
+        assert live_predicate("n", "order") == 'n."order" IS NULL'
+
+    def test_predicate_quotes_non_bare_column_names(self) -> None:
+        """Mixed-case, spaced or otherwise non-bare columns are double-quoted."""
+        assert live_predicate("n", "DeletedAt") == 'n."DeletedAt" IS NULL'
+        assert live_predicate("n", "deleted at") == 'n."deleted at" IS NULL'
+        assert live_predicate("n", 'we"ird') == 'n."we""ird" IS NULL'
 
     def test_et_clause_without_filters_is_empty(self) -> None:
         assert et_clause(None, 3) == ("", [])
@@ -496,3 +522,89 @@ class TestDeletedAtFieldMappedElsewhere:
             deleted_at=_tombstone()
         )
         assert await _ids(await traversal.descendants(1, max_depth=5)) == []
+
+
+# ---------------------------------------------------------------------------
+# Depth warning — measured on the returned (live) rows only
+# ---------------------------------------------------------------------------
+
+
+class TestDepthWarningWithSoftDelete:
+    """Tombstones shorten the walk, so the measured depth drops below the guard."""
+
+    @pytest.mark.asyncio
+    async def test_tombstone_shortens_measured_depth_below_threshold(self) -> None:
+        nodes = await _deep_chain(DEPTH_WARN_THRESHOLD + 1)
+        traversal = GraphTraversal(SdNode, SdEdge)
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphTraversal\.descendants.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            deep = await traversal.descendants(nodes[0].id, max_depth=10)
+        assert len(deep) == DEPTH_WARN_THRESHOLD
+        # Tombstone the third node: the walk stops after the first live
+        # descendant (depth 1) -> silent.
+        await SdNode.filter(id=nodes[2].id).update(deleted_at=_tombstone())
+        shallow = await traversal.descendants(nodes[0].id, max_depth=10)
+        assert len(shallow) == 1
+
+    @pytest.mark.asyncio
+    async def test_vector_search_warns_on_deep_live_chain(self) -> None:
+        for nid in range(1, DEPTH_WARN_THRESHOLD + 2):
+            await VecNode.create(id=nid, name=f"n{nid}", embedding=[1.0, 0.0])
+        for nid in range(1, DEPTH_WARN_THRESHOLD + 1):
+            await VecEdge.create(source_id=nid, target_id=nid + 1)
+
+        def search() -> GraphVectorSearch:
+            return GraphVectorSearch(
+                VecNode,
+                VecEdge,
+                query_vector=[1.0, 0.0],
+                seed_id=1,
+                max_hops=DEPTH_WARN_THRESHOLD,
+                direction="outgoing",
+                distance_metric="l2",
+                max_results=10,
+            )
+
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphVectorSearch\.search.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            hits = await search().search()
+        assert len(hits) == DEPTH_WARN_THRESHOLD + 1
+        # Tombstone node 2: the reachable depth drops to 1 -> silent.
+        await VecNode.filter(id=2).update(deleted_at=_tombstone())
+        hits = await search().search()
+        assert len(hits) == 1
+
+
+# ---------------------------------------------------------------------------
+# Namespace + soft-delete combined
+# ---------------------------------------------------------------------------
+
+
+class TestNamespaceWithSoftDelete:
+    """A model with both columns applies the namespace and tombstone filters."""
+
+    @pytest.mark.asyncio
+    async def test_namespace_and_tombstone_both_filter(self) -> None:
+        await SdNode.create(id=1, name="a1", depth=0, namespace="tenant-a")
+        await SdNode.create(id=2, name="a2", depth=1, namespace="tenant-a")
+        await SdNode.create(id=3, name="b1", depth=0, namespace="tenant-b")
+        await SdNode.create(id=4, name="b2", depth=1, namespace="tenant-b")
+        await SdEdge.create(source_id=1, target_id=2, namespace="tenant-a")
+        await SdEdge.create(source_id=3, target_id=4, namespace="tenant-b")
+
+        tenant_a = GraphTraversal(SdNode, SdEdge, namespace="tenant-a")
+        tenant_b = GraphTraversal(SdNode, SdEdge, namespace="tenant-b")
+
+        assert await _ids(await tenant_a.descendants(1, max_depth=5)) == [2]
+        assert await _ids(await tenant_b.descendants(3, max_depth=5)) == [4]
+        # Cross-tenant start: the other tenant's chain is invisible.
+        assert await _ids(await tenant_a.descendants(3, max_depth=5)) == []
+
+        # A tombstone in the scoped tenant hides the node for that tenant only.
+        await SdNode.filter(id=2).update(deleted_at=_tombstone())
+        assert await _ids(await tenant_a.descendants(1, max_depth=5)) == []
+        assert await _ids(await tenant_b.descendants(3, max_depth=5)) == [4]

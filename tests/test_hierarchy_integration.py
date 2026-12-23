@@ -1,4 +1,4 @@
-"""Integration tests for LTreeField filters and BaseHierarchyModel against live PostgreSQL.
+"""Integration tests for LTreeField filters and HierarchyModel against live PostgreSQL.
 
 Requires the docker stack (see ``docker-compose.dev.yml``): PostgreSQL 18 on
 ``127.0.0.1:5434`` with the ``ltree`` extension, database ``tortoise_test``.
@@ -12,7 +12,7 @@ from tortoise import Tortoise
 
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise_extended.exceptions import HierarchyError
-from tortoise_extended.models import BaseHierarchyModel
+from tortoise_extended.models import HierarchyModel
 from tortoise_extended.indexes.ltree_index import GiSTIndex
 from tests._pg_env import database_url, pg_skip_reason
 
@@ -35,8 +35,8 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 
-class Category(BaseHierarchyModel):
-    """BaseHierarchyModel subclass under test."""
+class Category(HierarchyModel):
+    """HierarchyModel subclass under test."""
 
     class Meta:
         table = "hierarchy_it_categories"
@@ -181,12 +181,12 @@ class TestLTreeFilters:
 
 
 # ---------------------------------------------------------------------------
-# BaseHierarchyModel methods — the C4 failure surface
+# HierarchyModel methods — the C4 failure surface
 # ---------------------------------------------------------------------------
 
 
 class TestHierarchyModelQueries:
-    """BaseHierarchyModel ancestor/descendant traversal against real PostgreSQL."""
+    """HierarchyModel ancestor/descendant traversal against real PostgreSQL."""
 
     @pytest.mark.asyncio
     async def test_get_ancestors(self) -> None:
@@ -245,7 +245,7 @@ class TestHierarchyModelQueries:
 
 
 class TestHierarchyMutations:
-    """BaseHierarchyModel subtree moves and validation against real PostgreSQL."""
+    """HierarchyModel subtree moves and validation against real PostgreSQL."""
 
     @pytest.mark.asyncio
     async def test_move_to(self) -> None:
@@ -407,7 +407,7 @@ class TestHierarchyMutations:
 
 
 class TestHierarchyEdgeBranches:
-    """Coverage for the defensive/edge branches of BaseHierarchyModel helpers."""
+    """Coverage for the defensive/edge branches of HierarchyModel helpers."""
 
     @pytest.mark.asyncio
     async def test_get_ancestors_empty_path(self) -> None:

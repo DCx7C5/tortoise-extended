@@ -16,7 +16,9 @@ from uuid import uuid4
 import pytest
 
 from tortoise_extended._types import RowMapping, RowValue
+from tortoise_extended.exceptions import GraphTraversalError
 from tortoise_extended.expressions.graph_traversal import (
+    DEPTH_WARN_THRESHOLD,
     GraphTraversal,
     NeighborNode,
     TraversalNode,
@@ -32,15 +34,18 @@ class FakeConn:
     """Returns a canned ``execute_query`` result.
 
     GraphTraversal unpacks the result as ``_, results = await conn.execute_query(sql, params)``,
-    so the fake must return a 2-tuple ``(status, rows)``.
+    so the fake must return a 2-tuple ``(status, rows)``. Every call's
+    ``(sql, args)`` is recorded so SQL-shape tests can inspect it.
     """
 
     def __init__(self, rows: Sequence[RowMapping | tuple[RowValue, ...]]) -> None:
         self.rows = rows
+        self.calls: list[tuple[str, list[RowValue]]] = []
 
     async def execute_query(
-        self, _sql: str, *_args: RowValue
+        self, sql: str, params: list[RowValue] | None = None
     ) -> tuple[int, Sequence[RowMapping | tuple[RowValue, ...]]]:
+        self.calls.append((sql, list(params or [])))
         return (0, self.rows)
 
 
@@ -57,13 +62,14 @@ class FakeConnections:
 def _patch_connections(
     monkeypatch: pytest.MonkeyPatch,
     rows: Sequence[RowMapping | tuple[RowValue, ...]],
-) -> None:
+) -> FakeConnections:
     """Replace ``connections`` in graph_traversal module with a fake."""
     conn = FakeConn(rows)
     holder = FakeConnections(conn)
     monkeypatch.setattr(
         "tortoise_extended.expressions.graph_traversal.connections", holder
     )
+    return holder
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +103,45 @@ class _FakeEdgeModel:
             "is_bidirectional": None,
         },
     )
+
+
+class _FakeNsNodeModel:
+    """Node model projecting a ``namespace`` column."""
+
+    _meta = _FakeMeta(
+        "ns_nodes",
+        {"id": None, "name": None, "depth": None, "namespace": None},
+    )
+
+
+class _FakeNsEdgeModel:
+    """Edge model projecting a ``namespace`` column."""
+
+    _meta = _FakeMeta(
+        "ns_edges",
+        {
+            "source_id": None,
+            "target_id": None,
+            "edge_type": None,
+            "is_bidirectional": None,
+            "namespace": None,
+        },
+    )
+
+
+class _FakeRenamedNsNodeModel:
+    """``tenant`` field mapped onto the ``namespace`` column."""
+
+    _meta = _FakeMeta(
+        "ns_renamed_nodes",
+        {"id": None, "name": None, "depth": None, "tenant": None},
+    )
+    _meta.fields_db_projection = {
+        "id": "id",
+        "name": "name",
+        "depth": "depth",
+        "tenant": "namespace",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +352,253 @@ class TestNonExistentNode:
         trav = GraphTraversal(_FakeNodeModel, _FakeEdgeModel)  # type: ignore[arg-type]
         result = _run_async(trav.neighbors(uuid4(), direction="both"))
         assert result == []
+
+
+# ---------------------------------------------------------------------------
+# Depth guard warning — at threshold vs below threshold
+# ---------------------------------------------------------------------------
+
+
+class TestDepthWarning:
+    """Depth guard warns only when a returned node reaches the threshold."""
+
+    def test_ancestors_warns_at_threshold(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+        rows: list[RowMapping] = [
+            {
+                "id": nid,
+                "name": "deep",
+                "depth": DEPTH_WARN_THRESHOLD,
+                "path_depth": DEPTH_WARN_THRESHOLD,
+            }
+        ]
+        _patch_connections(monkeypatch, rows)
+
+        trav = GraphTraversal(_FakeNodeModel, _FakeEdgeModel)  # type: ignore[arg-type]
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphTraversal\.ancestors.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            result = _run_async(trav.ancestors(nid, max_depth=10))
+
+        assert len(result) == 1
+
+    def test_ancestors_silent_below_threshold(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+        rows: list[RowMapping] = [
+            {
+                "id": nid,
+                "name": "shallow",
+                "depth": DEPTH_WARN_THRESHOLD - 2,
+                "path_depth": DEPTH_WARN_THRESHOLD - 1,
+            }
+        ]
+        _patch_connections(monkeypatch, rows)
+
+        trav = GraphTraversal(_FakeNodeModel, _FakeEdgeModel)  # type: ignore[arg-type]
+        # filterwarnings = ["error"]: any spurious warning fails the test.
+        result = _run_async(trav.ancestors(nid, max_depth=10))
+
+        assert len(result) == 1
+
+    def test_descendants_warns_at_threshold(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+        rows: list[RowMapping] = [
+            {
+                "id": uuid4(),
+                "name": "deep",
+                "depth": DEPTH_WARN_THRESHOLD,
+                "path_depth": DEPTH_WARN_THRESHOLD,
+            }
+        ]
+        _patch_connections(monkeypatch, rows)
+
+        trav = GraphTraversal(_FakeNodeModel, _FakeEdgeModel)  # type: ignore[arg-type]
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphTraversal\.descendants.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            result = _run_async(trav.descendants(nid, max_depth=10))
+
+        assert len(result) == 1
+
+    def test_descendants_silent_below_threshold(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+        rows: list[RowMapping] = [
+            {
+                "id": uuid4(),
+                "name": "shallow",
+                "depth": 1,
+                "path_depth": DEPTH_WARN_THRESHOLD - 1,
+            }
+        ]
+        _patch_connections(monkeypatch, rows)
+
+        trav = GraphTraversal(_FakeNodeModel, _FakeEdgeModel)  # type: ignore[arg-type]
+        result = _run_async(trav.descendants(nid, max_depth=10))
+
+        assert len(result) == 1
+
+    def test_neighbors_warns_at_threshold(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+        rows: list[RowMapping] = [
+            {
+                "id": uuid4(),
+                "name": "deep",
+                "depth": DEPTH_WARN_THRESHOLD,
+                "hops": DEPTH_WARN_THRESHOLD,
+            }
+        ]
+        _patch_connections(monkeypatch, rows)
+
+        trav = GraphTraversal(_FakeNodeModel, _FakeEdgeModel)  # type: ignore[arg-type]
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphTraversal\.neighbors.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            result = _run_async(trav.neighbors(nid, direction="both", max_depth=10))
+
+        assert len(result) == 1
+
+    def test_neighbors_silent_below_threshold(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+        rows: list[RowMapping] = [
+            {
+                "id": uuid4(),
+                "name": "shallow",
+                "depth": 1,
+                "hops": DEPTH_WARN_THRESHOLD - 1,
+            }
+        ]
+        _patch_connections(monkeypatch, rows)
+
+        trav = GraphTraversal(_FakeNodeModel, _FakeEdgeModel)  # type: ignore[arg-type]
+        result = _run_async(trav.neighbors(nid, direction="both"))
+
+        assert len(result) == 1
+
+
+# ---------------------------------------------------------------------------
+# Namespace scoping — validation, SQL shape, unchanged SQL without a column
+# ---------------------------------------------------------------------------
+
+
+class TestNamespaceScope:
+    """Namespace validation and the parameterized predicate on the CTE walks."""
+
+    @pytest.mark.parametrize("namespace", ["", "   "])
+    def test_blank_namespace_raises(self, namespace: str) -> None:
+        with pytest.raises(
+            GraphTraversalError, match="namespace must be a non-empty string"
+        ):
+            GraphTraversal(  # type: ignore[arg-type]
+                _FakeNodeModel, _FakeEdgeModel, namespace=namespace
+            )
+
+    def test_model_without_namespace_column_keeps_sql_identical(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+
+        def capture(
+            namespace: str | None,
+        ) -> list[tuple[str, list[RowValue]]]:
+            holder = _patch_connections(monkeypatch, [])
+            trav = GraphTraversal(  # type: ignore[arg-type]
+                _FakeNodeModel, _FakeEdgeModel, namespace=namespace
+            )
+            _run_async(trav.ancestors(nid, max_depth=5))
+            _run_async(trav.descendants(nid, max_depth=5))
+            _run_async(trav.neighbors(nid, direction="both"))
+            calls = holder.conn.calls
+            cycle_holder = _patch_connections(monkeypatch, [{"has_cycle": False}])
+            _run_async(trav.has_cycle())
+            return calls + cycle_holder.conn.calls
+
+        assert capture("tenant-a") == capture(None)
+
+    def test_namespace_predicate_binds_node_and_edge_columns(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+        holder = _patch_connections(monkeypatch, [])
+        trav = GraphTraversal(  # type: ignore[arg-type]
+            _FakeNsNodeModel, _FakeNsEdgeModel, namespace="tenant-a"
+        )
+
+        _run_async(trav.ancestors(nid, max_depth=5))
+        sql, params = holder.conn.calls[0]
+        assert 'n."namespace" = $3' in sql
+        assert 'e."namespace" = $3' in sql
+        assert params == [nid, 5, "tenant-a"]
+
+        _run_async(trav.descendants(nid, max_depth=5))
+        sql, params = holder.conn.calls[1]
+        assert 'n."namespace" = $3' in sql
+        assert 'e."namespace" = $3' in sql
+        assert params == [nid, 5, "tenant-a"]
+
+        _run_async(trav.neighbors(nid, direction="both"))
+        sql, params = holder.conn.calls[2]
+        assert 'n."namespace" = $3' in sql
+        assert 'e."namespace" = $3' in sql
+        assert params == [nid, 1, "tenant-a"]
+
+    def test_namespace_placeholder_follows_edge_type_param(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+        holder = _patch_connections(monkeypatch, [])
+        trav = GraphTraversal(  # type: ignore[arg-type]
+            _FakeNsNodeModel, _FakeNsEdgeModel, namespace="tenant-a"
+        )
+
+        _run_async(trav.descendants(nid, max_depth=5, edge_type="parent"))
+        sql, params = holder.conn.calls[0]
+        assert 'n."namespace" = $4' in sql
+        assert 'e."namespace" = $4' in sql
+        assert params == [nid, 5, "parent", "tenant-a"]
+
+    def test_has_cycle_scopes_the_edge_column_only(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        holder = _patch_connections(monkeypatch, [{"has_cycle": False}])
+        trav = GraphTraversal(  # type: ignore[arg-type]
+            _FakeNsNodeModel, _FakeNsEdgeModel, namespace="tenant-a"
+        )
+
+        _run_async(trav.has_cycle())
+        sql, params = holder.conn.calls[0]
+        assert 'e."namespace" = $2' in sql
+        assert 'n."namespace"' not in sql
+        assert params == [20, "tenant-a"]
+
+    def test_renamed_namespace_field_uses_projected_column(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        nid = uuid4()
+        holder = _patch_connections(monkeypatch, [])
+        trav = GraphTraversal(  # type: ignore[arg-type]
+            _FakeRenamedNsNodeModel, _FakeEdgeModel, namespace="tenant-a"
+        )
+
+        _run_async(trav.descendants(nid, max_depth=5))
+        sql, params = holder.conn.calls[0]
+        assert 'n."namespace" = $3' in sql
+        assert '"tenant"' not in sql
+        assert params == [nid, 5, "tenant-a"]
 
 
 # ---------------------------------------------------------------------------

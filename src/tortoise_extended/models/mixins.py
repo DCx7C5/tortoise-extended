@@ -2,16 +2,15 @@
 
 Tortoise documents ``auto_now_add``/``auto_now`` but ships no ready-made
 mixin — this is the canonical one, timezone-aware.  Stackable with any
-abstract base (:class:`~tortoise_extended.models.base.BaseModel` or plain
-``tortoise.models.Model``).
+identity base (:class:`~tortoise_extended.models.base.Model` or plain
+``tortoise.models.Model``); field-only mixins stay after the base.
 
 Usage::
 
     from tortoise import fields
-    from tortoise_extended.models.base import BaseModel
-    from tortoise_extended.models.mixins import TimestampMixin
+    from tortoise_extended.models import Model, TimestampMixin
 
-    class Account(BaseModel, TimestampMixin):
+    class Account(Model, TimestampMixin):
         name = fields.CharField(max_length=64)
 
         class Meta:
@@ -27,6 +26,11 @@ class TimestampMixin:
     Attributes:
         created_at: Set automatically on first insert.
         updated_at: Set automatically on every save/update.
+
+    Note:
+        On a partial/deferred instance (``.only()`` / ``.defer()``) these
+        plain-mixin fields are not loaded: include them in the load or call
+        ``refresh_from_db()`` before reading them.
     """
 
     created_at = fields.DatetimeField(
@@ -56,6 +60,11 @@ class TimestampEndMixin:
     Attributes:
         created_at: Set automatically on first insert.
         ended_at: ``NULL`` until the caller marks the entity ended.
+
+    Note:
+        On a partial/deferred instance (``.only()`` / ``.defer()``) these
+        plain-mixin fields are not loaded: include them in the load or call
+        ``refresh_from_db()`` before reading them.
     """
 
     created_at = fields.DatetimeField(

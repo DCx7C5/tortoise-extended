@@ -1,4 +1,4 @@
-"""Stream + vector hybrid: ``BaseTimeSeriesModel`` + ``VectorField`` on a hypertable.
+"""Stream + vector hybrid: ``TimeSeriesModel`` + ``VectorField`` on a hypertable.
 
 Proves the "Stream + vector hybrid" section of ``docs/api/time-series.md``
 against the real docker stack (``docker-compose.dev.yml``): PostgreSQL 18 with
@@ -25,7 +25,8 @@ from tortoise import Tortoise, connections, fields
 from tortoise.transactions import in_transaction
 
 from tests._pg_env import database_url, pg_skip_reason
-from tortoise_extended import BaseTimeSeriesModel, CosineDistance, VectorField
+from tortoise_extended import CosineDistance, VectorField
+from tortoise_extended.models import TimeSeriesModel
 from tortoise_extended.timescale.hypertable import HypertableManager
 
 # ---------------------------------------------------------------------------
@@ -85,11 +86,11 @@ CREATE_HNSW_SQL = f"""
 
 
 # ---------------------------------------------------------------------------
-# Model — BaseTimeSeriesModel + VectorField, as documented
+# Model — TimeSeriesModel + VectorField, as documented
 # ---------------------------------------------------------------------------
 
 
-class StreamHybrid(BaseTimeSeriesModel):
+class StreamHybrid(TimeSeriesModel):
     """Time-series row carrying a pgvector embedding column."""
 
     created_at = fields.DatetimeField(use_tz=True)

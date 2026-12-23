@@ -1,6 +1,6 @@
 """Django-style email/password auth base model.
 
-Provides :class:`BaseUserModel` — an abstract model with an ``email`` login
+Provides :class:`UserModel` — an abstract model with an ``email`` login
 identifier, an argon2id ``password_hash`` column, and role flags
 (``is_active``/``is_staff``/``is_superuser``) in the Django pattern. Hashing
 uses ``argon2-cffi`` (PHC format) and runs in ``asyncio.to_thread`` so the
@@ -8,9 +8,9 @@ event loop is never blocked.
 
 Usage::
 
-    from tortoise_extended.models.user import BaseUserModel
+    from tortoise_extended.models.user import UserModel
 
-    class User(BaseUserModel):
+    class User(UserModel):
         class Meta:
             table = "users"
 
@@ -32,7 +32,7 @@ from tortoise import fields
 
 from tortoise_extended._types import CoercedValue, ModelKwargs
 from tortoise_extended.fields import CharField
-from tortoise_extended.models.base import BaseModel
+from tortoise_extended.models.base import Model
 
 _ARGON2_TIME_COST = 3  # t
 _ARGON2_MEMORY_COST = 65536  # m = 64 MiB
@@ -48,7 +48,7 @@ _PASSWORD_HASHER = argon2.PasswordHasher(
 )
 
 
-class BaseUserModel(BaseModel):
+class UserModel(Model):
     """Abstract base for email/password authentication (Django naming).
 
     Email is the login identifier (normalized to lowercase); Django's

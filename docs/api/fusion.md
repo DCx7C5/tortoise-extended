@@ -210,3 +210,10 @@ distance themselves (per metric), or use `HybridSearch`'s `combined_score`.
   lists with a deterministic first-appearance tie-break.
 - Duplicate documents inside a single ranking / score list are counted once, at
   their first occurrence.
+
+## See also
+
+- [Hybrid Retriever](hybrid-retriever.md) — wires RRF / weighted score fusion and a
+  reranker hook over `HybridSearch`, `GraphVectorSearch` and `GraphTraversal` in one call
+- [Decay & Recency Scoring](decay.md) — pure `decay_score` / `recency_score`
+  half-life helpers to weight or age candidates before fusion

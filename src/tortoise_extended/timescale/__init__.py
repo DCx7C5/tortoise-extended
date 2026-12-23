@@ -10,7 +10,7 @@ Provides:
   ``timescale.stream``)
 
 The multi-stream hypertable model itself lives in
-``tortoise_extended.models.time_series`` (``BaseTimeSeriesModel``) and
+``tortoise_extended.models.time_series`` (``TimeSeriesModel``) and
 uses the helpers exported here.
 
 Usage (illustrative; needs async context + configured DB)::

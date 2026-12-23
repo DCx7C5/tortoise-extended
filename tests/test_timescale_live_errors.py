@@ -23,7 +23,7 @@ from tortoise.models import Model
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise_extended.exceptions import TimescaleError
 from tortoise_extended.fields import CharField
-from tortoise_extended.models import BaseSample
+from tortoise_extended.models import SampleModel
 from tortoise_extended.timescale import (
     CompressionManager,
     ContinuousAggregateManager,
@@ -283,7 +283,7 @@ class TestStreamErrors:
 
 
 # ===========================================================================
-# 6. BaseSample branch coverage
+# 6. SampleModel branch coverage
 # ===========================================================================
 
 STREAM_COV_DDL = """
@@ -297,7 +297,7 @@ STREAM_COV_DDL = """
 """
 
 
-class _CovStreamEvent(BaseSample):
+class _CovStreamEvent(SampleModel):
     """Stream model with compression and retention policies configured."""
 
     created_at = fields.DatetimeField(use_tz=True)
@@ -311,7 +311,7 @@ class _CovStreamEvent(BaseSample):
 
 
 class TestEventStreamBranchCoverage:
-    """Close uncovered branches in BaseSample (live TimescaleDB)."""
+    """Close uncovered branches in SampleModel (live TimescaleDB)."""
 
     @pytest.fixture(autouse=True)
     async def _fresh(self) -> AsyncGenerator[None, None]:

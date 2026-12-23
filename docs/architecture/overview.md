@@ -107,29 +107,30 @@ Results (list[dict])
 | `expressions/hybrid_search.py` | Hybrid search | Vector + FTS weighted scoring |
 | `expressions/ltree_filters.py` | ltree operators | Ancestor/descendant/lquery/ltxtquery filters (indexed and `^` non-indexed) |
 | `expressions/ltree_functions.py` | ltree functions | `nlevel`, `subltree`, `subpath`, `lca`, `ltree2text`, `text2ltree` builders |
-| `expressions/pgcrypto.py` | pgcrypto helpers | `Digest`, `DigestHex`, `HMACDigest`, `PGPSymEncrypt`, `PGPSymDecrypt` |
+| `expressions/pgcrypto.py` | pgcrypto helpers | `Digest`, `DigestHex`, `HMACDigest` |
 | `expressions/graph.py` | Graph facade | `Graph` over traversal, pathfinding, vector search |
+| `expressions/_node_key.py` | Node join-key resolution | `node_key_column` (resolved node key column for traversal/pathfinding/`Graph*`) |
 | `expressions/fusion.py` | Rank/score fusion | `reciprocal_rank_fusion`, `weighted_score_fusion`, `diversity_rerank` |
 | `expressions/distinct_on.py` | `DISTINCT ON` | PostgreSQL `DISTINCT ON` as hydrated models |
 | `expressions/windows.py` | Window functions | `row_number` / `rank` / `dense_rank` / `ntile` + aggregates |
 | `expressions/_soft_delete.py` | Soft-delete detection | `soft_delete_column` |
 | `expressions/_edge_filter.py` | Edge filter helper | shared edge-type clause + live-row predicate |
-| `models/base.py` | Model base | `BaseModel` (BigInt pk) |
+| `models/base.py` | Model base | `Model` (BigInt pk) |
 | `models/unified.py` | Unified-id base | `UnifiedIdModel` (BigInt pk + UUID7 `uid`) |
-| `models/user.py` | User base model | `BaseUserModel` (email/password auth) |
+| `models/user.py` | User base model | `UserModel` (email/password auth) |
 | `models/mixins.py` | Timestamp mixins | `TimestampMixin` / `TimestampEndMixin` |
-| `models/soft_delete.py` | Soft delete | `BaseSoftDeleteModel` + `SoftDeleteQuerySet` |
-| `models/soft_delete_node.py` | Soft-deleting tree | `BaseSoftDeleteNode` + `SoftDeleteNodeQuerySet` (subtree soft delete) |
-| `models/unified_node.py` | Integer-keyed tree | `BaseUnifiedNode` (`UnifiedIdModel` + `NodeMixin`) |
+| `models/soft_delete.py` | Soft delete | `SoftDeleteModel` + `SoftDeleteQuerySet` |
+| `models/soft_delete_node.py` | Soft-deleting tree | `SoftDeleteNode` + `SoftDeleteNodeQuerySet` (subtree soft delete) |
+| `models/unified_node.py` | Integer-keyed tree | `UnifiedNode` (`UnifiedIdModel` + `NodeMixin`) |
 | `models/versioned.py` | Optimistic locking | `VersionMixin` (`version` + guarded save) |
 | `models/cached_mixin.py` | Cached-field sync | `CachedFieldsMixin` (write-through/delete) |
-| `models/node.py` | Graph nodes | `NodeMixin` + `BaseNode` (UUID7 identity) |
-| `models/graph_node.py` | Graph nodes (legacy) | `BaseGraphNodeModel`, deprecated alias of `BaseNode` |
-| `models/graph_edge.py` | Graph edges | Typed/weighted edge base class |
-| `models/hierarchy_model.py` | ltree trees | `BaseHierarchyModel` for ltree models |
-| `models/cacheable_model.py` | Redis row caching | `BaseCacheableModel` |
-| `models/sample.py` | Time-series base | `SampleMixin` + `BaseSample` (COPY ingestion, rollups) |
-| `models/time_series.py` | Time-series base | `BaseTimeSeriesModel`, subclass of `BaseSample` |
+| `models/node.py` | Graph nodes | plain `NodeMixin` + `Node` (UUID7 identity) + slotted `NodeTree` |
+| `models/graph_edge.py` | Graph edges | `Edge` (typed/weighted edge base class) |
+| `models/polymorphic.py` | Polymorphic refs | `PolymorphicRefMixin` + `ref_label`, `resolve_ref_model` |
+| `models/hierarchy_model.py` | ltree trees | `HierarchyModel` for ltree models |
+| `models/cacheable_model.py` | Redis row caching | `CacheableModel` |
+| `models/sample.py` | Time-series base | `SampleMixin` + `SampleModel` (COPY ingestion, rollups) |
+| `models/time_series.py` | Time-series base | `TimeSeriesModel`, subclass of `SampleModel` |
 | `timescale/hypertable.py` | Hypertable manager | Create/drop/list hypertables |
 | `timescale/compression.py` | Compression manager | Chunk compression policies |
 | `timescale/retention.py` | Retention policies | Auto-delete old chunks |
@@ -140,6 +141,7 @@ Results (list[dict])
 | `pagination.py` | Offset pagination | `QuerySet.paginate`, `PageInfo` |
 | `queryset.py` | QuerySet helpers | `QuerySet.random`, `random_ordering` |
 | `exceptions.py` | Error hierarchy | `TortoiseExtendedError` and domain errors |
+| `_endpoint.py` | Endpoint field guards | `is_uuid_field`, `has_uuid_endpoints` (both endpoints UUID-derived) |
 | `_quote.py` | SQL quoting | shared identifier/literal quoting |
 | `_types.py` | Type aliases | concrete type aliases + duck-typed protocols |
 | `stubs/tortoise-stubs/` | Typing overlay | local tortoise-orm stubs for the strict type gate |
@@ -184,3 +186,9 @@ The alternative was forking tortoise-orm or maintaining a separate package with 
 | 2-hop graph traversal | <10ms | 5K queries/sec |
 | 3-hop graph traversal | <100ms | 500 queries/sec |
 | Full-text search | <5ms | 3K queries/sec |
+
+Hop depth — not fan-out — is the documented cost cliff for traversal (fan-out is unmeasured; the
+harness walks chain/random edges). See
+[Graph Traversal → Performance](graph-traversal.md#performance) for the hop table and
+[Performance Tuning](../guides/performance.md#graph-traversal-optimization) for the index matrix,
+hop-depth guidance and when-to-switch advice.

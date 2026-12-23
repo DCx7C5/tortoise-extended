@@ -15,7 +15,8 @@ from tortoise.models import Model
 
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise_extended import Graph, GraphVectorHit, VectorField
-from tortoise_extended.exceptions import GraphError
+from tortoise_extended.exceptions import GraphError, GraphTraversalError
+from tortoise_extended.expressions.graph_traversal import DEPTH_WARN_THRESHOLD
 from tortoise_extended.fields import CharField
 from tests._pg_env import database_url, pg_skip_reason
 
@@ -87,6 +88,33 @@ class OtherNode(Model):
         table = "graph_facade_other_nodes"
 
 
+class MappedNode(Model):
+    """Node whose ``tenant`` field projects the ``namespace`` column."""
+
+    id = fields.UUIDField(primary_key=True, default=uuid.uuid4)
+    name = CharField(max_length=100)
+    depth = fields.IntField(default=0)
+    tenant = CharField(max_length=100, source_field="namespace", default="default")
+    embedding = VectorField(dimensions=3, null=True)
+
+    class Meta:
+        table = "graph_facade_mapped_nodes"
+
+
+class MappedEdge(Model):
+    """Edge whose ``tenant`` field projects the ``namespace`` column."""
+
+    id = fields.UUIDField(primary_key=True, default=uuid.uuid4)
+    source_id = fields.UUIDField()
+    target_id = fields.UUIDField()
+    edge_type = CharField(max_length=50, default="rel")
+    tenant = CharField(max_length=100, source_field="namespace", default="default")
+    is_bidirectional = fields.BooleanField(default=False)
+
+    class Meta:
+        table = "graph_facade_mapped_edges"
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -95,6 +123,8 @@ class OtherNode(Model):
 _TABLES = (
     "graph_facade_bad_edges",
     "graph_facade_edges",
+    "graph_facade_mapped_edges",
+    "graph_facade_mapped_nodes",
     "graph_facade_nodes",
     "graph_facade_other_nodes",
 )
@@ -125,6 +155,7 @@ async def _clean_tables():
     conn = Tortoise.get_connection("default")
     await conn.execute_query(
         "TRUNCATE graph_facade_bad_edges, graph_facade_edges, "
+        "graph_facade_mapped_edges, graph_facade_mapped_nodes, "
         "graph_facade_nodes, graph_facade_other_nodes CASCADE"
     )
     yield
@@ -145,6 +176,18 @@ async def _make_chain() -> tuple[FacadeNode, FacadeNode, FacadeNode]:
     await graph.link(a, b, edge_type="parent")
     await graph.link(b, c, edge_type="parent")
     return a, b, c
+
+
+async def _make_deep_chain(length: int) -> list[FacadeNode]:
+    """Create a linear chain of *length* embedded nodes via ``link``."""
+    nodes = [
+        await FacadeNode.create(name=f"n{i}", depth=i, embedding=[1.0, 0.0, 0.0])
+        for i in range(length)
+    ]
+    graph = Graph(FacadeNode, FacadeEdge)
+    for i in range(length - 1):
+        await graph.link(nodes[i], nodes[i + 1], edge_type="parent")
+    return nodes
 
 
 # ---------------------------------------------------------------------------
@@ -337,6 +380,100 @@ class TestSearch:
 
 
 # ---------------------------------------------------------------------------
+# Depth warnings — delegated to the builders, emitted exactly once
+# ---------------------------------------------------------------------------
+
+
+class TestDepthWarnings:
+    """The facade delegates the warning; a single call warns at most once."""
+
+    @pytest.mark.asyncio
+    async def test_shortest_path_warns_once_at_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD + 1)
+        graph = Graph(FacadeNode, FacadeEdge)
+
+        with pytest.warns(
+            UserWarning,
+            match=rf"pathfinding\.shortest_path.*{DEPTH_WARN_THRESHOLD} hops",
+        ) as record:
+            path = await graph.shortest_path(nodes[0], nodes[-1])
+
+        assert len(path) == DEPTH_WARN_THRESHOLD + 1
+        assert len(record) == 1
+
+    @pytest.mark.asyncio
+    async def test_shortest_path_silent_below_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD)
+        graph = Graph(FacadeNode, FacadeEdge)
+
+        path = await graph.shortest_path(nodes[0], nodes[-1])
+
+        assert len(path) == DEPTH_WARN_THRESHOLD
+
+    @pytest.mark.asyncio
+    async def test_find_cycles_warns_once_at_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD)
+        graph = Graph(FacadeNode, FacadeEdge)
+        await graph.link(nodes[-1], nodes[0], edge_type="parent")
+
+        with pytest.warns(
+            UserWarning,
+            match=rf"pathfinding\.find_cycles.*{DEPTH_WARN_THRESHOLD} hops",
+        ) as record:
+            cycles = await graph.find_cycles()
+
+        assert len(cycles) == 1
+        assert len(cycles[0]) == DEPTH_WARN_THRESHOLD
+        assert len(record) == 1
+
+    @pytest.mark.asyncio
+    async def test_search_warns_once_at_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD + 1)
+        graph = Graph(FacadeNode, FacadeEdge)
+
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphVectorSearch\.search.*{DEPTH_WARN_THRESHOLD} hops",
+        ) as record:
+            hits = await graph.search(
+                [1.0, 0.0, 0.0],
+                seed=nodes[0],
+                max_hops=DEPTH_WARN_THRESHOLD,
+            )
+
+        assert len(hits) == DEPTH_WARN_THRESHOLD + 1
+        assert len(record) == 1
+
+
+# ---------------------------------------------------------------------------
+# node_key forwarding
+# ---------------------------------------------------------------------------
+
+
+class TestNodeKey:
+    """node_key validation and explicit pk key on a UUID-pk node."""
+
+    def test_unknown_node_key_raises(self) -> None:
+        with pytest.raises(GraphTraversalError, match="Unknown node key field"):
+            Graph(FacadeNode, FacadeEdge, node_key="missing")
+
+    def test_non_uuid_node_key_rejected_for_uuid_endpoints(self) -> None:
+        with pytest.raises(GraphTraversalError, match="not a UUID field"):
+            Graph(FacadeNode, FacadeEdge, node_key="name")
+
+    @pytest.mark.asyncio
+    async def test_explicit_pk_node_key_matches_default(self) -> None:
+        a, b = await _make_pair()
+        graph = Graph(FacadeNode, FacadeEdge, node_key="id")
+
+        edge = await graph.link(a, b, edge_type="cites")
+
+        assert edge.source_id == a.pk
+        assert [n.pk for n in await graph.neighbours(a, direction="outgoing")] == [b.pk]
+        assert [n.pk for n in await graph.shortest_path(a, b)] == [a.pk, b.pk]
+
+
+# ---------------------------------------------------------------------------
 # GraphError paths
 # ---------------------------------------------------------------------------
 
@@ -365,3 +502,155 @@ class TestGraphErrors:
     def test_edge_model_missing_source_field_raises(self) -> None:
         with pytest.raises(GraphError, match="source_id"):
             Graph(FacadeNode, NoSourceEdge)
+
+
+# ---------------------------------------------------------------------------
+# Namespace scoping through the facade
+# ---------------------------------------------------------------------------
+
+
+class TestNamespaceScope:
+    """The facade namespace filters or writes edges and forwards to builders."""
+
+    def test_blank_namespace_raises(self) -> None:
+        with pytest.raises(GraphError, match="namespace"):
+            Graph(FacadeNode, FacadeEdge, namespace=" ")
+
+    @pytest.mark.asyncio
+    async def test_link_and_unlink_use_facade_namespace(self) -> None:
+        a = await FacadeNode.create(name="a", depth=0, namespace="shop")
+        b = await FacadeNode.create(name="b", depth=1, namespace="shop")
+        graph = Graph(FacadeNode, FacadeEdge, namespace="shop")
+
+        edge = await graph.link(a, b)
+        assert edge.namespace == "shop"
+        assert await graph.unlink(a, b) == 1
+
+    @pytest.mark.asyncio
+    async def test_unlink_ignores_other_namespace_edge(self) -> None:
+        a, b = await _make_pair()
+        await FacadeEdge.create(source_id=a.id, target_id=b.id, namespace="other")
+        graph = Graph(FacadeNode, FacadeEdge)
+
+        assert await graph.unlink(a, b) == 0
+        assert await FacadeEdge.filter(source_id=a.id, target_id=b.id).count() == 1
+
+    @pytest.mark.asyncio
+    async def test_shortest_path_scoped_to_facade_namespace(self) -> None:
+        a, b, c = await _make_chain()
+        sa = await FacadeNode.create(name="sa", depth=0, namespace="shop")
+        sb = await FacadeNode.create(name="sb", depth=1, namespace="shop")
+        sc = await FacadeNode.create(name="sc", depth=2, namespace="shop")
+        shop = Graph(FacadeNode, FacadeEdge, namespace="shop")
+        await shop.link(sa, sb)
+        await shop.link(sb, sc)
+
+        default_path = await Graph(FacadeNode, FacadeEdge).shortest_path(a, c)
+        assert [n.name for n in default_path] == ["a", "b", "c"]
+        shop_path = await shop.shortest_path(sa, sc)
+        assert [n.name for n in shop_path] == ["sa", "sb", "sc"]
+
+    @pytest.mark.asyncio
+    async def test_find_cycles_scoped_to_facade_namespace(self) -> None:
+        sa = await FacadeNode.create(name="sa", depth=0, namespace="shop")
+        sb = await FacadeNode.create(name="sb", depth=1, namespace="shop")
+        shop = Graph(FacadeNode, FacadeEdge, namespace="shop")
+        await shop.link(sa, sb)
+        await shop.link(sb, sa)
+
+        assert await Graph(FacadeNode, FacadeEdge).find_cycles() == []
+        cycles = await shop.find_cycles()
+        assert len(cycles) == 1
+        assert {n.name for n in cycles[0]} == {"sa", "sb"}
+
+    @pytest.mark.asyncio
+    async def test_search_excludes_other_namespace_nodes(self) -> None:
+        seed = await FacadeNode.create(name="seed", embedding=[1.0, 0.0, 0.0])
+        near = await FacadeNode.create(name="near", embedding=[0.9, 0.1, 0.0])
+        outsider = await FacadeNode.create(
+            name="outsider", embedding=[0.9, 0.1, 0.0], namespace="other"
+        )
+        graph = Graph(FacadeNode, FacadeEdge)
+        await graph.link(seed, near)
+        # Direct edge: the facade refuses cross-namespace link().
+        await FacadeEdge.create(source_id=seed.id, target_id=outsider.id)
+
+        hits = await graph.search([1.0, 0.0, 0.0], seed=seed)
+
+        assert {hit.node.name for hit in hits} == {"seed", "near"}
+
+
+class TestMappedNamespaceField:
+    """A renamed field projecting the ``namespace`` column scopes like ``namespace``."""
+
+    @pytest.mark.asyncio
+    async def test_link_and_unlink_use_mapped_namespace_field(self) -> None:
+        a = await MappedNode.create(name="a", depth=0, tenant="shop")
+        b = await MappedNode.create(name="b", depth=1, tenant="shop")
+        graph = Graph(MappedNode, MappedEdge, namespace="shop")
+
+        edge = await graph.link(a, b)
+        assert edge.tenant == "shop"
+        assert await graph.unlink(a, b) == 1
+
+    @pytest.mark.asyncio
+    async def test_unlink_ignores_other_mapped_namespace_edge(self) -> None:
+        a = await MappedNode.create(name="a", depth=0)
+        b = await MappedNode.create(name="b", depth=1)
+        await MappedEdge.create(source_id=a.id, target_id=b.id, tenant="other")
+        graph = Graph(MappedNode, MappedEdge)
+
+        assert await graph.unlink(a, b) == 0
+        assert await MappedEdge.filter(source_id=a.id, target_id=b.id).count() == 1
+
+    @pytest.mark.asyncio
+    async def test_node_outside_mapped_namespace_raises(self) -> None:
+        insider = await MappedNode.create(name="in", depth=0, tenant="shop")
+        outsider = await MappedNode.create(name="out", depth=0, tenant="other")
+        graph = Graph(MappedNode, MappedEdge, namespace="shop")
+
+        with pytest.raises(GraphError, match="namespace"):
+            await graph.link(insider, outsider)
+
+    @pytest.mark.asyncio
+    async def test_traversal_and_hydration_scoped_to_mapped_namespace(self) -> None:
+        sa = await MappedNode.create(name="sa", depth=0, tenant="shop")
+        sb = await MappedNode.create(name="sb", depth=1, tenant="shop")
+        sc = await MappedNode.create(name="sc", depth=2, tenant="shop")
+        da = await MappedNode.create(name="da", depth=0)
+        db = await MappedNode.create(name="db", depth=1)
+        dc = await MappedNode.create(name="dc", depth=2)
+        shop = Graph(MappedNode, MappedEdge, namespace="shop")
+        await shop.link(sa, sb)
+        await shop.link(sb, sc)
+        default = Graph(MappedNode, MappedEdge)
+        await default.link(da, db)
+        await default.link(db, dc)
+
+        shop_path = await shop.shortest_path(sa, sc)
+        default_path = await default.shortest_path(da, dc)
+
+        assert [n.name for n in shop_path] == ["sa", "sb", "sc"]
+        assert [n.name for n in default_path] == ["da", "db", "dc"]
+        assert await shop.neighbours(sa, direction="outgoing") == [sb]
+
+    @pytest.mark.asyncio
+    async def test_search_excludes_other_mapped_namespace_nodes(self) -> None:
+        seed = await MappedNode.create(
+            name="seed", embedding=[1.0, 0.0, 0.0], tenant="shop"
+        )
+        near = await MappedNode.create(
+            name="near", embedding=[0.9, 0.1, 0.0], tenant="shop"
+        )
+        outsider = await MappedNode.create(
+            name="outsider", embedding=[0.9, 0.1, 0.0], tenant="other"
+        )
+        graph = Graph(MappedNode, MappedEdge, namespace="shop")
+        await graph.link(seed, near)
+        await MappedEdge.create(
+            source_id=seed.id, target_id=outsider.id, tenant="other"
+        )
+
+        hits = await graph.search([1.0, 0.0, 0.0], seed=seed)
+
+        assert {hit.node.name for hit in hits} == {"seed", "near"}

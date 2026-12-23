@@ -1,6 +1,6 @@
 """Tests for tortoise_extended.models.cacheable_model.
 
-Covers BaseCacheableModel ClassVar wiring, serialization round-trips,
+Covers CacheableModel ClassVar wiring, serialization round-trips,
 and the full cache lifecycle using a MockRedisBackend (no live Redis needed).
 The models are registered against the live PostgreSQL test database
 (see ``docker-compose.dev.yml``) — this package is PostgreSQL-only.
@@ -17,7 +17,7 @@ from tortoise.exceptions import DoesNotExist
 from tortoise_extended.cache.base import CacheBackend, CacheValue
 from tortoise_extended.cache.redis import RedisCache
 from tortoise_extended.exceptions import CacheError
-from tortoise_extended.models import BaseCacheableModel
+from tortoise_extended.models import CacheableModel
 from tests._pg_env import database_url, pg_skip_reason
 
 
@@ -72,7 +72,7 @@ class MockRedisBackend(CacheBackend):
 # ---------------------------------------------------------------------------
 
 
-class TaggedItem(BaseCacheableModel):
+class TaggedItem(CacheableModel):
     """Test model with default ClassVar wiring."""
 
     name = fields.CharField(max_length=255)
@@ -82,7 +82,7 @@ class TaggedItem(BaseCacheableModel):
         table = "tagged_items"
 
 
-class ShortLivedItem(BaseCacheableModel):
+class ShortLivedItem(CacheableModel):
     """TTL=0 disables caching (pass-through to DB)."""
 
     _cache_ttl = 0
@@ -92,7 +92,7 @@ class ShortLivedItem(BaseCacheableModel):
         table = "short_lived_items"
 
 
-class SelectiveFieldsItem(BaseCacheableModel):
+class SelectiveFieldsItem(CacheableModel):
     """Only cache name, not category."""
 
     _cache_fields: ClassVar[list[str] | None] = ["name"]
@@ -104,7 +104,7 @@ class SelectiveFieldsItem(BaseCacheableModel):
         table = "selective_fields_items"
 
 
-class CustomBackendItem(BaseCacheableModel):
+class CustomBackendItem(CacheableModel):
     """Model with a custom cache backend."""
 
     _cache_backend: ClassVar[CacheBackend | None] = MockRedisBackend(default_ttl=120)
@@ -114,7 +114,7 @@ class CustomBackendItem(BaseCacheableModel):
         table = "custom_backend_items"
 
 
-class CustomNamespaceItem(BaseCacheableModel):
+class CustomNamespaceItem(CacheableModel):
     """Model with a custom cache namespace."""
 
     _cache_namespace = "custom"
@@ -189,7 +189,7 @@ async def _clean_tables() -> AsyncGenerator[None, None]:  # pyright: ignore[repo
 
 
 class TestClassVarDefaults:
-    """Default ClassVar wiring on BaseCacheableModel subclasses."""
+    """Default ClassVar wiring on CacheableModel subclasses."""
 
     def test_default_classvars(self) -> None:
         assert TaggedItem._cache_ttl == 300

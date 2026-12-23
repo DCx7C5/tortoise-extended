@@ -1,7 +1,7 @@
 """TimescaleDB stream-table typed helpers and result containers.
 
 Non-model utilities shared by the time-series base model
-(:class:`tortoise_extended.models.time_series.BaseTimeSeriesModel`):
+(:class:`tortoise_extended.models.time_series.TimeSeriesModel`):
 typed result rows (``TimeBucketRow``), bucket-width parsing, raw row
 fetching, and model-field plumbing.
 
@@ -79,7 +79,7 @@ def _bucket_to_timedelta(bucket: str) -> timedelta:
 
 class TimeBucketRow(msgspec.Struct):
     """One per-stream time bucket returned by
-    :meth:`BaseTimeSeriesModel.time_series`.
+    :meth:`~tortoise_extended.models.time_series.TimeSeriesModel.time_series`.
 
     Attributes:
         stream_id: The stream partition value.

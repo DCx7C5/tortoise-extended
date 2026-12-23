@@ -1,6 +1,6 @@
 """Tests for tortoise_extended.models.sample.
 
-Covers ``BaseSample`` ClassVar wiring, ``_assert_pk_present``,
+Covers ``SampleModel`` ClassVar wiring, ``_assert_pk_present``,
 ``_copy_db_fields``, ``_omit_db_default_fields``, and ``_copy_records`` —
 all pure/static tests that do not need a live DB connection.
 """
@@ -12,13 +12,13 @@ from tortoise import fields
 from tortoise.exceptions import OperationalError
 from tortoise.fields.base import DatabaseDefault
 
-from tortoise_extended.models import BaseSample
+from tortoise_extended.models import SampleModel
 
 
 # --- Test models -----------------------------------------------------------
 
 
-class SensorEvent(BaseSample):
+class SensorEvent(SampleModel):
     """Standard event stream model for testing."""
 
     created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
@@ -30,7 +30,7 @@ class SensorEvent(BaseSample):
         table = "sensor_events"
 
 
-class CustomEvent(BaseSample):
+class CustomEvent(SampleModel):
     """Override ClassVars for testing."""
 
     time_field = "ts"
@@ -48,7 +48,7 @@ class CustomEvent(BaseSample):
         table = "custom_events"
 
 
-class MinimalEvent(BaseSample):
+class MinimalEvent(SampleModel):
     """Minimal — no space dimension (number_partitions=None)."""
 
     number_partitions = None
@@ -60,7 +60,7 @@ class MinimalEvent(BaseSample):
         table = "minimal_events"
 
 
-class EventWithFK(BaseSample):
+class EventWithFK(SampleModel):
     """Model with a foreign key to test _copy_db_fields exclusion."""
 
     created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
@@ -71,7 +71,7 @@ class EventWithFK(BaseSample):
         table = "events_with_fk"
 
 
-class EventWithDBDefault(BaseSample):
+class EventWithDBDefault(SampleModel):
     """Model with a db_default field for testing _omit_db_default_fields."""
 
     created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
@@ -86,7 +86,7 @@ class EventWithDBDefault(BaseSample):
 
 
 class TestClassVarDefaults:
-    """Default ClassVar values inherited from BaseSample."""
+    """Default ClassVar values inherited from SampleModel."""
 
     def test_default_time_field(self) -> None:
         assert SensorEvent.time_field == "created_at"
@@ -111,7 +111,7 @@ class TestClassVarDefaults:
 
 
 class TestClassVarOverrides:
-    """Subclass overrides of BaseSample ClassVar defaults."""
+    """Subclass overrides of SampleModel ClassVar defaults."""
 
     def test_custom_time_field(self) -> None:
         assert CustomEvent.time_field == "ts"

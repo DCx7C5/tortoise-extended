@@ -1,17 +1,16 @@
 """Soft-deleting graph node base: ``deleted_at`` over the adjacency list.
 
-Combines :class:`~tortoise_extended.models.soft_delete.BaseSoftDeleteModel`
+Combines :class:`~tortoise_extended.models.soft_delete.SoftDeleteModel`
 (the ``deleted_at`` column plus the auto-filtering queryset) with
 :class:`~tortoise_extended.models.node.NodeMixin` (adjacency-list fields,
 traversal helpers and the denormalized ``child_count``).
 
-Why a dedicated base: ``BaseSoftDeleteModel.delete()`` sets ``deleted_at`` and
-calls ``save(update_fields=["deleted_at"])``.  It never reaches
-``NodeMixin.delete()``, so on a plain
-``class X(BaseSoftDeleteModel, NodeMixin)`` the parent ``child_count``
-decrement in the MRO is bypassed — and a single-row soft delete would leave
-the children visible anyway.  This base replaces both halves with one
-subtree-aware implementation.
+Why a dedicated base: ``SoftDeleteModel.delete()`` sets ``deleted_at`` and
+calls ``save(update_fields=["deleted_at"])``.  Stacked with ``NodeMixin`` as
+``class X(NodeMixin, SoftDeleteModel)``, a plain ``delete()`` still hides
+only the matched row — the children stay visible and the parent
+``child_count`` decrement only accounts for that one row.  This base replaces
+both halves with one subtree-aware implementation.
 
 Subtree semantics
 -----------------
@@ -72,10 +71,10 @@ Requires: PostgreSQL + Tortoise ORM
 
 Usage::
 
-    from tortoise_extended.models.node import BaseNode
-    from tortoise_extended.models.soft_delete_node import BaseSoftDeleteNode
+    from tortoise_extended.models.node import Node
+    from tortoise_extended.models.soft_delete_node import SoftDeleteNode
 
-    class Category(BaseSoftDeleteNode, BaseNode):
+    class Category(SoftDeleteNode, Node):
         class Meta:
             table = "categories"
             indexes = (("namespace", "depth"),)
@@ -98,19 +97,19 @@ from typing import TYPE_CHECKING, Self, cast, override
 from uuid import UUID
 
 from tortoise.expressions import F
-from tortoise.models import Model
+from tortoise.models import Model as TortoiseModel
 from tortoise.transactions import in_transaction
 
 from ..exceptions import GraphError
 from .node import NodeMixin
-from .soft_delete import BaseSoftDeleteModel, SoftDeleteQuerySet
+from .soft_delete import SoftDeleteModel, SoftDeleteQuerySet
 
 if TYPE_CHECKING:
     from tortoise.backends.base.client import BaseDBAsyncClient
     from tortoise.queryset import QuerySet
 
 
-def _pk_of(row: Model) -> UUID | int:
+def _pk_of(row: TortoiseModel) -> UUID | int:
     """Return a node row's primary key.
 
     The tortoise stubs type ``Model.pk`` as ``Any`` (the pk field is chosen per
@@ -119,7 +118,7 @@ def _pk_of(row: Model) -> UUID | int:
     return cast(UUID | int, row.pk)
 
 
-def _parent_of(row: Model) -> UUID | int | None:
+def _parent_of(row: TortoiseModel) -> UUID | int | None:
     """Return a node row's ``parent_id``.
 
     ``NodeMixin`` only *annotates* ``parent_id`` (the concrete class declares
@@ -128,7 +127,7 @@ def _parent_of(row: Model) -> UUID | int | None:
     return cast(UUID | int | None, getattr(row, "parent_id", None))
 
 
-async def _subtree_rows[MODELT: Model](
+async def _subtree_rows[MODELT: TortoiseModel](
     visible: QuerySet[MODELT], roots: Sequence[MODELT]
 ) -> tuple[list[MODELT], Counter[UUID | int]]:
     """Materialise the subtree of *roots* and the outside-parent multiplicities.
@@ -171,7 +170,7 @@ async def _subtree_rows[MODELT: Model](
     return list(affected.values()), outside
 
 
-async def _apply_live_parent_deltas[MODELT: Model](
+async def _apply_live_parent_deltas[MODELT: TortoiseModel](
     model: type[MODELT],
     outside: Counter[UUID | int],
     db: BaseDBAsyncClient,
@@ -196,7 +195,7 @@ async def _apply_live_parent_deltas[MODELT: Model](
         )
 
 
-async def _recompute_child_counts[MODELT: Model](
+async def _recompute_child_counts[MODELT: TortoiseModel](
     model: type[MODELT], restored_ids: Sequence[UUID | int], db: BaseDBAsyncClient
 ) -> None:
     """Rebuild ``child_count`` for every restored node from its live children.
@@ -218,7 +217,7 @@ async def _recompute_child_counts[MODELT: Model](
         _ = await model.filter(pk__in=pks).using_db(db).update(child_count=value)
 
 
-async def _soft_delete_subtree[MODELT: Model](
+async def _soft_delete_subtree[MODELT: TortoiseModel](
     model: type[MODELT],
     roots: Sequence[MODELT],
     db: BaseDBAsyncClient,
@@ -237,7 +236,7 @@ async def _soft_delete_subtree[MODELT: Model](
     return affected
 
 
-async def _restore_subtree[MODELT: Model](
+async def _restore_subtree[MODELT: TortoiseModel](
     model: type[MODELT], roots: Sequence[MODELT], db: BaseDBAsyncClient
 ) -> int:
     """Clear ``deleted_at`` on *roots* and their soft-deleted subtree; return the count."""
@@ -250,7 +249,7 @@ async def _restore_subtree[MODELT: Model](
     return restored
 
 
-class SoftDeleteNodeQuerySet[MODELT: Model](SoftDeleteQuerySet[MODELT]):
+class SoftDeleteNodeQuerySet[MODELT: TortoiseModel](SoftDeleteQuerySet[MODELT]):
     """Subtree-aware soft-delete queryset, returned by every node manager.
 
     ``delete()`` on a live queryset soft-deletes every matched row **and its
@@ -303,17 +302,20 @@ class SoftDeleteNodeQuerySet[MODELT: Model](SoftDeleteQuerySet[MODELT]):
             return await _restore_subtree(self.model, roots, db)
 
 
-class BaseSoftDeleteNode(BaseSoftDeleteModel, NodeMixin):
+class SoftDeleteNode(NodeMixin, SoftDeleteModel):
     """Abstract base: subtree-aware soft delete over an adjacency list.
 
-    Layering: :class:`~tortoise_extended.models.soft_delete.BaseSoftDeleteModel`
+    Layering: :class:`~tortoise_extended.models.soft_delete.SoftDeleteModel`
     supplies the ``deleted_at`` column, the live-only manager surface and
     ``with_deleted()`` / ``only_deleted()``;
     :class:`~tortoise_extended.models.node.NodeMixin` supplies ``parent_id``,
     ``depth``, ``is_root``, ``child_count``, ``namespace`` and the traversal
-    helpers.  The base itself stays pk-free: declare an identity base in front
-    of it (``class Category(BaseSoftDeleteNode, BaseNode)``) and redeclare
-    ``Meta.indexes`` plus, when not supplied by that base, ``parent_id``.
+    helpers.  ``NodeMixin`` comes first so its ``save()`` / ``delete()``
+    overrides win the MRO (§Y B): the next entry is ``SoftDeleteModel``.
+    The base carries ``SoftDeleteModel``'s BigInt pk; stack a graph identity
+    base after it for UUID7 (``class Category(SoftDeleteNode, Node)``) and
+    redeclare ``Meta.indexes`` plus, when not supplied by that base,
+    ``parent_id``.
 
     Soft delete is **subtree-scoped** and keeps ``child_count`` counting live
     children: the live parent of a deleted subtree loses exactly one child and
@@ -329,7 +331,7 @@ class BaseSoftDeleteNode(BaseSoftDeleteModel, NodeMixin):
 
     Usage::
 
-        class Category(BaseSoftDeleteNode, BaseNode):
+        class Category(SoftDeleteNode, Node):
             class Meta:
                 table = "categories"
                 indexes = (("namespace", "depth"),)
@@ -350,7 +352,7 @@ class BaseSoftDeleteNode(BaseSoftDeleteModel, NodeMixin):
     # QuerySet's MODEL TypeVar is invariant, so a narrower
     # SoftDeleteNodeQuerySet[Self] return cannot be expressed in the base stub;
     # the widening is intentional (runtime override semantics unchanged) — the
-    # same directive BaseSoftDeleteModel._db_queryset carries.
+    # same directive SoftDeleteModel._db_queryset carries.
     def _db_queryset(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls,
         using_db: BaseDBAsyncClient | None = None,

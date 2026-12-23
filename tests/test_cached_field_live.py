@@ -38,7 +38,6 @@ from tortoise.models import Model
 
 from tortoise_extended import (
     CachedField,
-    CachedFieldsMixin,
     RedisPrimaryField,
     cached_get,
     cached_invalidate,
@@ -53,6 +52,7 @@ from tortoise_extended.exceptions import (
 )
 from tortoise_extended.fields._cache_codec import CacheCodec
 from tortoise_extended.fields._cached_base import _CachedFieldBase
+from tortoise_extended.models import CachedFieldsMixin
 
 from tests._pg_env import database_url, pg_skip_reason
 from tests._redis_env import redis_skip_reason, redis_url

@@ -8,7 +8,8 @@ Monkey-patches tortoise-orm to add:
 - RecursiveCTE, GraphTraversal, pathfinding helpers
 - GraphVectorSearch (single-query vector + graph compositor with typed results)
 - HybridSearch (vector + FTS weighted scoring)
-- BaseGraphNodeModel / BaseGraphEdgeModel / BaseHierarchyModel (graph base models in tortoise_extended.models)
+- HybridRetriever (one-call hybrid + graph + fusion composition)
+- Model primitives (Model, UserModel, SoftDeleteModel, Node, Edge, HierarchyModel, ... — import from tortoise_extended.models; not re-exported here)
 - LTreeField + ltree filters and function builders (hierarchical data)
 - pg_trgm trigram similarity filters, annotate builders and TrigramIndex
 - TimescaleDB hypertable migration operations
@@ -54,6 +55,13 @@ from tortoise.models import Model as _Model
 from tortoise.queryset import QuerySet as _QuerySet
 
 from tortoise_extended._types import AsyncpgConnection, RowValue
+from tortoise_extended.adapters import (
+    BaseBM25RankerAdapter,
+    BaseEmbeddingAdapter,
+    BaseGraphEngineAdapter,
+    BaseLLMAdapter,
+    BaseRerankerAdapter,
+)
 from tortoise_extended.bulk import bulk_insert
 from tortoise_extended.cache import (
     CachedQuerySet,
@@ -79,6 +87,7 @@ from tortoise_extended.exceptions import (
     MigrationOperationError,
     PatchConflictError,
     PgCryptoError,
+    PolymorphicRefError,
     RecursiveCTEError,
     RedisCacheError,
     SetupError,
@@ -87,6 +96,10 @@ from tortoise_extended.exceptions import (
     TortoiseVersionError,
     VectorFieldError,
     VersionMismatchError,
+)
+from tortoise_extended.expressions.decay import (
+    decay_score,
+    recency_score,
 )
 from tortoise_extended.expressions.distinct_on import distinct_on
 from tortoise_extended.expressions.fusion import (
@@ -118,6 +131,10 @@ from tortoise_extended.expressions.graph_vector_search import (
     GraphVectorHit,
     GraphVectorSearch,
 )
+from tortoise_extended.expressions.hybrid_retriever import (
+    HybridRetriever,
+    RetrieverHit,
+)
 from tortoise_extended.expressions.hybrid_search import HybridSearch
 from tortoise_extended.expressions.ltree_filters import get_ltree_filters
 from tortoise_extended.expressions.ltree_functions import (
@@ -137,8 +154,6 @@ from tortoise_extended.expressions.pgcrypto import (
     Digest,
     DigestHex,
     HMACDigest,
-    PGPSymDecrypt,
-    PGPSymEncrypt,
 )
 from tortoise_extended.expressions.recursive_cte import RecursiveCTE
 from tortoise_extended.expressions.trigram import (
@@ -199,30 +214,6 @@ from tortoise_extended.lifecycle import SetupReport, ensure_extensions, setup
 from tortoise_extended.migrations.operations import (
     CreateContinuousAggregate,
     CreateHypertable,
-)
-from tortoise_extended.models import (
-    BaseCacheableModel,
-    BaseGraphEdgeModel,
-    BaseGraphNodeModel,
-    BaseHierarchyModel,
-    BaseModel,
-    BaseNode,
-    BaseSample,
-    BaseSoftDeleteModel,
-    BaseSoftDeleteNode,
-    BaseTimeSeriesModel,
-    BaseUnifiedNode,
-    BaseUserModel,
-    CachedFieldsMixin,
-    NodeMixin,
-    NodeTree,
-    SampleMixin,
-    SoftDeleteNodeQuerySet,
-    SoftDeleteQuerySet,
-    TimestampEndMixin,
-    TimestampMixin,
-    UnifiedIdModel,
-    VersionMixin,
 )
 from tortoise_extended.pagination import PageInfo, paginate
 from tortoise_extended.queryset import random_ordering
@@ -782,18 +773,11 @@ def _apply_patches() -> None:
 
 
 __all__ = [
-    "BaseCacheableModel",
-    "BaseGraphEdgeModel",
-    "BaseGraphNodeModel",
-    "BaseHierarchyModel",
-    "BaseModel",
-    "BaseNode",
-    "BaseSample",
-    "BaseSoftDeleteModel",
-    "BaseSoftDeleteNode",
-    "BaseTimeSeriesModel",
-    "BaseUnifiedNode",
-    "BaseUserModel",
+    "BaseBM25RankerAdapter",
+    "BaseEmbeddingAdapter",
+    "BaseGraphEngineAdapter",
+    "BaseLLMAdapter",
+    "BaseRerankerAdapter",
     "BitVectorField",
     "CacheBackendNotInitializedError",
     "CacheDataError",
@@ -801,7 +785,6 @@ __all__ = [
     "CacheKeyError",
     "CacheSerializationError",
     "CachedField",
-    "CachedFieldsMixin",
     "CachedQuerySet",
     "CharEnumField",
     "CharEnumFieldInstance",
@@ -824,6 +807,7 @@ __all__ = [
     "HNSWIndex",
     "HammingDistance",
     "HierarchyError",
+    "HybridRetriever",
     "HybridSearch",
     "HybridSearchError",
     "IPv4Field",
@@ -842,35 +826,28 @@ __all__ = [
     "MacAddrField",
     "MigrationOperationError",
     "NeighborNode",
-    "NodeMixin",
-    "NodeTree",
     "PGPEncryptedField",
-    "PGPSymDecrypt",
-    "PGPSymEncrypt",
     "PageInfo",
     "PatchConflictError",
     "PathField",
     "PgCryptoError",
+    "PolymorphicRefError",
     "RecursiveCTE",
     "RecursiveCTEError",
     "RedisCache",
     "RedisCacheBackend",
     "RedisCacheError",
     "RedisPrimaryField",
-    "SampleMixin",
+    "RetrieverHit",
     "SetupError",
     "SetupReport",
     "SimilarityDistance",
-    "SoftDeleteNodeQuerySet",
-    "SoftDeleteQuerySet",
     "SparseVectorField",
     "StrictWordSimilarity",
     "StrictWordSimilarityDistance",
     "StrictWordSimilarityDistanceCommutator",
     "TimeBucketRow",
     "TimescaleError",
-    "TimestampEndMixin",
-    "TimestampMixin",
     "TortoiseExtendedError",
     "TortoiseVersionError",
     "TraversalNode",
@@ -879,11 +856,9 @@ __all__ = [
     "URLField",
     "UUID4Field",
     "UUID7Field",
-    "UnifiedIdModel",
     "VectorField",
     "VectorFieldError",
     "VersionMismatchError",
-    "VersionMixin",
     "WordSimilarity",
     "WordSimilarityCommutator",
     "WordSimilarityDistance",
@@ -897,6 +872,7 @@ __all__ = [
     "cached_method",
     "cached_set",
     "count_over",
+    "decay_score",
     "dense_rank",
     "distinct_on",
     "diversity_rerank",
@@ -920,6 +896,7 @@ __all__ = [
     "random_ordering",
     "rank",
     "ranking_from_hits",
+    "recency_score",
     "reciprocal_rank_fusion",
     "row_number",
     "scores_from_hybrid_rows",

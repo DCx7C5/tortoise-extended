@@ -230,7 +230,7 @@ class SparseVectorField(Field[SparseVectorValue]):
         description: str | None = None,
         **kwargs: Unpack[FieldInitKwargs],
     ) -> None:
-        if dimensions < 1:
+        if type(dimensions) is not int or dimensions < 1:
             raise ValueError("SparseVectorField 'dimensions' must be >= 1")
         super().__init__(
             null=null,
@@ -278,9 +278,9 @@ class SparseVectorField(Field[SparseVectorValue]):
         """Convert a database value to a 1-based ``dict[int, float]``.
 
         Accepts every shape the driver or codec can produce: the decoded
-        mapping (the live codec path), pgvector's ``"{index:value,...}/N"``
-        text (when no codec was registered, or under its raw ``bytes``
-        transport), or a native mapping.
+        mapping (the live codec path; revalidated against ``dimensions``),
+        pgvector's ``"{index:value,...}/N"`` text (when no codec was
+        registered, or under its raw ``bytes`` transport), or a native mapping.
 
         :param value: Raw value from the driver, or ``None``.
         :returns: A 1-based ``dict[int, float]``, or ``None``.
@@ -290,7 +290,9 @@ class SparseVectorField(Field[SparseVectorValue]):
         if value is None:
             return None
         if isinstance(value, dict):
-            return value
+            # Revalidate the mapping: the declared boundary value is a 1-based
+            # ``dict[int, float]`` within ``1..dimensions`` with finite values.
+            return validate_sparse_vector(value, self.dimensions, self._field_label())
         if isinstance(value, str):
             return parse_sparsevec(value)
         if not isinstance(value, bytes | bytearray | memoryview):

@@ -1,6 +1,6 @@
 [project]
 name = "tortoise-extended"
-version = "0.4.0"
+version = "0.5.0"
 description = "Tortoise ORM extensions: pgvector, TimescaleDB, HNSW indexes, recursive CTEs, and Redis caching"
 requires-python = ">=3.14"
 license = "MIT"
@@ -26,6 +26,10 @@ package = true
 target-version = "py314"
 
 [tool.ruff.lint]
+# Ruff 0.16 expanded the default rule set (RUF059/I001/PERF102…). The workspace
+# shares one ruff version (>=0.17.6, see css-mcp); pin the pre-0.16 defaults
+# explicitly to keep the established gate until this codebase is migrated.
+select = ["E4", "E7", "E9", "F"]
 ignore = ["RUF002"]
 
 [tool.basedpyright]
@@ -166,11 +170,11 @@ filterwarnings = ["error"]
 
 [dependency-groups]
 dev = [
-    "coverage>=7.15.2",
-    "pytest>=9.0.3",
-    "pytest-asyncio>=1.4.0",
-    # ruff 0.16 changed the default rule set (RUF059/I001/PERF102…); pinning
-    # <0.16 keeps the established gate until the codebase is migrated.
-    "ruff>=0.15.0,<0.16",
-    "basedpyright>=1.39.9",
+    "coverage>=7.17.4",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    # The workspace shares one ruff version (css-mcp requires >=0.17.6); the
+    # pre-0.16 default rule set is pinned explicitly in [tool.ruff.lint].select.
+    "ruff>=0.17.6",
+    "basedpyright>=1.40.2",
 ]

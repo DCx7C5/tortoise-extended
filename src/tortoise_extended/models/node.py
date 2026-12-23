@@ -1,27 +1,26 @@
 # pyright: reportPrivateUsage=false
-"""Graph node primitives: pk-free traversal mixin + UUID7 identity base.
+"""Graph node primitives: plain traversal mixin + UUID7 identity base.
 
-Splits the former ``BaseGraphNodeModel`` into two reusable layers:
+Splits the former node base into two reusable layers:
 
-* :class:`NodeMixin` — pk-free abstract mixin carrying the adjacency-list
-  fields and traversal helpers.  It is an abstract :class:`~tortoise.models.Model`
-  but deliberately declares **no** primary key, so it combines with any
-  identity base (a BigInt ``BaseModel``, a custom UUID table, ...).
-* :class:`BaseNode` — identity base combining :class:`NodeMixin` with a
-  time-ordered ``UUID7Field`` primary key and the timestamp mixin.
-* :class:`NodeTree` — :class:`msgspec.Struct` pairing a node with its nested
-  children, built from a flat node slice by :meth:`NodeMixin.to_tree`.
-
-``BaseGraphNodeModel`` (``tortoise_extended.models.graph_node``) remains as a
-deprecated compatibility alias pinned to UUID4 identity.
+* :class:`NodeMixin` — plain adjacency-list mixin (not an abstract Tortoise
+  ``Model``) carrying the fields and traversal helpers.  It declares **no**
+  primary key, so it combines with any identity base — combine it
+  mixin-first: ``class Category(NodeMixin, Model, TimestampMixin)``.
+* :class:`Node` — identity base combining :class:`NodeMixin` with the root
+  :class:`~tortoise_extended.models.base.Model`, a time-ordered
+  ``UUID7Field`` primary key and the timestamp mixin.
+* :class:`NodeTree` — plain generic slotted class pairing a node with its
+  nested children, built from a flat node slice by
+  :meth:`NodeMixin.to_tree`.
 
 Requires: PostgreSQL + Tortoise ORM
 
 Usage::
 
-    from tortoise_extended.models.node import BaseNode
+    from tortoise_extended.models.node import Node
 
-    class Category(BaseNode):
+    class Category(Node):
         class Meta:
             table = "categories"
             indexes = (("namespace", "depth"),)
@@ -35,12 +34,13 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self, cast, override
 from uuid import UUID
 
-import msgspec
 from tortoise import connections, fields
+from tortoise.exceptions import IncompleteInstanceError
 from tortoise.expressions import F, Q
-from tortoise.models import Model
+from tortoise.models import Model as TortoiseModel
 from tortoise.transactions import in_transaction
 
+from tortoise_extended._endpoint import has_uuid_endpoints, is_uuid_field
 from tortoise_extended._quote import quote_ident
 from tortoise_extended._types import CacheValue, RowValue
 from tortoise_extended.exceptions import GraphError
@@ -48,13 +48,108 @@ from tortoise_extended.fields import CharField
 from tortoise_extended.fields.uuid import UUID7Field
 from tortoise_extended.models.mixins import TimestampMixin
 
+from .base import Model
+
 if TYPE_CHECKING:
     from tortoise.backends.base.client import BaseDBAsyncClient
     from tortoise.queryset import QuerySet
 
+if TYPE_CHECKING:
+    from tortoise.models import Model as _MixinBase
+else:
+    _MixinBase = object
+
+
+def _resolve_endpoint(
+    node: NodeMixin,
+    edge_model: type[TortoiseModel],
+    *,
+    source_field: str = "source_id",
+    target_field: str = "target_id",
+) -> tuple[str, UUID | int]:
+    """Resolve the node attribute and value used as an edge endpoint (D1).
+
+    The rule is conditional on the edge model's endpoint columns
+    (``has_uuid_endpoints``): when **both** configured endpoints derive from
+    ``tortoise.fields.UUIDField``, the endpoint field is ``"uid"`` when the
+    node model declares a ``uid`` field, else ``"pk"``, and the selected value
+    must be a :class:`~uuid.UUID` (a non-UUID primary key against UUID
+    endpoints raises :class:`GraphError`).  When either endpoint is non-UUID
+    (integer-keyed duck-typed edge models such as ``HybridEdge``), the helper
+    resolves ``"pk"`` unchanged and preserves the pk-type-agnostic contract.
+
+    The node must be persisted: an unsaved ``Node`` already carries a
+    non-``None`` auto-UUID7 primary key, so checking ``pk is None`` is not
+    enough.
+
+    Args:
+        node: The node instance whose endpoint is resolved.
+        edge_model: Edge model whose endpoint columns drive the rule.
+        source_field: Edge field holding the source endpoint.
+        target_field: Edge field holding the target endpoint.
+
+    Returns:
+        ``(field_name, value)`` where *field_name* is ``"uid"`` or ``"pk"``
+        — the node attribute holding the endpoint — and *value* is the
+        endpoint value written to / matched against the edge columns.
+
+    Raises:
+        GraphError: If *node* is unpersisted, or UUID edge endpoints are
+            paired with a non-UUID ``uid`` / primary key.
+    """
+    if getattr(node, "_saved_in_db", False) is not True:
+        raise GraphError(
+            f"Cannot resolve edge endpoints for an unpersisted "
+            f"{type(node).__name__}: save the node first."
+        )
+    if not has_uuid_endpoints(edge_model, source_field, target_field):
+        node._require_loaded(node._meta.pk_attr)
+        return "pk", cast(UUID | int, node.pk)
+
+    if "uid" in type(node)._meta.fields_map:
+        node._require_loaded("uid")
+        uid_value = cast(UUID | int | None, getattr(node, "uid"))
+        if not isinstance(uid_value, UUID):
+            raise GraphError(
+                f"{type(node).__name__}.uid must be a UUID to link against "
+                f"{edge_model.__name__}'s UUID endpoints: declare a UUID "
+                "'uid' field or use a UUID primary key."
+            )
+        return "uid", uid_value
+
+    node._require_loaded(node._meta.pk_attr)
+    pk_value = cast(UUID | int | None, node.pk)
+    if not isinstance(pk_value, UUID):
+        raise GraphError(
+            f"{type(node).__name__} must have a UUID primary key or declare "
+            f"a UUID 'uid' field to link against {edge_model.__name__}'s "
+            "UUID endpoints."
+        )
+    return "pk", pk_value
+
+
+def _endpoint_accepts_value(
+    edge_model: type[TortoiseModel],
+    field_name: str,
+    endpoint: UUID | int,
+) -> bool:
+    """Return True when *field_name* can store an identifier like *endpoint*.
+
+    UUID identifiers only fit UUID endpoint columns and non-UUID identifiers
+    only fit the other endpoint columns.  A mixed-endpoint edge model (one
+    UUID and one integer endpoint, non-UUID per ``has_uuid_endpoints``) would
+    otherwise have the node's pk bound against a column of the opposite type.
+    A missing/``None`` field entry (duck-typed model double) counts as
+    compatible — only a proven type mismatch is excluded.
+    """
+    field_obj = edge_model._meta.fields_map.get(field_name)
+    if field_obj is None:
+        return True
+    return is_uuid_field(field_obj) == isinstance(endpoint, UUID)
+
 
 async def _descendant_ids(
-    model: type[Model],
+    model: type[TortoiseModel],
     root_pk: UUID | int,
     using_db: BaseDBAsyncClient,
 ) -> list[UUID | int]:
@@ -100,40 +195,55 @@ async def _descendant_ids(
     return [cast(UUID | int, row["nid"]) for row in rows]
 
 
-class NodeTree[ModelT: Model](msgspec.Struct):
+class NodeTree[ModelT]:
     """A node and its nested children — one element of a materialized forest.
 
-    Built by :meth:`NodeMixin.to_tree` from a flat node slice.  The struct
-    wraps the hydrated model instance instead of copying its fields, so ORM
-    identity (``pk``, ``parent_id``) and the queryset helpers stay available
-    on every element.
+    Built by :meth:`NodeMixin.to_tree` from a flat node slice.  A lean plain
+    generic slotted class: it wraps the hydrated
+    model instance instead of copying its fields, so ORM identity (``pk``,
+    ``parent_id``) and the queryset helpers stay available on every element.
+
+    Supports both ``NodeTree(node=n)`` (fresh empty children list per
+    instance) and positional ``NodeTree(n, [...])``.
 
     Attributes:
         node: The hydrated node model instance.
         children: Nested child trees, in input order; empty for a leaf.
     """
 
-    node: ModelT
-    children: list[NodeTree[ModelT]] = msgspec.field(default_factory=list)
+    __slots__ = ("node", "children")
+
+    def __init__(
+        self, node: ModelT, children: list[NodeTree[ModelT]] | None = None
+    ) -> None:
+        self.node = node
+        self.children = [] if children is None else children
 
 
-class NodeMixin(Model):
-    """Pk-free adjacency-list node mixin.
+class NodeMixin(_MixinBase):
+    """Plain adjacency-list node mixin (not an abstract Tortoise model).
+
+    A plain class at runtime (statically typed as a Tortoise ``Model`` for
+    the full model surface) — combine it **mixin-first** with an identity
+    base, e.g. ``class Category(NodeMixin, Model, TimestampMixin)``.
 
     Concrete subclasses **must**:
 
     * declare their own primary key — use an identity base such as
-      :class:`BaseNode` or :class:`~tortoise_extended.models.base.BaseModel`,
-      or set one directly;
+      :class:`Node` or :class:`~tortoise_extended.models.base.Model`, or set
+      one directly;
     * declare a ``parent_id`` column whose type matches the primary key —
       ``parent_id`` is only *annotated* here, never a field, so a hybrid node
       table can key on ``BigInt`` instead of the default ``UUID``;
     * redeclare ``Meta.indexes`` — Tortoise does not propagate
       ``Meta.indexes`` from abstract bases (see ``__init_subclass__``).
 
+    The mixin is intended for Tortoise ``Model`` classes; a plain non-model
+    subclass (no ``_meta``) returns early from ``__init_subclass__``.
+
     Orphan policy:
     ``parent_id`` is a bare column with no ``ON DELETE`` clause.  Deleting a
-    node leaves its children (and any edges in ``BaseGraphEdgeModel``
+    node leaves its children (and any edges in :class:`~tortoise_extended.models.graph_edge.Edge`
     subclasses that reference it) in place with a dangling ``parent_id``.
     This is deliberate for polymorphic graphs where the parent and child
     types may differ, so no automatic cascade is performed.  Set
@@ -145,7 +255,7 @@ class NodeMixin(Model):
 
     if TYPE_CHECKING:
         # The mixin is pk-free: identity lives on the concrete base
-        # (``BaseNode`` declares ``UUID7Field``; a hybrid table may use a
+        # (``Node`` declares ``UUID7Field``; a hybrid table may use a
         # BigInt primary key).  Declare the value type for the traversal and
         # delete helpers that read ``self.id`` — no runtime field is added.
         id: UUID | int
@@ -159,9 +269,9 @@ class NodeMixin(Model):
     ordering_field: ClassVar[str] = "id"
     """Field name used to order :meth:`children` / :meth:`siblings` results."""
 
-    edge_model: ClassVar[type[Model] | None] = None
+    edge_model: ClassVar[type[TortoiseModel] | None] = None
     """Optional edge model enabling :meth:`connect` / :meth:`disconnect` /
-    :meth:`neighbours`.
+    :meth:`neighbours` / :meth:`delete_edges`.
 
     Set it on a concrete node class to the edge model that links nodes of
     this type, e.g. ``edge_model = Relationship``.  It is duck-typed: the
@@ -215,6 +325,9 @@ class NodeMixin(Model):
         the mixin only annotates the attribute, so the parent key type stays
         open per class.
 
+        A plain non-model subclass (no ``_meta`` — the mixin is not a Tortoise
+        model) returns early: only concrete model classes are guarded.
+
         Raise:
             NotImplementedError: When a concrete subclass (or one without an
                 explicit ``Meta``) does not declare ``Meta.indexes``.  Opt
@@ -223,6 +336,8 @@ class NodeMixin(Model):
                 ``parent_id`` field.
         """
         super().__init_subclass__(**kwargs)
+        if getattr(cls, "_meta", None) is None:
+            return
         meta = cls.__dict__.get("Meta")
         if meta is None:
             raise NotImplementedError(
@@ -245,6 +360,26 @@ class NodeMixin(Model):
                 "class chooses its own parent key type; declare e.g. "
                 "parent_id = fields.UUIDField(null=True, db_index=True)."
             )
+
+    def _require_loaded(self, *names: str) -> None:
+        """Refuse a partial/deferred instance missing any of *names*.
+
+        The mixin is a plain class, so its ``Field`` objects stay class
+        attributes: ``hasattr(self, name)`` is true on a partial instance
+        that never loaded the column and ``getattr`` returns the ``Field``
+        instead of the value.  Only ``self.__dict__`` tells whether the
+        instance actually carries the loaded value.
+
+        :param names: Persisted field names the caller is about to read.
+        :raises IncompleteInstanceError: When a name was not loaded on this
+            instance.
+        """
+        for name in names:
+            if name not in self.__dict__:
+                raise IncompleteInstanceError(
+                    f"{type(self).__name__} is a partial model, field {name!r} "
+                    "is not available"
+                )
 
     @override
     async def save(
@@ -290,13 +425,26 @@ class NodeMixin(Model):
         # Materialize update_fields so the parent_id membership check does
         # not consume a generator before super().save() sees it.
         update_fields_list = list(update_fields) if update_fields is not None else None
+        # Reject a partial instance before any field read: upstream's partial
+        # guard uses ``hasattr``, which is true for a plain mixin's class-level
+        # ``Field`` even when the instance never loaded the column.
+        if self._partial:
+            if not update_fields_list:
+                raise IncompleteInstanceError(
+                    f"{type(self).__name__} is a partial model, can only be saved "
+                    "with the relevant update_field provided"
+                )
+            self._require_loaded(self._meta.pk_attr, *update_fields_list)
         is_create = force_create or (
             not already_saved and update_fields is None and not force_update
         )
+        if is_create:
+            self._require_loaded("parent_id")
 
         if not is_create and (
             update_fields_list is None or "parent_id" in update_fields_list
         ):
+            self._require_loaded("parent_id")
             persisted = await self._persisted_row(using_db)
             if persisted is not None and persisted.parent_id != self.parent_id:
                 raise GraphError(
@@ -347,6 +495,7 @@ class NodeMixin(Model):
         connection) and uses ``select_for_update`` so a concurrent write of
         this row serializes before the reparent guard reads it.
         """
+        self._require_loaded(self._meta.pk_attr)
         return await (
             self.__class__.select_for_update(using_db=using_db)
             .filter(pk=self.pk)
@@ -362,13 +511,17 @@ class NodeMixin(Model):
         set on the concrete class and this node still has children, raises
         :class:`~tortoise_extended.exceptions.GraphError` instead of
         deleting.  Edges referencing this node are never cascaded — see the
-        class-level orphan policy.  On a successful delete the former
-        parent's ``child_count`` is decremented.
+        class-level orphan policy; remove them explicitly with
+        :meth:`delete_edges` or
+        :meth:`~tortoise_extended.models.graph_edge.Edge.delete_for_node`.
+        On a successful delete the former parent's ``child_count`` is
+        decremented.
 
         Raises:
             GraphError: If ``_block_orphan_delete`` is set and the node has
                 children.
         """
+        self._require_loaded(self._meta.pk_attr, "parent_id")
         if self._block_orphan_delete:
             remaining = await self.__class__.filter(parent_id=self.id).count()
             if remaining:
@@ -399,6 +552,7 @@ class NodeMixin(Model):
     @property
     def is_leaf(self) -> bool:
         """Check if this is a leaf node (no children)."""
+        self._require_loaded("child_count")
         return self.child_count == 0
 
     def children(self) -> QuerySet[Self]:
@@ -407,6 +561,7 @@ class NodeMixin(Model):
         Returns:
             QuerySet of child nodes ordered by ``ordering_field``
         """
+        self._require_loaded(self._meta.pk_attr)
         return self.__class__.filter(
             parent_id=self.id,
         ).order_by(self.ordering_field)
@@ -445,6 +600,7 @@ class NodeMixin(Model):
             GraphError: If this node has not been saved yet (``pk`` is
                 ``None``), so the child would have no parent link.
         """
+        self._require_loaded(self._meta.pk_attr, "depth", "namespace", "child_count")
         if self.pk is None:
             msg = (
                 f"Cannot add a child to unpersisted {self.__class__.__name__}: "
@@ -523,6 +679,10 @@ class NodeMixin(Model):
         """
         if not rows:
             return []
+        if parent is not None:
+            parent._require_loaded(
+                parent._meta.pk_attr, "depth", "namespace", "child_count"
+            )
         if parent is not None and parent.pk is None:
             raise GraphError(
                 f"Cannot bulk-add children to an unpersisted {cls.__name__}: "
@@ -592,7 +752,7 @@ class NodeMixin(Model):
     @override
     def bulk_create(
         cls,
-        objects: Iterable[Model],
+        objects: Iterable[TortoiseModel],
         batch_size: int | None = None,
         ignore_conflicts: bool = False,
         update_fields: Iterable[str] | None = None,
@@ -627,7 +787,7 @@ class NodeMixin(Model):
     @override
     def bulk_update(
         cls,
-        objects: Iterable[Model],
+        objects: Iterable[TortoiseModel],
         fields: Iterable[str],
         batch_size: int | None = None,
         using_db: BaseDBAsyncClient | None = None,
@@ -651,26 +811,32 @@ class NodeMixin(Model):
         )
 
     @classmethod
-    def _require_edge_model(cls) -> type[Model]:
-        """Return the configured edge model or raise a clear :class:`GraphError`.
+    def _require_edge_model(
+        cls, edge_model: type[TortoiseModel] | None = None
+    ) -> type[TortoiseModel]:
+        """Return the configured (or given) edge model or raise :class:`GraphError`.
 
         Validates the duck-typed contract the edge helpers rely on: a
         ``source_id`` and ``target_id`` column must exist on the edge model.
+
+        Args:
+            edge_model: Explicit edge model to validate; ``None`` uses the
+                configured class attribute :attr:`edge_model`.
         """
-        edge_model = cls.edge_model
-        if edge_model is None:
+        resolved = cls.edge_model if edge_model is None else edge_model
+        if resolved is None:
             raise GraphError(
                 f"{cls.__name__} has no edge_model configured: set "
                 "`edge_model = <edge model>` on the node class to use "
-                "connect(), disconnect() and neighbours()."
+                "connect(), disconnect(), neighbours() and delete_edges()."
             )
         for field_name in ("source_id", "target_id"):
-            if field_name not in edge_model._meta.fields_map:
+            if field_name not in resolved._meta.fields_map:
                 raise GraphError(
-                    f"{edge_model.__name__} is not usable as an edge model: "
+                    f"{resolved.__name__} is not usable as an edge model: "
                     f"missing the {field_name!r} field."
                 )
-        return edge_model
+        return resolved
 
     async def connect(
         self,
@@ -679,8 +845,17 @@ class NodeMixin(Model):
         edge_type: str | None = None,
         weight: float | None = None,
         **attrs: CacheValue,
-    ) -> Model:
+    ) -> TortoiseModel:
         """Create an edge from this node to *other*.
+
+        Endpoint rule (D1): when the edge model's endpoint columns are both
+        UUID fields, the endpoint is this model's ``uid`` when it declares one,
+        else its UUID primary key; a non-UUID primary key against UUID
+        endpoints raises :class:`GraphError`.  Edge models with non-UUID
+        endpoints (integer-keyed duck-typed models) keep the pk-type-agnostic
+        ``pk`` contract.  ``NodeMixin`` edge sugar auto-selects ``uid``;
+        traversal, pathfinding, ``Graph`` and ``GraphVectorSearch`` require an
+        explicit ``node_key="uid"`` for the same model.
 
         The edge row is written through the configured :attr:`edge_model`;
         only fields that model declares are passed, so an edge model without
@@ -700,13 +875,18 @@ class NodeMixin(Model):
         Raises:
             GraphError: If either node is unpersisted, the link crosses
                 namespaces, a self-link is attempted without the edge model
-                opting in via ``allow_self_loops = True``, or a requested
-                field does not exist on the edge model.
+                opting in via ``allow_self_loops = True``, the endpoint is not
+                a UUID against UUID endpoints, or a requested field does not
+                exist on the edge model.
         """
+        self._require_loaded(self._meta.pk_attr, "namespace")
+        other._require_loaded(other._meta.pk_attr, "namespace")
         edge_model = type(self)._require_edge_model()
-        if self.pk is None or other.pk is None:
-            raise GraphError("Cannot connect unpersisted nodes: save them first.")
-        if self.pk == other.pk and not getattr(edge_model, "allow_self_loops", False):
+        _, source_value = _resolve_endpoint(self, edge_model)
+        _, target_value = _resolve_endpoint(other, edge_model)
+        if source_value == target_value and not getattr(
+            edge_model, "allow_self_loops", False
+        ):
             raise GraphError(
                 "Cannot connect a node to itself: the edge model does not "
                 "declare allow_self_loops = True."
@@ -743,8 +923,8 @@ class NodeMixin(Model):
                 "pass only fields the edge model declares."
             )
         payload.update(attrs)
-        payload["source_id"] = self.pk
-        payload["target_id"] = other.pk
+        payload["source_id"] = cast(CacheValue, source_value)
+        payload["target_id"] = cast(CacheValue, target_value)
         return await edge_model.create(using_db=None, **payload)
 
     async def disconnect(self, other: Self, *, edge_type: str | None = None) -> int:
@@ -754,17 +934,30 @@ class NodeMixin(Model):
         ``target_id`` is *other* are deleted.  Pass ``edge_type`` to narrow
         the deletion to one relationship type.
 
+        Endpoint rule (D1): when the edge model's endpoint columns are both
+        UUID fields, the filter uses this model's ``uid`` when it declares one,
+        else its UUID primary key; a non-UUID primary key against UUID
+        endpoints raises :class:`GraphError`.  Non-UUID (integer) edge models
+        keep the pk-type-agnostic ``pk`` contract.  ``NodeMixin`` edge sugar
+        auto-selects ``uid``; traversal, pathfinding, ``Graph`` and
+        ``GraphVectorSearch`` require an explicit ``node_key="uid"`` for the
+        same model.
+
         Raises:
-            GraphError: If either node is unpersisted or a requested
-                ``edge_type`` field does not exist on the edge model.
+            GraphError: If either node is unpersisted, the endpoint is not a
+                UUID against UUID endpoints, or a requested ``edge_type``
+                field does not exist on the edge model.
         """
+        self._require_loaded(self._meta.pk_attr)
+        other._require_loaded(other._meta.pk_attr)
         edge_model = type(self)._require_edge_model()
-        if self.pk is None or other.pk is None:
-            raise GraphError("Cannot disconnect unpersisted nodes: save them first.")
+        _, source_value = _resolve_endpoint(self, edge_model)
+        _, target_value = _resolve_endpoint(other, edge_model)
 
         edge_fields = edge_model._meta.fields_map
         filters: dict[str, CacheValue] = {}
         if "namespace" in edge_fields:
+            self._require_loaded("namespace")
             filters["namespace"] = self.namespace
         if edge_type is not None:
             if "edge_type" not in edge_fields:
@@ -773,8 +966,8 @@ class NodeMixin(Model):
                     "omit it or use an edge model that declares it."
                 )
             filters["edge_type"] = edge_type
-        filters["source_id"] = self.pk
-        filters["target_id"] = other.pk
+        filters["source_id"] = cast(CacheValue, source_value)
+        filters["target_id"] = cast(CacheValue, target_value)
         deleted = await edge_model.filter(**filters).delete()
         return int(deleted)
 
@@ -787,12 +980,22 @@ class NodeMixin(Model):
     ) -> list[Self]:
         """Return the nodes linked to this one through :attr:`edge_model`.
 
-        Filter shapes mirror :meth:`BaseGraphEdgeModel.outgoing`,
-        :meth:`~BaseGraphEdgeModel.incoming` and
-        :meth:`~BaseGraphEdgeModel.between_any`: ``out`` reads edges whose
+        Filter shapes mirror :meth:`~tortoise_extended.models.graph_edge.Edge.outgoing`,
+        :meth:`~tortoise_extended.models.graph_edge.Edge.incoming` and
+        :meth:`~tortoise_extended.models.graph_edge.Edge.between_any`: ``out`` reads edges whose
         ``source_id`` is this node, ``in`` those whose ``target_id`` is, and
         ``both`` the union of the two (so a bidirectional edge is seen from
         either end).
+
+        Endpoint rule (D1): when the edge model's endpoint columns are both
+        UUID fields, edges are matched and peers hydrated by this model's
+        ``uid`` when it declares one (``uid__in``), else by its UUID primary
+        key (``pk__in``); a non-UUID primary key against UUID endpoints raises
+        :class:`GraphError`.  Non-UUID (integer) edge models keep the
+        pk-type-agnostic ``pk`` contract (``pk__in``).  ``NodeMixin`` edge
+        sugar auto-selects ``uid``; traversal, pathfinding, ``Graph`` and
+        ``GraphVectorSearch`` require an explicit ``node_key="uid"`` for the
+        same model.
 
         Args:
             edge_type: Only follow edges of this type.
@@ -805,47 +1008,149 @@ class NodeMixin(Model):
             :attr:`ordering_field`.
 
         Raises:
-            GraphError: If the node is unpersisted or a requested field is
-                absent from the edge model.
+            GraphError: If the node is unpersisted, its endpoint is not a UUID
+                against UUID endpoints, or a requested field is absent from the
+                edge model.
         """
+        self._require_loaded(self._meta.pk_attr)
         edge_model = type(self)._require_edge_model()
-        if self.pk is None:
-            raise GraphError("Cannot read neighbours of an unpersisted node.")
+        endpoint_field, self_endpoint = _resolve_endpoint(self, edge_model)
 
         edge_fields = edge_model._meta.fields_map
-        filters: Q
+        source_ok = _endpoint_accepts_value(edge_model, "source_id", self_endpoint)
+        target_ok = _endpoint_accepts_value(edge_model, "target_id", self_endpoint)
+        filters: Q | None
         if direction == "out":
-            filters = Q(source_id=self.pk)
+            filters = Q(source_id=self_endpoint) if source_ok else None
         elif direction == "in":
-            filters = Q(target_id=self.pk)
+            filters = Q(target_id=self_endpoint) if target_ok else None
+        elif source_ok and target_ok:
+            filters = Q(source_id=self_endpoint) | Q(target_id=self_endpoint)
+        elif source_ok:
+            filters = Q(source_id=self_endpoint)
+        elif target_ok:
+            filters = Q(target_id=self_endpoint)
         else:
-            filters = Q(source_id=self.pk) | Q(target_id=self.pk)
+            filters = None
         if "namespace" in edge_fields:
-            filters &= Q(namespace=self.namespace if namespace is None else namespace)
+            if namespace is None:
+                self._require_loaded("namespace")
+            scope = Q(namespace=self.namespace if namespace is None else namespace)
+            filters = scope if filters is None else filters & scope
         if edge_type is not None:
             if "edge_type" not in edge_fields:
                 raise GraphError(
                     f"{edge_model.__name__} has no 'edge_type' field; "
                     "omit it or use an edge model that declares it."
                 )
-            filters &= Q(edge_type=edge_type)
+            typed = Q(edge_type=edge_type)
+            filters = typed if filters is None else filters & typed
+        if filters is None:
+            return []
 
         rows = await edge_model.filter(filters).values("source_id", "target_id")
-        self_pk = cast(UUID | int, self.pk)
         peer_ids: list[UUID | int] = []
         seen: set[UUID | int] = set()
         for row in rows:
             source = cast(UUID | int, row["source_id"])
             target = cast(UUID | int, row["target_id"])
-            peer = target if source == self_pk else source
-            if peer != self_pk and peer not in seen:
+            peer = target if source == self_endpoint else source
+            if peer != self_endpoint and peer not in seen:
                 seen.add(peer)
                 peer_ids.append(peer)
         if not peer_ids:
             return []
-        return await (
-            type(self).filter(pk__in=peer_ids).order_by(type(self).ordering_field)
+        if endpoint_field == "uid":
+            queryset = type(self).filter(uid__in=peer_ids)
+        else:
+            queryset = type(self).filter(pk__in=peer_ids)
+        return await queryset.order_by(type(self).ordering_field)
+
+    async def delete_edges(
+        self,
+        edge_model: type[TortoiseModel] | None = None,
+        *,
+        edge_type: str | None = None,
+        using_db: BaseDBAsyncClient | None = None,
+    ) -> int:
+        """Delete every edge that references this node; return the count.
+
+        The explicit orphan-cleanup counterpart to the no-cascade edge policy:
+        removes rows of the configured :attr:`edge_model` (or an explicitly
+        passed one) whose ``source_id`` or ``target_id`` equals this node's
+        endpoint value.  When the edge model declares a ``namespace`` field the
+        delete is scoped to this node's namespace; pass ``edge_type`` to narrow
+        it to one relationship type.  Edges are never cascaded by
+        :meth:`delete` — call this after deleting the node, or use
+        :meth:`~tortoise_extended.models.graph_edge.Edge.delete_for_node` when
+        only a node identifier is at hand.
+
+        Endpoint rule (D1): when the edge model's endpoint columns are both
+        UUID fields, the endpoint is this model's ``uid`` when it declares one,
+        else its UUID primary key; a non-UUID primary key against UUID
+        endpoints raises :class:`GraphError`.  Non-UUID (integer) edge models
+        keep the pk-type-agnostic ``pk`` contract.  ``NodeMixin`` edge sugar
+        auto-selects ``uid``; traversal, pathfinding, ``Graph`` and
+        ``GraphVectorSearch`` require an explicit ``node_key="uid"`` for the
+        same model.
+
+        Args:
+            edge_model: Edge model to delete from; defaults to this class's
+                :attr:`edge_model`.
+            edge_type: Only delete edges of this type (requires the edge model
+                to declare an ``edge_type`` field).
+            using_db: Connection to run the delete on; ``None`` uses the
+                default connection.
+
+        Returns:
+            Number of edge rows deleted.
+
+        Raises:
+            GraphError: If no edge model is available, the edge model lacks
+                ``source_id`` / ``target_id``, the node is unpersisted or its
+                endpoint is not a UUID against UUID endpoints, or ``edge_type``
+                is requested on a model without that field.
+        """
+        self._require_loaded(self._meta.pk_attr)
+        resolved_edge_model = type(self)._require_edge_model(edge_model)
+        _, endpoint = _resolve_endpoint(self, resolved_edge_model)
+        edge_fields = resolved_edge_model._meta.fields_map
+        endpoint_filter: Q | None = None
+        if _endpoint_accepts_value(resolved_edge_model, "source_id", endpoint):
+            endpoint_filter = Q(source_id=endpoint)
+        if _endpoint_accepts_value(resolved_edge_model, "target_id", endpoint):
+            target_filter = Q(target_id=endpoint)
+            endpoint_filter = (
+                target_filter
+                if endpoint_filter is None
+                else endpoint_filter | target_filter
+            )
+        if "namespace" in edge_fields:
+            self._require_loaded("namespace")
+            endpoint_filter = (
+                Q(namespace=self.namespace)
+                if endpoint_filter is None
+                else endpoint_filter & Q(namespace=self.namespace)
+            )
+        if edge_type is not None:
+            if "edge_type" not in edge_fields:
+                raise GraphError(
+                    f"{resolved_edge_model.__name__} has no 'edge_type' field; "
+                    "omit it or use an edge model that declares it."
+                )
+            endpoint_filter = (
+                Q(edge_type=edge_type)
+                if endpoint_filter is None
+                else endpoint_filter & Q(edge_type=edge_type)
+            )
+        if endpoint_filter is None:
+            return 0
+        deleted = (
+            await resolved_edge_model.filter(endpoint_filter)
+            .using_db(using_db)
+            .delete()
         )
+        return int(deleted)
 
     async def move_to(self, new_parent: Self | None) -> None:
         """Move this node and its whole subtree under *new_parent*.
@@ -893,6 +1198,9 @@ class NodeMixin(Model):
                 namespaces, targets this node itself, or targets one of this
                 node's own descendants.
         """
+        self._require_loaded(self._meta.pk_attr)
+        if new_parent is not None:
+            new_parent._require_loaded(new_parent._meta.pk_attr)
         if self.pk is None:
             raise GraphError(
                 f"Cannot move unpersisted {type(self).__name__}: save it first."
@@ -1020,6 +1328,7 @@ class NodeMixin(Model):
             is valid.
         """
         errors: list[str] = []
+        self._require_loaded(self._meta.pk_attr)
         if self.pk is None:
             return [f"Unpersisted {type(self).__name__}: nothing to validate"]
 
@@ -1155,6 +1464,7 @@ class NodeMixin(Model):
             QuerySet of descendant nodes ordered by depth then
             ``ordering_field``
         """
+        self._require_loaded("namespace", "depth")
         if max_depth is None:
             max_depth = 1000  # Safety limit
         return self.__class__.filter(
@@ -1173,6 +1483,7 @@ class NodeMixin(Model):
         Returns:
             QuerySet of ancestor nodes ordered by depth ascending
         """
+        self._require_loaded("namespace", "depth")
         return self.__class__.filter(
             namespace=self.namespace,
             depth__lt=self.depth,
@@ -1185,6 +1496,7 @@ class NodeMixin(Model):
             QuerySet of sibling nodes excluding self, ordered by
             ``ordering_field``
         """
+        self._require_loaded(self._meta.pk_attr, "parent_id")
         return (
             self.__class__.filter(
                 parent_id=self.parent_id,
@@ -1208,6 +1520,7 @@ class NodeMixin(Model):
         Raises:
             GraphError: If a parent link points at a row that does not exist.
         """
+        self._require_loaded(self._meta.pk_attr, "parent_id", "depth")
         path: list[Self] = []
         visited: set[UUID] = set()
         current = self
@@ -1258,6 +1571,8 @@ class NodeMixin(Model):
         Raises:
             GraphError: If a parent link on *other*'s chain is dangling.
         """
+        self._require_loaded(self._meta.pk_attr)
+        other._require_loaded(other._meta.pk_attr)
         if self.pk is None or self.pk == other.pk:
             return False
         return any(node.pk == self.pk for node in await other.path_to_root())
@@ -1301,6 +1616,9 @@ class NodeMixin(Model):
         Returns:
             List of nodes in breadth-first order
         """
+        self._require_loaded(self._meta.pk_attr)
+        if max_depth is not None:
+            self._require_loaded("depth")
         result: list[Self] = [self]
         queue: deque[Self] = deque([self])
         visited = {self.id}
@@ -1342,6 +1660,8 @@ class NodeMixin(Model):
             GraphError: If the input contains a ``parent_id`` cycle, leaving
                 nodes unreachable from any root.
         """
+        for node in nodes:
+            node._require_loaded(node._meta.pk_attr, "parent_id")
         entries: list[tuple[Self, NodeTree[Self]]] = [
             (node, NodeTree(node=node)) for node in nodes
         ]
@@ -1374,12 +1694,14 @@ class NodeMixin(Model):
         return roots
 
 
-class BaseNode(NodeMixin, TimestampMixin):
+class Node(NodeMixin, Model, TimestampMixin):
     """Graph node identity base: UUID7 primary key + timestamps + traversal.
 
-    Layers :class:`NodeMixin` (adjacency-list fields and helpers) over a
-    time-ordered ``UUID7Field`` primary key and ``created_at``/``updated_at``
-    timestamps from :class:`~tortoise_extended.models.mixins.TimestampMixin`.
+    Layers :class:`NodeMixin` (adjacency-list fields and helpers) over the
+    root :class:`~tortoise_extended.models.base.Model` and a time-ordered
+    ``UUID7Field`` primary key plus ``created_at``/``updated_at`` timestamps
+    from :class:`~tortoise_extended.models.mixins.TimestampMixin`.
+    :class:`NodeMixin` precedes the identity base per the mixin-first rule.
 
     Features:
     - UUID7 primary key for globally unique, index-friendly identity
@@ -1391,7 +1713,7 @@ class BaseNode(NodeMixin, TimestampMixin):
 
     Usage::
 
-        class Category(BaseNode):
+        class Category(Node):
             class Meta:
                 table = "categories"
                 indexes = (("namespace", "depth"),)

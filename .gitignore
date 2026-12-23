@@ -7,7 +7,7 @@ build/
 *.egg
 
 # Virtual environments
-.venv/
+.venv
 
 # IDE
 .idea/

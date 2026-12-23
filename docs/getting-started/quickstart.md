@@ -95,13 +95,13 @@ async def vector_search():
 ## 5. Graph Traversal
 
 ```python
-from tortoise_extended import BaseGraphEdgeModel
+from tortoise_extended.models import Edge
 
 
 async def graph_traversal():
     entity = await Entity.get(title="Python")
 
-    # Outgoing / incoming relationships via the BaseGraphEdgeModel base-class helpers.
+    # Outgoing / incoming relationships via the Edge base-class helpers.
     # These return QuerySets, so `.all()` is optional:
     outgoing = await Relationship.outgoing(source_id=entity.id).all()
     incoming = await Relationship.incoming(target_id=entity.id).all()
@@ -115,11 +115,10 @@ async def graph_traversal():
     return outgoing, incoming
 ```
 
-> **Note:** `BaseGraphEdgeModel` stores `source_id` / `target_id` as plain UUID columns (no
-> database FK constraint), and `BaseNode` (the primary graph-node base; the older
-> `BaseGraphNodeModel` is its deprecated alias) keeps `parent_id` the same way — this
-> lets one edge table link nodes of different types. Traverse edges with the
-> `BaseGraphEdgeModel.outgoing(...)` / `BaseGraphEdgeModel.incoming(...)` classmethods above, or use
+> **Note:** `Edge` stores `source_id` / `target_id` as plain UUID columns (no
+> database FK constraint), and `Node` (the primary graph-node base) keeps
+> `parent_id` the same way — this lets one edge table link nodes of different types. Traverse edges with the
+> `Edge.outgoing(...)` / `Edge.incoming(...)` classmethods above, or use
 > `GraphTraversal` for multi-hop traversal. If you instead declare real
 > `ForeignKeyField` relations on your own models (as in
 > `../architecture/schema.md`), Tortoise's `related_name` back-references work

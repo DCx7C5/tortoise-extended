@@ -17,7 +17,7 @@ from tortoise.models import Model
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise_extended.exceptions import TimescaleError
 from tortoise_extended.fields import CharField
-from tortoise_extended.models import BaseSample
+from tortoise_extended.models import SampleModel
 from tortoise_extended.timescale import (
     CompressionManager,
     ContinuousAggregateManager,
@@ -90,8 +90,8 @@ class TimescaleProbe(Model):
         table = "test_timescale_probe"
 
 
-class StreamEvent(BaseSample):
-    """Multi-stream event model exercising the BaseSample."""
+class StreamEvent(SampleModel):
+    """Multi-stream event model exercising the SampleModel."""
 
     created_at = fields.DatetimeField(use_tz=True)
     stream_id = fields.IntField()
@@ -103,7 +103,7 @@ class StreamEvent(BaseSample):
         table = "test_stream_events"
 
 
-class AutoStreamEvent(BaseSample):
+class AutoStreamEvent(SampleModel):
     """G9 — stream model with ``auto_now_add`` and a ``db_default``-only field."""
 
     created_at = fields.DatetimeField(auto_now_add=True, use_tz=True)
@@ -127,7 +127,7 @@ AUTO_STREAM_DDL = """
 """
 
 
-class DefaultedStreamEvent(BaseSample):
+class DefaultedStreamEvent(SampleModel):
     """Stream model whose time column carries a Python-level default."""
 
     created_at = fields.DatetimeField(
@@ -523,7 +523,7 @@ class TestContinuousAggregateManager:
 
 
 # ---------------------------------------------------------------------------
-# 5. BaseSample
+# 5. SampleModel
 # ---------------------------------------------------------------------------
 
 

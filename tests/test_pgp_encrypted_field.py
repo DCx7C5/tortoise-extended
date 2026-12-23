@@ -1,9 +1,11 @@
-"""``PGPEncryptedField`` — bytea storage, boundary validation, pgcrypto pairing.
+"""``PGPEncryptedField`` — bytea storage and boundary validation.
 
 Sections:
   1. ``TestPGPEncryptedFieldUnit`` — value conversion and refusals (no DB).
-  2. ``TestPGPEncryptedFieldPG`` — schema, roundtrip and decryption on PostgreSQL.
+  2. ``TestPGPEncryptedFieldPG`` — schema, roundtrip and ciphertext storage on PostgreSQL.
 """
+
+import hashlib
 
 import pytest
 from tortoise import Tortoise, fields
@@ -11,10 +13,14 @@ from tortoise.models import Model
 
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise_extended import PGPEncryptedField
-from tortoise_extended.expressions.pgcrypto import PGPSymDecrypt, PGPSymEncrypt
 from tests._pg_env import database_url, pg_skip_reason
 
 _DB_URL = database_url()
+
+
+def _encrypt_application_side(plaintext: str, nonce: bytes) -> bytes:
+    """Stand-in for the application's own encryptor: opaque bytes bound to a nonce."""
+    return nonce + hashlib.sha256(nonce + plaintext.encode()).digest()
 
 
 # =========================================================================
@@ -69,7 +75,6 @@ class EncryptedDocument(Model):
     """Document with an encrypted column and a blind index beside it."""
 
     id = fields.IntField(primary_key=True)
-    plain_text = fields.CharField(max_length=200, null=True)
     secret = PGPEncryptedField(null=True)
     secret_tag = fields.CharField(max_length=64, null=True)
 
@@ -81,7 +86,7 @@ _PG_SKIP_REASON = pg_skip_reason()
 
 
 class TestPGPEncryptedFieldPG:
-    """The column is really ``bytea`` and pairs with the pgp_sym_* helpers."""
+    """The column is really ``bytea`` and stores application-produced ciphertext."""
 
     pytestmark = pytest.mark.skipif(
         _PG_SKIP_REASON is not None,
@@ -123,45 +128,32 @@ class TestPGPEncryptedFieldPG:
         reloaded = await EncryptedDocument.get(id=doc.id)
         assert reloaded.secret is None
 
-    async def test_pairs_with_pgp_sym_helpers(self) -> None:
-        """Ciphertext produced by pgcrypto is stored as bytes and decrypts in SQL."""
-        conn = Tortoise.get_connection("default")
-        _, rows = await conn.execute_query(
-            "SELECT pgp_sym_encrypt('top secret', 'test-passphrase') AS cipher"
-        )
-        cipher = rows[0]["cipher"]
-        assert isinstance(cipher, bytes)
-
-        doc = await EncryptedDocument.create(secret=cipher)
-        row = await EncryptedDocument.annotate(
-            clear=PGPSymDecrypt("secret", "test-passphrase"),
-        ).get(id=doc.id)
-        assert row.clear == "top secret"
-
     async def test_ciphertext_is_not_reversible_by_comparison(self) -> None:
         """Non-deterministic ciphertext: two rows never share a value for one plaintext."""
-        conn = Tortoise.get_connection("default")
-        _, rows = await conn.execute_query(
-            "SELECT pgp_sym_encrypt('same', 'pass') AS c1, "
-            "pgp_sym_encrypt('same', 'pass') AS c2"
-        )
-        assert rows[0]["c1"] != rows[0]["c2"]
+        plaintext = "same"
+        first_cipher = _encrypt_application_side(plaintext, nonce=b"nonce-one")
+        second_cipher = _encrypt_application_side(plaintext, nonce=b"nonce-two")
+        assert first_cipher != second_cipher
 
-        first = await EncryptedDocument.create(secret=rows[0]["c1"])
-        second = await EncryptedDocument.create(secret=rows[0]["c2"])
+        first = await EncryptedDocument.create(secret=first_cipher)
+        second = await EncryptedDocument.create(secret=second_cipher)
         assert first.secret != second.secret
 
-    async def test_encrypt_into_the_column_then_decrypt(self) -> None:
-        """Encrypt a text column into the bytea column, then read it back."""
-        doc = await EncryptedDocument.create(plain_text="top secret")
-        await EncryptedDocument.filter(id=doc.id).update(
-            secret=PGPSymEncrypt("plain_text", "test-passphrase"),
-        )
+        reloaded_first = await EncryptedDocument.get(id=first.id)
+        reloaded_second = await EncryptedDocument.get(id=second.id)
+        assert reloaded_first.secret == first_cipher
+        assert reloaded_second.secret == second_cipher
+        # Equality on the ciphertext column matches only the row holding those bytes.
+        matched = await EncryptedDocument.filter(secret=first_cipher).all()
+        assert [row.id for row in matched] == [first.id]
+
+    async def test_encrypt_into_the_column_then_read_back(self) -> None:
+        """Ciphertext written via .update() reads back unchanged and is not the plaintext."""
+        doc = await EncryptedDocument.create()
+        cipher = _encrypt_application_side("top secret", nonce=b"nonce-update")
+        await EncryptedDocument.filter(id=doc.id).update(secret=cipher)
+
         reloaded = await EncryptedDocument.get(id=doc.id)
         assert isinstance(reloaded.secret, bytes)
+        assert reloaded.secret == cipher
         assert reloaded.secret != b"top secret"
-
-        row = await EncryptedDocument.annotate(
-            clear=PGPSymDecrypt("secret", "test-passphrase"),
-        ).get(id=doc.id)
-        assert row.clear == "top secret"

@@ -15,6 +15,24 @@ This guide covers optimization strategies for tortoise-extended in production en
 | Balanced | HNSW | m=16, ef_construction=200 |
 | Low memory | IVFFlat | lists=100 |
 
+Full parameter, operator-class and DDL reference: [Indexes](../api/indexes.md).
+
+#### Choosing HNSW or IVFFlat
+
+- **HNSW** — read-heavy / recall-first. Maintained incrementally: new rows enter the graph on
+  write, so **no rebuild is needed after a bulk load**. `m` and `ef_construction` are baked into
+  the built graph — change them by DROP + CREATE. `ef_search` is per query
+  (`SET hnsw.ef_search = 64`), not a constructor argument. Memory ≈ 2× the raw vectors.
+- **IVFFlat** — write-heavy / memory-bound. `lists` centroids are trained from the rows present
+  at build time (an index created on an empty table emits a `NOTICE` and is effectively empty).
+  **Rebuild (DROP + CREATE) after a large bulk load or a big distribution shift**; `lists` stays
+  fixed until rebuild. Memory ≈ 1× vectors; queries are slower than HNSW.
+- Both indexes serve only the operator class of their `dist_metric` — pair it with the matching
+  distance filter or PostgreSQL silently falls back to a sequential scan (see the
+  [operator-class table](../api/indexes.md#distance-metrics)).
+- Rebuild live tables with `CREATE INDEX CONCURRENTLY` / `DROP INDEX CONCURRENTLY` (cannot run
+  inside a transaction block) — see [Indexes → Creating Indexes](../api/indexes.md#creating-indexes).
+
 ### Query Optimization
 
 ```python
@@ -83,22 +101,51 @@ total_storage = vector_storage + hnsw_storage  # ~17.1 GB
 
 ### Index Strategy
 
-```sql
--- Critical indexes for traversal
-CREATE INDEX ix_relationships_source ON relationships(source_entity_id);
-CREATE INDEX ix_relationships_target ON relationships(target_entity_id);
+`NodeMixin` subclasses and `Edge` **enforce** their composite index sets at class creation
+(Tortoise does not inherit `Meta.indexes` from abstract bases):
 
--- Composite index for common patterns
-CREATE INDEX ix_relationships_source_type ON relationships(source_entity_id, type);
+- `NodeMixin` declares `(namespace, depth)` by default — add the indexes your queries need, or
+  opt out with `indexes = ()`.
+- `Edge` declares `(source_id, edge_type)`, `(target_id, edge_type)` and
+  `(source_id, target_id, edge_type)`; a custom edge table with the same columns should declare
+  the same three composites.
 
--- Entity lookup index
-CREATE INDEX ix_entities_title ON entities(title);
-```
+Common graph access patterns and the index that serves each:
+
+| Access pattern | Ideal index | Notes |
+|---|---|---|
+| Outgoing walk (`e.source_id = n.<node_key>`) with optional `edge_type` filter | `(source_id, edge_type)` | `Edge` default; its `source_id` prefix also serves unfiltered outgoing walks |
+| Incoming walk (`e.target_id = n.<node_key>`) with optional `edge_type` filter | `(target_id, edge_type)` | `Edge` default |
+| Both directions / `between_any` / `Edge.for_node(node_id)` cleanup | `(source_id, edge_type)` + `(target_id, edge_type)` | `for_node` matches either endpoint (bitmap OR) |
+| Pair probe (`from_id` → `to_id`) / `shortest_path` edge lookup | `(source_id, target_id, edge_type)` | `Edge` default |
+| Node join on the resolved `node_key` (default pk, or explicit `node_key` such as `uid`) | primary-key / unique index on that column | `Model` pk is indexed; `UnifiedIdModel.uid` is unique |
+| Tree reads over `NodeMixin` parent links (`children`, `path_to_root`, `descendants`) | `(namespace, depth)` plus the `parent_id` index on the concrete model | `NodeMixin` declares `(namespace, depth)` by default |
+| `ltree` containment (`HierarchyModel`) | `GiSTIndex(fields=("path",))` | declared on `HierarchyModel` — see [GiSTIndex](../api/indexes.md#gistindex) |
+| `HybridSearch` vector branch / `GraphVectorSearch` | `HNSWIndex` / `IVFFlatIndex` with the matching `dist_metric` | see [Vector Search Optimization](#vector-search-optimization) |
+| `HybridSearch` full-text branch (`t.<text_field>_tsv`) | upstream `GinIndex` on the `tsvector` column | see [Full-Text Search](../api/full-text-search.md) |
+| `pg_trgm` similarity filters / KNN distance ordering | `TrigramIndex` — GIN for boolean filters, GiST for `<->` ordering | see [Trigram and fuzzy text matching](#text-and-trigram-optimization) |
+
+Soft-deleted rows are filtered in the query (`deleted_at IS NULL`); a partial index for that
+predicate needs raw DDL (upstream `PartialIndex` cannot express `IS NULL`) — recipe in
+[Indexes → Partial and expression indexes](../api/indexes.md#partial-and-expression-indexes-upstream).
 
 ### Depth Limiting
 
+**Hop depth — not fan-out — is the documented cost cliff:** each extra hop compounds the
+recursive-CTE work. The illustrative latency / RPS tables live in
+[Graph Traversal performance](../architecture/graph-traversal.md#performance) and
+[Architecture overview](../architecture/overview.md#performance-characteristics); fan-out is
+**unmeasured** (the harness walks chain/random edges — reproduce on your hardware with
+`uv run python benchmarks/bench_graph_traversal.py`, docker PG required).
+
+| Result depth / hops | Guidance |
+|---|---|
+| 1–2 | Preferred for GraphRAG; keep `max_depth` explicit (`neighbors` defaults to `1`, `GraphVectorSearch` / `Graph.search` default `max_hops=2`) |
+| 3–4 | Bounded `max_depth` only; confirm the walk uses the edge composites above (`EXPLAIN ANALYZE`); widening the vector seed (`max_results` / `ef_search`) is usually cheaper than going deeper |
+| 5+ | Treat as a red flag — redesign the query (materialized neighborhood, or an external graph engine — see [When to switch](#when-to-switch)). Existing defaults (`ancestors`/`descendants` 10, `has_cycle` 20, `shortest_path`/`all_paths` 6, `find_cycles` 10, `NodeMixin.descendants` safety 1000) are deliberately permissive and unchanged; cap them per call |
+
 ```python
-# Bad: Unbounded traversal
+# Bad: unbounded traversal
 traversal = GraphTraversal(Entity, Relationship)
 neighbors = await traversal.neighbors(node_id=entity.id, max_depth=10)
 
@@ -106,20 +153,28 @@ neighbors = await traversal.neighbors(node_id=entity.id, max_depth=10)
 neighbors = await traversal.neighbors(node_id=entity.id, max_depth=2)
 ```
 
+### When to Switch
+
+| Option | Use it when | Trade-offs |
+|---|---|---|
+| Adjacency list + recursive CTE (`NodeMixin`/`Edge`, `GraphTraversal`, `pathfinding`) | Default for 1–2 hop GraphRAG queries, heterogeneous nodes, frequently changing edges, one ACID database with vector + FTS | Cost grows with hop depth; deep arbitrary graph algorithms get expensive |
+| `ltree` materialized path (`HierarchyModel` + `LTreeField` + `GiSTIndex`) | One hierarchy per table with frequent ancestor / descendant / subtree containment queries and rare restructuring | Path maintenance on moves; available as an explicit base, not a general-purpose default |
+| External graph engine | Measured 3+ hop latency violates your SLO and deep traversal / graph algorithms are the product | Second datastore to run and keep consistent; Apache AGE is rejected — see [Design Decisions](../architecture/design-decisions.md); 85% of GraphRAG use cases stay in PostgreSQL (see the [comparison table](../architecture/graph-traversal.md#comparison-with-graph-databases)) |
+
 ### Materialized Views
 
 ```sql
 -- Pre-compute 1-hop neighborhoods
 CREATE MATERIALIZED VIEW entity_neighbors AS
-SELECT 
+SELECT
     e.id AS entity_id,
     e.title,
-    r.target_entity_id,
+    r.target_id,
     t.title AS target_title,
-    r.type AS relationship_type
+    r.edge_type
 FROM entities e
-JOIN relationships r ON e.id = r.source_entity_id
-JOIN entities t ON r.target_entity_id = t.id;
+JOIN relationships r ON e.id = r.source_id
+JOIN entities t ON r.target_id = t.id;
 
 -- Refresh periodically
 REFRESH MATERIALIZED VIEW entity_neighbors;
@@ -140,6 +195,46 @@ nodes = await Entity.all().prefetch_related(
     Prefetch("relationships", queryset=Relationship.all().select_related("target"))
 )
 ```
+
+## Text and Trigram Optimization
+
+Fuzzy / typo-tolerant matching runs on PostgreSQL `pg_trgm` — filter operators and `annotate()`
+builders are documented in [pg_trgm](../api/trigram.md); the index type in
+[TrigramIndex](../api/indexes.md#trigramindex).
+
+```python
+from tortoise import fields, models
+from tortoise_extended import TrigramIndex, similarity
+
+
+class Document(models.Model):
+    title = fields.CharField(max_length=255)
+
+    class Meta:
+        table = "documents"
+        indexes = [TrigramIndex(fields=("title",), method="gin")]
+
+
+# Boolean similarity filters (GIN-served). They compare against the session GUC
+# pg_trgm.similarity_threshold (default 0.3) — SET pg_trgm.similarity_threshold = 0.2 to widen.
+docs = await Document.filter(title__trigram_similarity="postgres")
+
+# Score and order with annotate builders (word_similarity / strict_word_similarity / show_trgm too)
+scored = (
+    await Document.annotate(score=similarity("title", "postgres"))
+    .filter(score__gte=0.4)
+    .order_by("-score")
+    .limit(10)
+)
+```
+
+- `method="gin"` serves the boolean similarity filters (`%`, `<%`, `%>`, `<<%`); use
+  `method="gist"` for KNN distance ordering (`<->` / `__similarity_distance`) — GIN is faster to
+  query, GiST supports ordered distance.
+- The boolean filters have no threshold argument (pattern string only); pass an explicit cutoff
+  with the distance filters (`[pattern, threshold]`) or by filtering the annotated score.
+- `TrigramIndex` is declared in `Meta.indexes` like the other index types; see
+  [Indexes](../api/indexes.md#trigramindex) for DDL and requirements.
 
 ## Connection Pool Tuning
 
@@ -210,7 +305,8 @@ LIMIT 10;
 ```python
 # Initialize Redis once at startup
 from tortoise import Tortoise, fields, models
-from tortoise_extended import BaseCacheableModel, RedisCache, cached
+from tortoise_extended import RedisCache, cached
+from tortoise_extended.models import CacheableModel
 from tortoise_extended.cache import CachedQuerySet
 
 await RedisCache.init(url="redis://localhost:6379/0")
@@ -220,8 +316,8 @@ await Tortoise.init(
 )
 
 
-# Model-level cache (BaseCacheableModel) — auto-invalidated on save/delete
-class Entity(BaseCacheableModel):
+# Model-level cache (CacheableModel) — auto-invalidated on save/delete
+class Entity(CacheableModel):
     _cache_ttl = 600
     title = fields.CharField(max_length=512)
 
@@ -327,6 +423,41 @@ async def profile_search():
     stats.sort_stats("cumulative")
     stats.print_stats(20)
 ```
+
+### Statement statistics with `pg_stat_statements` (opt-in, not installed)
+
+`pg_stat_statements` is **not** installed by tortoise-extended — it is absent from
+`lifecycle.EXTENSIONS` and `docker/postgres-ext/scripts/00-extensions.sql` because it needs a
+server-level preload and a PostgreSQL restart. If you want cluster-wide statement statistics,
+enable it yourself:
+
+```ini
+# postgresql.conf (server-level; requires a restart) — or postgres -c shared_preload_libraries=...
+shared_preload_libraries = 'pg_stat_statements'
+```
+
+```sql
+-- once per database
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+
+-- top statements by total time (normalized text: literals become $1, $2, ...)
+SELECT calls,
+       round(total_exec_time::numeric, 2) AS total_ms,
+       round(mean_exec_time::numeric, 2) AS mean_ms,
+       rows,
+       query
+FROM pg_stat_statements
+ORDER BY total_exec_time DESC
+LIMIT 20;
+
+-- reset the counters
+SELECT pg_stat_statements_reset();
+```
+
+- **Bound parameter values are not shown**: statements are normalized to `$n` placeholders and
+  tracked with call counts and timings — you get the statement shape, not the bound literals.
+- Never add it to `lifecycle.EXTENSIONS` (that `CREATE EXTENSION` runs unconditionally at setup
+  and fails without the preload) or to the Docker init.
 
 ## Production Checklist
 

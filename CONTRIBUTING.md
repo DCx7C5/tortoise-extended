@@ -45,8 +45,8 @@ basedpyright gate covers `src/`. The live Redis leg needs the password exported:
 - Do not depend on `tortoise-embeddings`. It monkey-patches the same functions and only one patch
   can win per function; `VectorField` is self-contained for that reason.
 - Concrete models must redeclare `Meta.indexes`. Tortoise does not inherit them from abstract
-  bases, and `NodeMixin`, `BaseGraphEdgeModel`, and `BaseHierarchyModel` raise at class creation
-  if you forget. Opt out deliberately with `indexes = ()`.
+  bases, and `NodeMixin`, `Edge`, and `HierarchyModel` raise at class creation if you forget.
+  Opt out deliberately with `indexes = ()`.
 - Raw SQL is only for what Tortoise cannot express: recursive CTEs, `DISTINCT ON`, `ts_rank_cd`,
   and `ARRAY` literals.
 - No synchronous database API. Tortoise is async-only.

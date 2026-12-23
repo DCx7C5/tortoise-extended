@@ -16,7 +16,10 @@ from tortoise.models import Model
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise_extended.exceptions import GraphTraversalError
 from tortoise_extended.fields import CharField
-from tortoise_extended.expressions.graph_traversal import GraphTraversal
+from tortoise_extended.expressions.graph_traversal import (
+    DEPTH_WARN_THRESHOLD,
+    GraphTraversal,
+)
 from tortoise_extended.expressions.pathfinding import (
     all_paths,
     find_cycles,
@@ -80,6 +83,32 @@ class ItCustomEdge(Model):
         table = "graph_it_custom_edges"
 
 
+class NsItNode(Model):
+    """Graph node projecting a ``namespace`` column."""
+
+    id = fields.UUIDField(primary_key=True, default=uuid.uuid4)
+    name = CharField(max_length=100)
+    depth = fields.IntField(default=0)
+    namespace = CharField(max_length=100, default="default")
+
+    class Meta:
+        table = "graph_it_ns_nodes"
+
+
+class NsItEdge(Model):
+    """Edge projecting a ``namespace`` column."""
+
+    id = fields.UUIDField(primary_key=True, default=uuid.uuid4)
+    source_id = fields.UUIDField()
+    target_id = fields.UUIDField()
+    edge_type = CharField(max_length=50, default="rel")
+    is_bidirectional = fields.BooleanField(default=False)
+    namespace = CharField(max_length=100, default="default")
+
+    class Meta:
+        table = "graph_it_ns_edges"
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -89,6 +118,8 @@ _TABLES = (
     "graph_it_custom_edges",
     "graph_it_edges",
     "graph_it_nodes",
+    "graph_it_ns_edges",
+    "graph_it_ns_nodes",
 )
 
 
@@ -116,7 +147,8 @@ async def _clean_tables():
     """Truncate graph tables before every test."""
     conn = Tortoise.get_connection("default")
     await conn.execute_query(
-        "TRUNCATE graph_it_custom_edges, graph_it_edges, graph_it_nodes CASCADE"
+        "TRUNCATE graph_it_custom_edges, graph_it_edges, graph_it_nodes, "
+        "graph_it_ns_edges, graph_it_ns_nodes CASCADE"
     )
     yield
 
@@ -142,6 +174,22 @@ async def _make_tree() -> tuple[ItNode, ItNode, ItNode, ItNode, ItNode]:
     ]:
         await ItEdge.create(source_id=src, target_id=tgt, edge_type=et)
     return a, b, c, d, x
+
+
+async def _make_deep_chain(length: int = 6) -> list[ItNode]:
+    """Seed a linear chain of *length* nodes linked by ``parent`` edges.
+
+    ``length`` nodes make ``length - 1`` hops; with the default threshold of
+    five, a length of six is the shortest chain that triggers the warning.
+    """
+    nodes = [await ItNode.create(name=f"n{i}", depth=i) for i in range(length)]
+    for i in range(length - 1):
+        await ItEdge.create(
+            source_id=nodes[i].id,
+            target_id=nodes[i + 1].id,
+            edge_type="parent",
+        )
+    return nodes
 
 
 # ---------------------------------------------------------------------------
@@ -317,6 +365,144 @@ class TestHasCycle:
         )
         trav = GraphTraversal(ItNode, ItEdge)
         assert await trav.has_cycle() is True
+
+
+class TestDepthWarnings:
+    """Traversal and pathfinding warn only when the result reaches the threshold."""
+
+    @pytest.mark.asyncio
+    async def test_descendants_warns_at_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD + 1)
+        trav = GraphTraversal(ItNode, ItEdge)
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphTraversal\.descendants.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            result = await trav.descendants(nodes[0].id, max_depth=10)
+        assert len(result) == DEPTH_WARN_THRESHOLD
+
+    @pytest.mark.asyncio
+    async def test_descendants_silent_below_threshold(self) -> None:
+        # One node fewer: DEPTH_WARN_THRESHOLD - 1 hops -> silent.
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD)
+        trav = GraphTraversal(ItNode, ItEdge)
+        result = await trav.descendants(nodes[0].id, max_depth=10)
+        assert len(result) == DEPTH_WARN_THRESHOLD - 1
+
+    @pytest.mark.asyncio
+    async def test_ancestors_warns_at_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD + 1)
+        trav = GraphTraversal(ItNode, ItEdge)
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphTraversal\.ancestors.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            result = await trav.ancestors(nodes[-1].id, max_depth=10)
+        assert len(result) == DEPTH_WARN_THRESHOLD
+
+    @pytest.mark.asyncio
+    async def test_neighbors_warns_at_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD + 1)
+        trav = GraphTraversal(ItNode, ItEdge)
+        with pytest.warns(
+            UserWarning,
+            match=rf"GraphTraversal\.neighbors.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            result = await trav.neighbors(
+                nodes[0].id,
+                direction="outgoing",
+                max_depth=DEPTH_WARN_THRESHOLD,
+            )
+        assert len(result) == DEPTH_WARN_THRESHOLD
+
+    @pytest.mark.asyncio
+    async def test_has_cycle_never_warns(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD + 1)
+        await ItEdge.create(
+            source_id=nodes[-1].id,
+            target_id=nodes[0].id,
+            edge_type="back",
+        )
+        trav = GraphTraversal(ItNode, ItEdge)
+        # has_cycle returns a bool with no depth exposure -> no warning, even
+        # though the graph contains a cycle at the threshold.
+        assert await trav.has_cycle() is True
+
+    @pytest.mark.asyncio
+    async def test_shortest_path_warns_at_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD + 1)
+        with pytest.warns(
+            UserWarning,
+            match=rf"pathfinding\.shortest_path.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            path = await shortest_path(
+                ItNode,
+                ItEdge,
+                from_id=nodes[0].id,
+                to_id=nodes[-1].id,
+                max_hops=DEPTH_WARN_THRESHOLD + 1,
+            )
+        assert path is not None
+        assert len(path) == DEPTH_WARN_THRESHOLD + 1
+
+    @pytest.mark.asyncio
+    async def test_shortest_path_silent_below_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD)
+        path = await shortest_path(
+            ItNode,
+            ItEdge,
+            from_id=nodes[0].id,
+            to_id=nodes[-1].id,
+            max_hops=DEPTH_WARN_THRESHOLD,
+        )
+        assert path is not None
+        assert len(path) == DEPTH_WARN_THRESHOLD
+
+    @pytest.mark.asyncio
+    async def test_all_paths_warns_at_threshold(self) -> None:
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD + 1)
+        with pytest.warns(
+            UserWarning,
+            match=rf"pathfinding\.all_paths.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            paths = await all_paths(
+                ItNode,
+                ItEdge,
+                from_id=nodes[0].id,
+                to_id=nodes[-1].id,
+                max_hops=DEPTH_WARN_THRESHOLD + 1,
+            )
+        assert len(paths) == 1
+
+    @pytest.mark.asyncio
+    async def test_find_cycles_warns_at_threshold(self) -> None:
+        # A cycle of DEPTH_WARN_THRESHOLD nodes: its node count equals the hops.
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD)
+        await ItEdge.create(
+            source_id=nodes[-1].id,
+            target_id=nodes[0].id,
+            edge_type="back",
+        )
+        with pytest.warns(
+            UserWarning,
+            match=rf"pathfinding\.find_cycles.*{DEPTH_WARN_THRESHOLD} hops",
+        ):
+            cycles = await find_cycles(ItNode, ItEdge, max_depth=10)
+        assert len(cycles) == 1
+        assert len(cycles[0]) == DEPTH_WARN_THRESHOLD
+
+    @pytest.mark.asyncio
+    async def test_find_cycles_silent_below_threshold(self) -> None:
+        # DEPTH_WARN_THRESHOLD - 1 nodes in the loop -> below the threshold.
+        nodes = await _make_deep_chain(DEPTH_WARN_THRESHOLD - 1)
+        await ItEdge.create(
+            source_id=nodes[-1].id,
+            target_id=nodes[0].id,
+            edge_type="back",
+        )
+        cycles = await find_cycles(ItNode, ItEdge, max_depth=10)
+        assert len(cycles) == 1
+        assert len(cycles[0]) == DEPTH_WARN_THRESHOLD - 1
 
 
 # ---------------------------------------------------------------------------
@@ -506,3 +692,150 @@ class TestFindCycles:
         """F3 — an undeclared source/target field is rejected up front."""
         with pytest.raises(GraphTraversalError, match="Unknown edge field"):
             await find_cycles(ItNode, ItEdge, max_depth=5, target_field="nope")
+
+
+# ---------------------------------------------------------------------------
+# Namespace scoping — tenant isolation on the live CTEs
+# ---------------------------------------------------------------------------
+
+
+async def _make_ns_chain(
+    namespace: str, *, length: int = 3, cycle: bool = False
+) -> list[NsItNode]:
+    """Seed a linear chain (optionally closed into a cycle) for one tenant."""
+    nodes = [
+        await NsItNode.create(name=f"{namespace}-{i}", depth=i, namespace=namespace)
+        for i in range(length)
+    ]
+    for i in range(length - 1):
+        await NsItEdge.create(
+            source_id=nodes[i].id,
+            target_id=nodes[i + 1].id,
+            edge_type="parent",
+            namespace=namespace,
+        )
+    if cycle:
+        await NsItEdge.create(
+            source_id=nodes[-1].id,
+            target_id=nodes[0].id,
+            edge_type="back",
+            namespace=namespace,
+        )
+    return nodes
+
+
+class TestNamespaceScope:
+    """A ``namespace=`` walk sees only that tenant's rows."""
+
+    @pytest.mark.asyncio
+    async def test_descendants_and_ancestors_scoped_to_namespace(self) -> None:
+        a_nodes = await _make_ns_chain("tenant-a")
+        await _make_ns_chain("tenant-b")
+        trav = GraphTraversal(NsItNode, NsItEdge, namespace="tenant-a")
+
+        descendants = await trav.descendants(a_nodes[0].id, max_depth=5)
+        assert [r.name for r in descendants] == ["tenant-a-1", "tenant-a-2"]
+
+        ancestors = await trav.ancestors(a_nodes[-1].id, max_depth=5)
+        # Ordered by hop distance (path_depth ascending): nearest parent first.
+        assert [r.name for r in ancestors] == ["tenant-a-1", "tenant-a-0"]
+
+    @pytest.mark.asyncio
+    async def test_unscoped_traversal_sees_every_namespace(self) -> None:
+        a_nodes = await _make_ns_chain("tenant-a")
+        await _make_ns_chain("tenant-b")
+        trav = GraphTraversal(NsItNode, NsItEdge)
+
+        descendants = await trav.descendants(a_nodes[0].id, max_depth=5)
+        assert sorted(r.name for r in descendants) == ["tenant-a-1", "tenant-a-2"]
+
+    @pytest.mark.asyncio
+    async def test_shortest_path_scoped_to_namespace(self) -> None:
+        a_nodes = await _make_ns_chain("tenant-a")
+        path = await shortest_path(
+            NsItNode,
+            NsItEdge,
+            from_id=a_nodes[0].id,
+            to_id=a_nodes[-1].id,
+            max_hops=5,
+            namespace="tenant-a",
+        )
+        assert path is not None
+        assert [n["name"] for n in path] == ["tenant-a-0", "tenant-a-1", "tenant-a-2"]
+        # A different tenant cannot reach this tenant's nodes.
+        other = await shortest_path(
+            NsItNode,
+            NsItEdge,
+            from_id=a_nodes[0].id,
+            to_id=a_nodes[-1].id,
+            max_hops=5,
+            namespace="tenant-b",
+        )
+        assert other is None
+
+    @pytest.mark.asyncio
+    async def test_all_paths_scoped_to_namespace(self) -> None:
+        a_nodes = await _make_ns_chain("tenant-a")
+        paths = await all_paths(
+            NsItNode,
+            NsItEdge,
+            from_id=a_nodes[0].id,
+            to_id=a_nodes[-1].id,
+            max_hops=5,
+            namespace="tenant-a",
+        )
+        assert len(paths) == 1
+        assert (
+            await all_paths(
+                NsItNode,
+                NsItEdge,
+                from_id=a_nodes[0].id,
+                to_id=a_nodes[-1].id,
+                max_hops=5,
+                namespace="tenant-b",
+            )
+            == []
+        )
+
+    @pytest.mark.asyncio
+    async def test_find_cycles_scoped_to_namespace(self) -> None:
+        await _make_ns_chain("tenant-a", cycle=True)
+        b_nodes = await _make_ns_chain("tenant-b", length=2, cycle=True)
+
+        a_cycles = await find_cycles(
+            NsItNode, NsItEdge, max_depth=10, namespace="tenant-a"
+        )
+        assert len(a_cycles) == 1
+        assert {n["name"] for n in a_cycles[0]} == {
+            "tenant-a-0",
+            "tenant-a-1",
+            "tenant-a-2",
+        }
+
+        b_cycles = await find_cycles(
+            NsItNode, NsItEdge, max_depth=10, namespace="tenant-b"
+        )
+        names = {n["name"] for n in b_cycles[0]}
+        assert names == {n.name for n in b_nodes}
+
+    @pytest.mark.asyncio
+    async def test_blank_namespace_raises(self) -> None:
+        a_nodes = await _make_ns_chain("tenant-a")
+        with pytest.raises(GraphTraversalError, match="namespace"):
+            await shortest_path(
+                NsItNode,
+                NsItEdge,
+                from_id=a_nodes[0].id,
+                to_id=a_nodes[-1].id,
+                namespace="",
+            )
+        with pytest.raises(GraphTraversalError, match="namespace"):
+            await all_paths(
+                NsItNode,
+                NsItEdge,
+                from_id=a_nodes[0].id,
+                to_id=a_nodes[-1].id,
+                namespace="  ",
+            )
+        with pytest.raises(GraphTraversalError, match="namespace"):
+            await find_cycles(NsItNode, NsItEdge, namespace="")

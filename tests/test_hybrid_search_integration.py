@@ -7,13 +7,21 @@ The DSN honours ``TORTOISE_TEST_DB``.
 Run with: uv run pytest tests/test_hybrid_search_integration.py -v
 """
 
+from datetime import UTC, datetime
+
 import pytest
 from tortoise import Tortoise
 
 import tortoise_extended  # noqa: F401 — apply patches
 from tortoise_extended.expressions.hybrid_search import HybridSearch
 from tests._pg_env import database_url, pg_skip_reason
-from tests.test_hybrid_search import SearchEntity
+from tests.test_hybrid_search import (
+    NsSearchEntity,
+    RenamedNsSearchEntity,
+    RenamedSoftSearchEntity,
+    SearchEntity,
+    SoftSearchEntity,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -35,30 +43,42 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 
+_TABLES = (
+    "hybrid_it_entities",
+    "hybrid_it_soft_entities",
+    "hybrid_it_renamed_soft_entities",
+    "hybrid_it_ns_entities",
+    "hybrid_it_renamed_ns_entities",
+)
+
+
 @pytest.fixture(scope="module", autouse=True)
 async def _init_db():
-    """Initialize Tortoise ORM and add the generated tsvector column."""
+    """Initialize Tortoise ORM and add the generated tsvector columns."""
     await Tortoise.init(
         db_url=DB_URL,
         modules={"models": ["tests.test_hybrid_search_integration"]},
     )
     conn = Tortoise.get_connection("default")
-    await conn.execute_query("DROP TABLE IF EXISTS hybrid_it_entities CASCADE")
+    for table in _TABLES:
+        await conn.execute_query(f"DROP TABLE IF EXISTS {table} CASCADE")
     await Tortoise.generate_schemas()
-    await conn.execute_query(
-        "ALTER TABLE hybrid_it_entities ADD COLUMN description_tsv tsvector "
-        "GENERATED ALWAYS AS (to_tsvector('english', description)) STORED"
-    )
+    for table in _TABLES:
+        await conn.execute_query(
+            f"ALTER TABLE {table} ADD COLUMN description_tsv tsvector "
+            "GENERATED ALWAYS AS (to_tsvector('english', description)) STORED"
+        )
     yield
-    await conn.execute_query("DROP TABLE IF EXISTS hybrid_it_entities CASCADE")
+    for table in _TABLES:
+        await conn.execute_query(f"DROP TABLE IF EXISTS {table} CASCADE")
     await Tortoise.close_connections()
 
 
 @pytest.fixture(autouse=True)
 async def _clean_table():
-    """Truncate the search table before every test."""
+    """Truncate the search tables before every test."""
     conn = Tortoise.get_connection("default")
-    await conn.execute_query("TRUNCATE hybrid_it_entities CASCADE")
+    await conn.execute_query(f"TRUNCATE {', '.join(_TABLES)} CASCADE")
     yield
 
 
@@ -539,3 +559,264 @@ class TestHybridSearchScoreInvariants:
             assert "distance" in r
             assert "text_score" in r
             assert "combined_score" in r
+
+
+# ---------------------------------------------------------------------------
+# Soft-delete visibility — tombstoned rows never surface
+# ---------------------------------------------------------------------------
+
+
+class TestHybridSearchSoftDelete:
+    """Soft-deleted rows are hidden in combined and vector-only search."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("branch", ["combined", "vector"])
+    async def test_soft_deleted_row_excluded(self, branch: str) -> None:
+        """A row with ``deleted_at`` set is absent while live rows rank in order.
+
+        Catches a branch that drops the ``t.deleted_at IS NULL`` predicate
+        (the tombstone would rank near the top on both vector and text score).
+        """
+        tombstone = datetime(2026, 1, 1, tzinfo=UTC)
+        await SoftSearchEntity.create(
+            name="live-ml",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+        )
+        await SoftSearchEntity.create(
+            name="dead-ml",
+            embedding=[1.0, 0.0, 0.0],
+            description="machine learning framework",
+            deleted_at=tombstone,
+        )
+        await SoftSearchEntity.create(
+            name="live-db",
+            embedding=[0.0, 0.1, 0.9],
+            description="database systems",
+        )
+        results = await HybridSearch(model=SoftSearchEntity).search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning" if branch == "combined" else None,
+        )
+        assert [r["name"] for r in results] == ["live-ml", "live-db"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("branch", ["combined", "vector"])
+    async def test_renamed_soft_deleted_row_excluded(self, branch: str) -> None:
+        """``removed_at`` mapped onto ``deleted_at`` hides tombstones too.
+
+        Catches a field-name probe that misses the renamed shape entirely (the
+        tombstone would be returned) or that filters a phantom column.
+        """
+        tombstone = datetime(2026, 1, 1, tzinfo=UTC)
+        await RenamedSoftSearchEntity.create(
+            name="live-ml",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+        )
+        await RenamedSoftSearchEntity.create(
+            name="dead-ml",
+            embedding=[1.0, 0.0, 0.0],
+            description="machine learning framework",
+            removed_at=tombstone,
+        )
+        results = await HybridSearch(model=RenamedSoftSearchEntity).search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning" if branch == "combined" else None,
+        )
+        assert [r["name"] for r in results] == ["live-ml"]
+
+    @pytest.mark.asyncio
+    async def test_live_rows_unaffected_when_all_live(self) -> None:
+        """A soft-delete model with no tombstones returns every live row."""
+        await SoftSearchEntity.create(
+            name="ml",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+        )
+        await SoftSearchEntity.create(
+            name="db",
+            embedding=[0.0, 0.1, 0.9],
+            description="database systems",
+        )
+        results = await HybridSearch(model=SoftSearchEntity).search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning",
+        )
+        assert {r["name"] for r in results} == {"ml", "db"}
+
+
+# ---------------------------------------------------------------------------
+# Tenant namespace scoping against real PostgreSQL
+# ---------------------------------------------------------------------------
+
+
+class TestHybridSearchNamespaceIntegration:
+    """``namespace=`` limits both branches to one tenant's rows."""
+
+    async def _seed(self) -> None:
+        await NsSearchEntity.create(
+            name="ml-a",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+            namespace="tenant-a",
+        )
+        await NsSearchEntity.create(
+            name="ml-b",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+            namespace="tenant-b",
+        )
+        await NsSearchEntity.create(
+            name="db-a",
+            embedding=[0.0, 0.1, 0.9],
+            description="database systems",
+            namespace="tenant-a",
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("branch", ["combined", "vector"])
+    async def test_namespace_scopes_both_branches(self, branch: str) -> None:
+        await self._seed()
+        search = HybridSearch(model=NsSearchEntity, namespace="tenant-a")
+        results = await search.search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning" if branch == "combined" else None,
+        )
+        assert {r["name"] for r in results} == {"ml-a", "db-a"}
+
+    @pytest.mark.asyncio
+    async def test_other_namespace_rows_excluded(self) -> None:
+        await self._seed()
+        search = HybridSearch(model=NsSearchEntity, namespace="tenant-b")
+        results = await search.search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning",
+        )
+        assert [r["name"] for r in results] == ["ml-b"]
+
+    @pytest.mark.asyncio
+    async def test_unscoped_search_returns_every_namespace(self) -> None:
+        await self._seed()
+        results = await HybridSearch(model=NsSearchEntity).search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning",
+        )
+        assert {r["name"] for r in results} == {"ml-a", "ml-b", "db-a"}
+
+    @pytest.mark.asyncio
+    async def test_renamed_namespace_field_scopes_search(self) -> None:
+        await RenamedNsSearchEntity.create(
+            name="ml-a",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+            tenant="tenant-a",
+        )
+        await RenamedNsSearchEntity.create(
+            name="ml-b",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+            tenant="tenant-b",
+        )
+        results = await HybridSearch(
+            model=RenamedNsSearchEntity, namespace="tenant-a"
+        ).search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning",
+        )
+        assert [r["name"] for r in results] == ["ml-a"]
+
+
+# ---------------------------------------------------------------------------
+# General filters against real PostgreSQL
+# ---------------------------------------------------------------------------
+
+
+class TestHybridSearchFilterIntegration:
+    """``filters`` narrows both branches with bound parameters end-to-end."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("query_text", ["machine learning", None])
+    async def test_equality_filter_narrows_results(
+        self, query_text: str | None
+    ) -> None:
+        await _seed()
+        search = HybridSearch(model=SearchEntity)
+        results = await search.search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text=query_text,
+            filters={"name": "ml"},
+        )
+        assert [r["name"] for r in results] == ["ml"]
+
+    @pytest.mark.asyncio
+    async def test_in_filter_returns_only_listed_rows(self) -> None:
+        await _seed()
+        results = await HybridSearch(model=SearchEntity).search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning",
+            filters={"name": ["ml", "db"]},
+        )
+        assert {r["name"] for r in results} == {"ml", "db"}
+
+    @pytest.mark.asyncio
+    async def test_explicit_in_operator_key(self) -> None:
+        await _seed()
+        results = await HybridSearch(model=SearchEntity).search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text=None,
+            filters={"name__in": ["ui", "db"]},
+        )
+        assert {r["name"] for r in results} == {"ui", "db"}
+
+    @pytest.mark.asyncio
+    async def test_none_equality_is_null_safe(self) -> None:
+        await _seed()
+        results = await HybridSearch(model=SearchEntity).search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning",
+            filters={"name": None},
+        )
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_filter_combines_with_namespace_scoping(self) -> None:
+        await NsSearchEntity.create(
+            name="ml-a",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+            namespace="tenant-a",
+        )
+        await NsSearchEntity.create(
+            name="db-a",
+            embedding=[0.8, 0.2, 0.0],
+            description="database systems",
+            namespace="tenant-a",
+        )
+        results = await HybridSearch(model=NsSearchEntity, namespace="tenant-a").search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning",
+            filters={"name": ["db-a"]},
+        )
+        assert [r["name"] for r in results] == ["db-a"]
+
+    @pytest.mark.asyncio
+    async def test_mapped_field_filters_projected_column(self) -> None:
+        await RenamedNsSearchEntity.create(
+            name="ml-a",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+            tenant="tenant-a",
+        )
+        await RenamedNsSearchEntity.create(
+            name="ml-b",
+            embedding=[0.9, 0.1, 0.0],
+            description="machine learning framework",
+            tenant="tenant-b",
+        )
+        results = await HybridSearch(model=RenamedNsSearchEntity).search(
+            query_vector=[0.85, 0.15, 0.0],
+            query_text="machine learning",
+            filters={"tenant": "tenant-b"},
+        )
+        assert [r["name"] for r in results] == ["ml-b"]

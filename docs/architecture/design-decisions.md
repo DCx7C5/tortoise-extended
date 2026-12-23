@@ -102,27 +102,27 @@ Monkey-patching allows us to extend the ORM without maintaining a fork. The patc
 ### The Problem
 
 Graph-style schemas (nodes + edges + hierarchies) repeat across projects:
-`BaseNode` (+ `NodeMixin`) / `BaseGraphEdgeModel` for entity-relationship graphs,
-`BaseHierarchyModel` for ltree-path trees. Hand-rolling them each time leads to
+`Node` (+ `NodeMixin`) / `Edge` for entity-relationship graphs,
+`HierarchyModel` for ltree-path trees. Hand-rolling them each time leads to
 inconsistent indexes and wrong query patterns.
 
 ### Our Solution
 
 Provide small, well-indexed abstract base models:
 
-- `BaseNode` (+ `NodeMixin`) — pk-free adjacency-list mixin plus a UUID7 identity
+- `Node` (+ `NodeMixin`) — pk-free adjacency-list mixin plus a UUID7 identity
   base: `id`, `parent_id`, `name`, `depth`, `is_root`, `child_count`, `namespace`,
   `metadata_json`, plus the `TimestampMixin` timestamps
-- `BaseGraphNodeModel` — deprecated compatibility alias of `BaseNode` pinned to
-  UUID4 identity; do not build new models on it
-- `BaseGraphEdgeModel` — `source_id`/`target_id` (plain columns, no FK — one edge
+- *Historical:* `BaseGraphNodeModel` — deprecated compatibility alias of `Node` pinned to
+  UUID4 identity; removed (import model primitives from `tortoise_extended.models`, use `Node`)
+- `Edge` — `source_id`/`target_id` (plain columns, no FK — one edge
   table can link nodes of different types), `edge_type`, `weight`, `properties`,
   `namespace`, `is_bidirectional`, plus timestamps and `outgoing(...)` /
   `incoming(...)` queryset helpers
-- `BaseHierarchyModel` — `path` `LTreeField`, `parent_id`, `depth`, `namespace`
+- `HierarchyModel` — `path` `LTreeField`, `parent_id`, `depth`, `namespace`
   with a `GiSTIndex` on `path`
-- `BaseSample` (+ `SampleMixin`) — TimescaleDB time-series base with a BigInt
-  identity; `BaseTimeSeriesModel` is its named subclass
+- `SampleModel` (+ `SampleMixin`) — TimescaleDB time-series base with a BigInt
+  identity; `TimeSeriesModel` is its named subclass
 
 ### Trade-offs
 
@@ -155,7 +155,7 @@ operations the library doesn't cover.
 | Capability | QuerySet support | tortoise-extended |
 |---|---|---|
 | Recursive CTEs (`WITH RECURSIVE`) | none | `RecursiveCTE` builder + `GraphTraversal`/`pathfinding` |
-| `DISTINCT ON` | none | `BaseTimeSeriesModel.latest_per_stream` (and `QuerySet.distinct_on()`) |
+| `DISTINCT ON` | none | `TimeSeriesModel.latest_per_stream` (and `QuerySet.distinct_on()`) |
 | `UNION` subqueries | none | recursive steps in `RecursiveCTE` + traversal queries |
 | `ts_rank_cd` ranking | none | `HybridSearch` weighted scoring |
 | `ARRAY[]` literals | none | `pathfinding` path aggregation |
@@ -244,18 +244,23 @@ commitments.
    Practice: the safest production pattern is **both** — a streaming path
    for real-time events and COPY for staged backfill, with a
    validate → stage → cast/dedupe/business-rules → final-table pipeline.
-   `BaseTimeSeriesModel.bulk_insert` already covers the COPY side.
+   `TimeSeriesModel.bulk_insert` already covers the COPY side.
 
 4. **Multi-tenancy** — shared-pooled models need **DB-level RLS
    enforcement**, centralized in Postgres (9.5+; supported on RDS/Aurora),
    not app-level `WHERE tenant_id = ...` clauses. Practice:
    - RLS policies per tenant (`USING`/`WITH CHECK`) on every pooled table;
-     `SET app.current_tenant` per connection or per-transaction.
+     `SET LOCAL app.current_tenant` (`set_config(..., true)`) inside the
+     query's transaction. Recipe:
+     [Tenant Security & Row Level Security](../guides/tenant-security.md).
    - **Anti-pattern:** "hoping the correct WHERE is written in every SQL
      query" — one missed filter leaks a tenant's rows; RLS is a last line
      of defense, not a replacement for correct queries.
-   - Not built yet: this needs a `TenantMixin` + policy-generation helper,
-     and `VectorField`/ltree columns must participate in policies too.
+   - Not built yet: no code in this package enforces RLS or sets the tenant
+     GUC; a `TenantMixin` + policy-generation helper and tenant-scoped
+     `QuerySet`/traversal helpers are explicitly deferred to a separate
+     decision, and `VectorField`/ltree columns must participate in policies
+     too.
 
 ### What We Won't Do
 

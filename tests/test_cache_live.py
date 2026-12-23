@@ -38,7 +38,7 @@ from tortoise_extended.cache.queryset import CachedQuerySet
 from tortoise_extended.cache.redis import RedisCache, RedisCacheBackend
 from tortoise_extended.exceptions import CacheSerializationError
 from tortoise_extended.fields import CharField
-from tortoise_extended.models.cacheable_model import BaseCacheableModel
+from tortoise_extended.models.cacheable_model import CacheableModel
 
 from tests._pg_env import database_url, pg_skip_reason
 from tests.test_cache import MockRedisBackend
@@ -75,7 +75,7 @@ DB_URL = database_url()
 # ---------------------------------------------------------------------------
 
 
-class CacheLiveThing(BaseCacheableModel):
+class CacheLiveThing(CacheableModel):
     """Minimal cacheable model exercised by queryset coverage tests."""
 
     _cache_ttl = 300
