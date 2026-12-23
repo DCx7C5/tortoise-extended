@@ -3709,7 +3709,7 @@ model primitives imported from `tortoise_extended.models` only.
 | `rebuild_derived`/`validate_node`/`rebuild_paths`/`validate_hierarchy`, index types (`GIN` via upstream `GinIndex`; `PartialIndex` / expression indexes via `Index(*expressions)`) | shipped | `models/node.py`, `models/hierarchy_model.py`, `docs/api/indexes.md:360-383`, `docs/api/full-text-search.md:19,43` |
 | Hybrid composition/reranker layer | **missing** | working name `HybridRetriever` → row 4851 |
 | Agent-memory temporal / provenance / decay primitives | **missing** | rows 4854–4856 |
-| Soft-delete + vector-tombstone consistency (HNSW indexing soft-deleted rows) | **deferred** (OD-7) | no row filed (separate from §Z D5 orphan cleanup) |
+| Soft-delete + vector-tombstone consistency (HNSW indexing soft-deleted rows) | **open decision** (OD-7) | decision-gated row 4922 (§AC, filed 2026-12-23 — supersedes the earlier "no row filed" note; separate from §Z D5 orphan cleanup) |
 | Observability / metrics hooks | deferred | §I.4 item 7 — do not re-file |
 | `pg_stat_statements` | not installed — docs-only recipe | absent from `lifecycle.EXTENSIONS` and `00-extensions.sql`; needs `shared_preload_libraries`; bound parameter values are not shown (statements normalize to `$n`) → row 4857 |
 | `pg_search` / ParadeDB (BM25) | optional integration only — **not integrated** | must never join `lifecycle.EXTENSIONS` (unconditional ensure) or Docker init; pinned `postgres:18` incompatible → rows 4851/4853/4859 |
@@ -3743,7 +3743,9 @@ model primitives imported from `tortoise_extended.models` only.
 9. **In-database AI (P3) is niche** — opt-in protocol only, never a hard dependency.
 10. **RLS is only a design note**; no code enforces it; a docs recipe precedes any helper.
 11. **Vector tombstones are unaddressed** (HNSW still indexes soft-deleted rows —
-    post-filtering affects recall). Recorded as open decision OD-7, not scheduled.
+    post-filtering affects recall). Recorded as open decision OD-7; **superseded 2026-12-23**
+    (§AC): the user selected it in the guide/TODO gap review, filed as decision-gated row 4922
+    (no code before a recorded decision).
 12. **Support boundary is PostgreSQL-only**; no exotic extension may become a hard
     dependency; optional integrations stay outside `EXTENSIONS`/Docker and degrade
     gracefully.
@@ -3785,6 +3787,10 @@ Edges were pruned to true file/contract collisions: 4850 is independent of 4849;
 the model/export and docs predecessors only (not hybrid rows); 4858 depends on the docs
 predecessor only; 4859 depends on 4851 only.
 
+Gap rows filed 2026-12-23 (`4920`–`4924`) are tracked in §AC — all decision-gated (no code
+before a recorded decision and explicit user ready, rule 8), sequenced `4920 → 4921 → 4922`
+(overlapping traversal/performance files) with `4923`/`4924` independent.
+
 ### AA.5 Open decisions (recorded, not blocking the doc rewrite)
 
 - **OD-1** — Lower the default traversal depth (`GraphTraversal.ancestors`/`descendants`
@@ -3804,11 +3810,14 @@ predecessor only; 4859 depends on 4851 only.
   → scalar or tuple/list; equality + `__in` only; reject unknown field/operator); settled when
   row 4853 is specified, not part of row 4851.
 - **OD-7** — soft-deleted vector-index semantics (HNSW indexes soft-deleted rows;
-  post-filter recall) — deferred, no row filed.
+  post-filter recall) — decision-gated row 4922 (§AC, filed 2026-12-23; supersedes the earlier
+  "deferred, no row filed" note; no code before a recorded decision).
 - **OD-8** — tenant-scoped `QuerySet`/traversal helpers after the RLS recipe (row 4858) —
-  separate decision; no automatic tenant-filtering promise.
+  decision-gated row 4923 (§AC, filed 2026-12-23); no automatic tenant-filtering promise.
 - **OD-9** — `GraphTraversal.has_cycle` returns bool with no depth exposure; no depth
   warning applies (documented in row 4849).
+- **OD-10** — early-termination condition API for graph traversal/pathfinding (shape not yet
+  designed; guide §3.2 "Remaining work") — design-first row 4921 (§AC, filed 2026-12-23).
 
 ### AA.6 Guide rewrite and doc sync (this round)
 
@@ -3938,3 +3947,43 @@ edits remain uncommitted (local gate only; `css_git_*` proxy bound to another re
 formatted · `ruff check src tests` → All checks passed · `basedpyright` → 0 errors,
 0 warnings, 0 notes · `pytest tests/ -q` → **3200 passed, 35 skipped** (1 aggregator + 34
 live-Redis AUTH-gated without env-file; `postgres-ext` on 127.0.0.1:5434 up).
+
+## AC. Guide/TODO gap review — rows 4920–4924 (2026-12-23)
+
+**Trigger (user, 2026-12-23):** review `TORTOISE_EXTENDED_FUTURE.md` against the shared TODO
+list and add missing rows. Prior `FUTURE-*` rows 4848–4860 are `completed` (owner session
+`ses_e4e11e921ffeHHKpKSTeYCMOKW`); the guide's shipped/partial status claims matched the tree.
+
+**User selection:** genuine gaps only — file the five untracked open items; deliberately
+deferred/parked items stay untracked per §I.4 / §AA.3 rulings (observability hooks, benchmarks,
+entity resolution/community detection, contribution guide/roadmap, HNSW knob picker,
+`pg_search`/`ParadeDB`, Apache AGE, `pg_stat_statements`, closure tables, symmetric pgcrypto
+wrappers).
+
+| Row | Tag | Priority | Scope | Gate | Depends on |
+|---|---|---|---|---|---|
+| 4920 | `FUTURE-TRAVERSE-DEFAULT-DEPTH` | medium | record OD-1 decision on lowering hop-depth defaults to 2–3 (candidates: ancestors/descendants 10, pathfinding `max_hops=6`, `find_cycles` 10; `neighbors=1`, `has_cycle` 20, `NodeMixin.descendants` 1000, vector-search/`Graph.search` 2 unchanged unless decided) | decision only; implementation after approval in ≤2–3-file slices | — |
+| 4921 | `FUTURE-TRAVERSE-EARLY-TERMINATION` | medium | design early-termination condition API for traversal/pathfinding/`Graph` (OD-10) | design note only; implementation after approval in ≤2–3-file slices | 4920 |
+| 4922 | `FUTURE-VECTOR-TOMBSTONE-RECALL` | medium | settle soft-delete + HNSW/tombstone recall semantics (OD-7); shipped soft-delete filtering + §Z D5 orphan cleanup stay as-is; `Edge` not soft-delete-capable by default | decision only; implementation after approval in ≤2–3-file slices | 4921 |
+| 4923 | `FUTURE-TENANT-QUERYSET-HELPERS` | low | decide on tenant-scoped QuerySet/traversal helpers after the RLS recipe (OD-8); design note fixes exact paths before implementation | decision only; implementation after approval in ≤2–3-file slices | — |
+| 4924 | `FUTURE-INDB-AI-HELPERS` | low | optional in-DB embedding/LLM helpers on `BaseEmbeddingAdapter`/`BaseLLMAdapter` (ruling 9; never in `lifecycle.EXTENSIONS`/Docker init) | design-first (boundary note fixes paths); implementation after approval in ≤2–3-file slices | — |
+
+**Recorded supersessions:** §AA.2 matrix row and §AA.3 ruling 11 for OD-7 ("deferred, no row
+filed") are superseded by the user's 2026-12-23 selection → decision-gated row 4922; OD-8 now
+maps to row 4923; OD-10 (early termination) added to §AA.5. Guide `TORTOISE_EXTENDED_FUTURE.md`
+is intentionally unchanged this round (user selected genuine gaps only; its "deferred/partial"
+wording remains accurate because implementation state is unchanged and both items stay
+decision-gated).
+
+**Sequencing:** `4921` depends on `4920`, `4922` depends on `4921` (they touch overlapping
+traversal/performance/doc/test files); `4923`/`4924` are independent. Planner-direct `plan.md`
+edits in any of these rows serialize with pending row 4846 (`CROSSREL-PLAN`, §Z edit) — never
+concurrent. Nothing is dispatchable without a recorded decision and explicit user ready (rule 8).
+
+**Track 3 review (2026-12-23, `css-reviewer-sub`):** FIX-FIRST returned (0 CRITICAL, 1 HIGH —
+4922 contradicted the recorded "no row filed" ruling; 2 MEDIUM — inter-row ordering, bundled
+implementation scope; 4 LOW — 4921 OD anchor, 4920 over-broad target, 4923/4924 wildcard paths,
+4846 plan-edit collision). All findings folded the same day: §AC records the superseding
+decision, rows 4920–4924 updated (dependency edges, decision/design-only immediate acceptance
+with sliced implementation, precise candidates, fixed-path design-note rule, 4846 serialization
+note).
