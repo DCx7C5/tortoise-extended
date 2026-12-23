@@ -2936,6 +2936,9 @@ empty, install pins moved `v0.4.0` → `v0.5.0` in six files (`README.md`, `docs
 `docs/getting-started/installation.md` ×3, `docs/guides/migration.md`, `docs/guides/caching.md`).
 Annotated tag `v0.5.0` on the release commit, then push `origin main --tags`.
 
+**Correction (2026-12-23):** the release landed late, in a catch-all commit, with the tag on
+the wrong commit — the tag was moved to the 0.5.0 commit and the 0.6.0 release was cut; see §AB.
+
 **Gate (2026-12-22, working tree).** `ruff format --check src tests` → 170 files already
 formatted · `ruff check src tests` → All checks passed · `basedpyright` → 0 errors, 0 warnings,
 0 notes · `pytest tests/ -q` → **2706 passed, 35 skipped** (1 aggregator + 34 live-Redis
@@ -3323,9 +3326,9 @@ Model)` deliberately (`created_at` must stay the sole pk; extended `Model` would
 second). **Gate 2026-12-22 (post-fix):** `ruff format --check src tests` — 169 files
 formatted; `ruff check src tests` — clean; `basedpyright` — 0 errors / 0 warnings / 0 notes;
 `pytest tests/ -q` — 2726 passed, 35 skipped (34 live-Redis AUTH-gated + 1 aggregator).
-**Commit pending:** §V/§W/0.5.0 (4814/4820) and §Y are in the working tree; the git proxy is
-still bound to `/home/daen/Projects/mcp-development/css-mcp`
-(`Path resolves outside GIT_BASE_DIR`), so nothing is committed or tagged yet.
+**Commit (2026-12-23):** §V/§W/0.5.0 (4814/4820), §Y, §Z and §AA all landed together in
+`1fd55f7` ("After dir change") after the workspace move; the v0.5.0 tag mis-point, the
+`uv.lock` restoration and the 0.6.0 release cut are recorded in §AB.
 
 ## Z. Cross-relations layer — design draft (2026-12-22)
 
@@ -3900,3 +3903,38 @@ edits remain uncommitted (local gate only; `css_git_*` proxy bound to another re
   `tests/test_hybrid_retriever.py` (tester subagent after the developer change) covering
   vector-only, vector+FTS, graph expansion (GraphVectorSearch + neighbors), rrf, weighted, custom
   fusion callable, custom reranker, soft-delete propagation, and validation errors.
+
+## AB. v0.5.0 tag correction + Release 0.6.0 (2026-12-23)
+
+**Trigger (user, 2026-12-23):** "fix everything yourself. then add,commit logical" →
+"also version bump again and push".
+
+**What was wrong.**
+- §X's 0.5.0 work (4814/4820) + §Y/§Z/§AA sat uncommitted until the repo moved into the
+  `css/` workspace, then landed in one catch-all commit `1fd55f7` ("After dir change",
+  139 files) whose `pyproject.toml` reads `0.5.0`.
+- The annotated tag `v0.5.0` had been created on the parent `49f7d0c` — whose
+  `pyproject.toml` still reads `0.4.0` — so `v0.5.0` pointed at pre-release code and was
+  already on `origin`.
+- `uv.lock` was dropped from the index in `1fd55f7`, leaving it untracked (against the
+  project rule that `uv.lock` stays synced and committed with `pyproject.toml`).
+- An uncommitted `[tool.basedpyright] venvPath = ".."` experiment pointed the type gate at
+  the shared workspace venv, whose `tortoise_extended` is the stale 0.4.0 git install.
+
+**Resolution.**
+- Reverted the `venvPath` experiment: the project's own `.venv` (editable `tortoise_extended`
+  → `src/`) is the interpreter `uv run` uses, so `venvPath = "."` stays.
+- `[Unreleased]` (breaking model-primitive rename, cross-relations, `HybridRetriever`,
+  general `filters`, decay/recency scoring, memory/provenance primitives, namespace scoping,
+  adapter protocols, depth warnings) cut as `## [0.6.0] - 2026-12-23` (minor bump per the
+  project's 0.x scheme, as with 0.4.0 → 0.5.0): `pyproject.toml` 0.5.0 → 0.6.0, `uv.lock`
+  restored to tracking with the 0.6.0 version line, install pins `v0.5.0` → `v0.6.0` in
+  `README.md`, `docs/api/cache.md`, `docs/getting-started/installation.md` (×3),
+  `docs/guides/migration.md`, `docs/guides/caching.md`.
+- `v0.5.0` moved to `1fd55f7` (the commit whose `pyproject.toml` reads 0.5.0) and an
+  annotated tag `v0.6.0` placed on the release commit; `origin main` + both tags pushed.
+
+**Gate (2026-12-23, working tree).** `ruff format --check src tests` → 184 files already
+formatted · `ruff check src tests` → All checks passed · `basedpyright` → 0 errors,
+0 warnings, 0 notes · `pytest tests/ -q` → **3200 passed, 35 skipped** (1 aggregator + 34
+live-Redis AUTH-gated without env-file; `postgres-ext` on 127.0.0.1:5434 up).

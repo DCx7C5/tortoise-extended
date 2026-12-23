@@ -6,6 +6,8 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 ### Added
 
 - Cross-relations across graph and storage layers: `NodeMixin` edge-sugar endpoint
