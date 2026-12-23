@@ -1103,7 +1103,9 @@ Ordered by value/cost. None of these is in the shared list.
 5. **Batch traversal API** — multi-source/multi-target traversal in one round trip. (Deferred.)
 6. **Benchmarks** — `GraphVectorSearch` / `HybridSearch` / traversal vs pure SQL, with HNSW
    tuning notes (m, ef_construction, ef_search, rebuild thresholds). (Deferred.)
-7. **Observability hooks** — query logging and slow-graph-expansion warnings. (Deferred.)
+7. **Observability hooks** — query logging and slow-graph-expansion warnings. (Deferred.
+   Superseded 2026-12-23 by the user's SOTA-harness directive — design-first row 4931, OD-15,
+   §AD; cost/latency guardrails split to row 4930, OD-14.)
 8. **Embedding-library thin helpers** — no hard dependency. (Deferred.)
 9. **Worked examples** — vector-only, hybrid vector + 1-hop, and a full lightweight GraphRAG
    (entities + relations + optional communities). (Deferred.)
@@ -1426,7 +1428,9 @@ Gate on the rebuilt stack: ruff clean, basedpyright **0 errors, 0 warnings, 0 no
 
 **Scope rulings (user, 2026-11-24):** `BaseDocument`, RAG models and `FileNode` are **out** — §B–§D
 are not reused here. A **Redis-cached field type is in scope**, and `def add` is recorded as an
-in-session implementation instruction (rule 8 satisfied for this wave).
+in-session implementation instruction (rule 8 satisfied for this wave). (Superseded in part
+2026-12-23: a **generic** document/chunk layer is reopened for tracking as OD-11/row 4925 and
+§AD; `FileNode`/Project tree models stay out as "too high-level for this library".)
 
 **Decisions taken in one batched round:**
 
@@ -1673,6 +1677,8 @@ instance whose `pk is None` is skipped.
 
 **Non-goals:** no RAG `BaseDocument`, no `FileNode`, no new dependency (`redis` extra already
 ships), no change to `BaseCacheableModel` semantics (the mixin composes beside it).
+(Document/chunk scope reopened 2026-12-23 as OD-11/row 4925 — generic document/chunk layer,
+`FileNode` still out, §AD.)
 
 **Gate (2026-11-24, final).** `uv run ruff check src tests` clean; `uv run basedpyright` **0 errors,
 0 warnings, 0 notes**; `REDIS_PASSWORD=redis uv run --extra redis pytest tests/ -q` → **2192 passed,
@@ -3710,7 +3716,7 @@ model primitives imported from `tortoise_extended.models` only.
 | Hybrid composition/reranker layer | **missing** | working name `HybridRetriever` → row 4851 |
 | Agent-memory temporal / provenance / decay primitives | **missing** | rows 4854–4856 |
 | Soft-delete + vector-tombstone consistency (HNSW indexing soft-deleted rows) | **open decision** (OD-7) | decision-gated row 4922 (§AC, filed 2026-12-23 — supersedes the earlier "no row filed" note; separate from §Z D5 orphan cleanup) |
-| Observability / metrics hooks | deferred | §I.4 item 7 — do not re-file |
+| Observability / metrics hooks | deferred — **superseded 2026-12-23** | §I.4 item 7 — do not re-file; superseded by §AD → design-first rows 4930 (OD-14, cost/latency guardrails) and 4931 (OD-15, hooks) |
 | `pg_stat_statements` | not installed — docs-only recipe | absent from `lifecycle.EXTENSIONS` and `00-extensions.sql`; needs `shared_preload_libraries`; bound parameter values are not shown (statements normalize to `$n`) → row 4857 |
 | `pg_search` / ParadeDB (BM25) | optional integration only — **not integrated** | must never join `lifecycle.EXTENSIONS` (unconditional ensure) or Docker init; pinned `postgres:18` incompatible → rows 4851/4853/4859 |
 | Apache AGE / pgGraph | rejected — recorded ruling | `docs/architecture/design-decisions.md` "Why No Apache AGE?", `docs/guides/migration.md`; adapter protocol only (row 4859) |
@@ -3736,7 +3742,9 @@ model primitives imported from `tortoise_extended.models` only.
    `validate_node` / `rebuild_paths` / `validate_hierarchy`, `TrigramIndex`, upstream
    `PartialIndex` / `GinIndex` docs, `GraphVectorSearch`, `HybridSearch`.
 7. **Observability overlaps §I.4 item 7 — deferred** until the §H ergonomics build-out
-   ships; not re-filed.
+   ships; not re-filed. **Superseded 2026-12-23** by the user's SOTA-harness directive (§AD):
+   design-first row 4931 (OD-15, observability hooks) and row 4930 (OD-14, cost/latency
+   guardrails).
 8. **Token-cost estimation out of scope** (no tokenizer dependency); benchmarks, HNSW knob
    picker, entity resolution, contribution guide already deferred/parked (§I.4 items 6,
    10, 11, 12).
@@ -3818,6 +3826,28 @@ before a recorded decision and explicit user ready, rule 8), sequenced `4920 →
   warning applies (documented in row 4849).
 - **OD-10** — early-termination condition API for graph traversal/pathfinding (shape not yet
   designed; guide §3.2 "Remaining work") — design-first row 4921 (§AC, filed 2026-12-23).
+- **OD-11** — generic document/chunk layer (content storage, typed metadata schema, parent
+  pointers, versioning, optional ACL; `FileNode`/Project tree out; no auto-embedding) —
+  reopens the §J BaseDocument ruling for tracking — design-first row 4925 (§AD, 2026-12-23).
+- **OD-12** — chunk ↔ parent ↔ document coherence invariants (soft-delete/versioning/moves
+  vs stored embeddings; mixin helpers vs documented pattern) — design-first row 4926 (§AD).
+- **OD-13** — content-hash-keyed embedding store + invalidation contract (caller supplies
+  embeddings; Redis cache/field integration; no external deps) — design-first row 4927 (§AD).
+- **OD-14** — cost/latency guardrail scope (statement_timeout recipe, budget knobs over
+  `max_hops`/`max_results`/`max_depth`, caching layers; no token estimation) — design-first
+  row 4930 (§AD; overlaps the superseded §I.4-7 deferral).
+- **OD-15** — observability/measurement hook boundary (embedding drift, index health,
+  recall@k, structured retrieval logging; zero-cost when disabled) — design-first row 4931
+  (§AD; supersedes the §I.4-7 deferral).
+- **OD-16** — multi-vector / late-interaction (ColBERT-style max-sim) support: storage shape,
+  max-sim scoring with pgvector primitives, index implications, raw-SQL escape hatch —
+  design-first row 4932 (§AD).
+- **OD-17** — edge-vector scoring/selection contract (storage recipe `VectorField` on an
+  `Edge` subclass vs optional scoring helper in graph traversal/`GraphVectorSearch`) —
+  design-first row 4933 (§AD).
+- **OD-18** — limited multi-hop scoring (PPR-style diffusion) + embedding propagation helpers
+  (fixed-iteration bounded SQL, namespace/soft-delete aware; community detection stays parked
+  §I.4-10) — design-first row 4934 (§AD).
 
 ### AA.6 Guide rewrite and doc sync (this round)
 
@@ -3986,4 +4016,108 @@ implementation scope; 4 LOW — 4921 OD anchor, 4920 over-broad target, 4923/492
 4846 plan-edit collision). All findings folded the same day: §AC records the superseding
 decision, rows 4920–4924 updated (dependency edges, decision/design-only immediate acceptance
 with sliced implementation, precise candidates, fixed-path design-note rule, 4846 serialization
-note).
+note). Follow-up verification (same day, same reviewer session): **PASS** — 0 findings; rows
+4920–4924 clean as filed, implementation still gated on the decision/design note and user ready.
+
+## AD. RAG / SOTA-harness gap review — rows 4925–4938 (2026-12-23)
+
+**Trigger (user, 2026-12-23):** pasted "Gaps for future GraphRAG / VectorRAG / HybridRAG
+implementations" assessment + extension list, answered the resulting Q&A round, then added the
+"What a typical SOTA harness will miss until it is too late" list with the directive: create the
+critical/high issues as TODOs immediately. `FileNode`/Project tree models dropped ("too
+high-level for this project"); generic document/chunk layer kept.
+
+**Q&A answers (one batched round, `question(multiple: true)`):**
+
+- **Graph scoring** → design-gated rows: edge-vector support (4933, OD-17) + PPR/diffusion
+  (4934, OD-18); community detection stays parked (§I.4-10, not folded in).
+- **Vector scale** → all three split: multi-vector (4932, OD-16), filtered-ANN docs (4929),
+  index-extension watch list (4936).
+- **Document/chunk domain** → confirmed out of scope in the Q&A round; **superseded the same
+  day** by the user's SOTA-harness directive → generic document/chunk layer reopened
+  (4925/4926/4927, OD-11..OD-13); embedding generation stays application-layer
+  (`design-decisions` What We Won't Do #1).
+- **Extension recipes** → docs-only: FTS quality `unaccent`/`fuzzystrmatch` (4937),
+  `auto_explain` recipe (4938), `pg_knowledge_graph`/newer index extensions on the guide watch
+  list (4936) — never `lifecycle.EXTENSIONS`/Docker init.
+- **Index consistency** → opclass-family cross-check row 4935 (low); `statement_timeout` stays
+  documented (no cost-guard code there — cost guards split to 4930).
+- **Guide clarifications** → recorded in §AD only; `TORTOISE_EXTENDED_FUTURE.md` intentionally
+  unchanged this round (its edits are pending in every filed row except 4935 — each row's
+  Files section names the guide §2/§3 part it touches).
+- **Q&A record** → this section.
+
+**SOTA-harness miss → row mapping:**
+
+| Miss (2026-12-23 list) | Row | Gate |
+|---|---|---|
+| 1. Incremental / change-aware embedding pipeline (content hash → store → invalidation; FileNode part dropped) | 4927 | design-first, depends 4925 |
+| 2. Multi-tenancy & RLS — tenant-scoped indexes / partitioning | 4928 (+ OD-8/4923 raised high; shipped RLS recipe 4858) | docs recipe |
+| 3. Filtered ANN correctness at scale | 4929 (links OD-7/4922) | docs recipe |
+| 4. Cost / latency budgets (planner/timeouts/caching layers) | 4930 (OD-14; supersedes "no new cost guard" Q&A answer; overlaps §I.4-7 deferral) | design-first |
+| 5. Chunk ↔ parent ↔ file consistency (generic layer, no FileNode) | 4926 | design-first, depends 4925 |
+| 6. Observability — drift, index health, recall@k, retrieval logging | 4931 (OD-15; supersedes §I.4-7) | design-first |
+| 7. Concrete document model — `BaseDocument` + content storage + metadata schema | 4925 (OD-11; reopens §J ruling) | design-first |
+
+**Rows filed (all `pending`, owner session `ses_e4e11e921ffeHHKpKSTeYCMOKW`):**
+
+| Row | Tag | Priority | Depends on | Scope / immediate acceptance |
+|---|---|---|---|---|
+| 4925 | `FUTURE-DOCUMENT-CHUNK-MODEL` | high | — | design a generic `BaseDocument`/`BaseChunk` layer (body/content storage, typed metadata, parent pointers, versioning, optional ACL); `FileNode`/Project out; no auto-embedding — design note only |
+| 4926 | `FUTURE-CHUNK-PARENT-CONSISTENCY` | high | 4925 | define chunk ↔ parent ↔ document coherence invariants (soft-delete/versioning/moves/content updates vs embeddings) — design note only |
+| 4927 | `FUTURE-INCREMENTAL-EMBEDDING-INVALIDATION` | high | 4925 | design content-hash-keyed embedding store + invalidation (dedupe, update/delete/soft-delete/move triggers, cache-vs-DB authority); caller supplies embeddings — design note only |
+| 4928 | `FUTURE-TENANT-INDEX-PARTITIONING` | high | — | docs recipe: tenant-scoped composite/partial indexes, partitioning vs shared RLS tables, planner/RLS predicate behavior; no automatic partitioning — docs only |
+| 4929 | `FUTURE-FILTERED-ANN-SCALE` | high | — | docs recipe: pgvector 0.8 iterative scans (`SET LOCAL` GUCs), `ef_search`/`probes`, over-fetch + re-rank, seq-scan crossover, links OD-7/4922 — docs only |
+| 4930 | `FUTURE-COST-LATENCY-GUARDS` | high | — | design/decide guardrail scope (timeout recipes, budget knobs over `max_hops`/`max_results`/`max_depth`, caching layers); no token-cost estimation — design note only |
+| 4931 | `FUTURE-OBSERVABILITY-HOOKS` | high | — | design opt-in hooks: embedding drift, index health, recall@k measurement, structured retrieval logging; zero-cost defaults, no dep — design note only |
+| 4932 | `FUTURE-MULTIVECTOR-LATE-INTERACTION` | high | — | decide multi-vector / late-interaction (max-sim) support: storage shape, scoring with pgvector primitives, index implications, raw-SQL escape hatch — design note only |
+| 4933 | `FUTURE-EDGE-VECTOR-SUPPORT` | high | — | decide edge-vector scope (storage recipe vs optional scoring helper in traversal/`GraphVectorSearch`; `Edge` not soft-delete-capable by default) — design note only |
+| 4934 | `FUTURE-PPR-DIFFUSION` | high | — | decide bounded PPR-style diffusion + embedding propagation helpers vs documented raw-SQL pattern; community detection stays parked — decision note only |
+| 4935 | `FUTURE-OPCLASS-CONSISTENCY` | low | — | design-first: decision/design note in `plan.md` fixing the check contract (field type/`vector_type` → allowed opclass family, hook point, `IndexDefinitionError` message, mixed-type behaviour) and exact helper/test/doc paths; gated ≤2–3-file implementation (helper, `hnsw_index.py`, tests, `docs/api/indexes.md`, `CHANGELOG.md`) only after rule-8 ready |
+| 4936 | `FUTURE-VECTOR-INDEX-EXTENSIONS-WATCH` | medium | — | guide §2 watch entries: `pgvectorscale`, `VectorChord`/`pgvecto.rs`, `pg_vectorsearch`, `pg_knowledge_graph` — optional/not-integrated only |
+| 4937 | `FUTURE-FTS-QUALITY-RECIPES` | low | — | opt-in docs recipes for `unaccent`/`fuzzystrmatch` (immutable wrapper pattern, `pg_trgm` pairing), never in `EXTENSIONS` |
+| 4938 | `FUTURE-AUTO-EXPLAIN-RECIPE` | low | — | opt-in `auto_explain` recipe beside the `pg_stat_statements` section (load, duration, sensitivity caveat), never in `EXTENSIONS` |
+
+**Priority changes:** row 4923 `FUTURE-TENANT-QUERYSET-HELPERS` low → **high** (tenant isolation
+context; recorded in row content — DB priority + tag updated 2026-12-23). §AC's historical row
+4923 entry still shows the original low priority; §AD records the superseding change.
+
+**Supersessions recorded:** §J `BaseDocument`/`FileNode` scope ruling — generic document/chunk
+layer reopened (OD-11/row 4925) at line-level note in §J and its non-goals; `FileNode`/Project
+still out. §I.4-7 observability deferral — superseded by OD-14/row 4930 and OD-15/row 4931
+(item-line note added). §I.4-10 community detection unchanged (parked, do not re-file). §I.4-6
+benchmarks / §I.4-11 contribution guide unchanged. Bit quantization stays a "What We Won't Do"
+#5; token-cost estimation out of scope (no tokenizer dep); embedding generation stays
+application-layer.
+
+**Already shipped (assessment corrections, no rows):** cross-encoder re-rank hook
+(`HybridRetriever(reranker=...)` + `BaseRerankerAdapter`, `docs/guides/adapters.md`);
+`BaseBM25RankerAdapter` protocol (optional/non-integrated); `halfvec`
+(`VectorField(vector_type="halfvec")`, `halfvec_*_ops`); modality-agnostic `VectorField`; RLS
+recipe (row 4858) + namespace scoping shipped; OD-7 → row 4922; OD-8 → row 4923.
+
+**Sequencing:** `4925 → 4926` and `4925 → 4927`; 4928–4938 independent. Planner-direct
+`plan.md` edits serialize with pending 4846 (`CROSSREL-PLAN`) and 4920–4924 on any concurrent
+plan edit. Gate classes: **design/decision-first rows** (4925–4927, 4930–4934, 4935) have
+immediate acceptance = a decision/design note in `plan.md`; implementation needs a recorded
+decision and explicit user ready (rule 8), split into ≤2–3-file sliced follow-up rows.
+**Docs-only recipe rows** (4928, 4929, 4936, 4937, 4938) have immediate acceptance = the docs
+edits listed in Files (no code, no dependency). Nothing is dispatchable now.
+
+**Track 3 review (2026-12-23, `css-reviewer-sub`):** FIX-FIRST returned (0 CRITICAL, 2 HIGH —
+4923 row tag/§AC priority record looked stale; 4935 was six-file direct implementation
+bypassing the design/rule-8 gate; 3 MEDIUM — §AA.2/§AA.3 observability supersession pointers
+missing, row 4935 `or` path alternatives, §AD sequencing overstated the gate for docs-only
+rows; 4 LOW — §AD guide-edit list incomplete, `docs/api/*.md` wildcards in 4925/4930–4933,
+4926 vague follow-up paths, 4934 slash path). All findings folded the same day: 4923 DB
+priority verified `high` and content tag updated to HIGH (§AC note superseded here); 4935
+recast design-first with fixed-path design note and ≤2–3-file slices; §AA.2/§AA.3 and row
+4930/4931 wording aligned to the superseded §I.4-7 ruling; sequencing split into design-first
+vs docs-only gates; guide-edit list and conditional file paths tightened to fixed-in-design
+paths.
+
+**Track 3 re-verification (2026-12-23, `css-reviewer-sub`):** PASS — 0 CRITICAL/HIGH/MEDIUM;
+2 LOW folded the same day: §AD 4935 rows-table cell still described the pre-recast direct
+implementation scope (now states design-note-only immediate acceptance + rule-8-gated slices),
+and row 4935 `Files` listed `docs/api/indexes.md` outside the `if approved` gate (now
+`Files: plan.md (design note only); if approved: … docs/api/indexes.md, CHANGELOG.md`).
