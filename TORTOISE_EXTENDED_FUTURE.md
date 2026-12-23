@@ -400,5 +400,124 @@ For every significant new feature:
   hop-depth tables.
 - `docs/guides/migration.md` — “From Apache AGE” migration path.
 
+---
+
+## 11. Adjacent Security Reference — `http-client` (`css_http_client`)
+
+Analysis of the sibling repository <https://github.com/DCx7C5/http-client> (snapshot
+2026-12-23). It is not a dependency of this package and no work item is derived from it; the
+value is the security architecture — egress screening, construction-time redaction and pinned
+TLS — as a reference for future HTTP-adjacent surfaces.
+
+This is a **partial extract / snapshot** of a sophisticated Python HTTP client substrate (package name `css_http_client`, heavily intertwined with a larger `css_mcp` system). It is **not** a standalone, ready-to-use library. The public GitHub repo is minimal (2 commits, empty README, MIT license, no visible `pyproject.toml`/tests/CI in the root snapshot), but the code that is present is unusually high-quality, security-obsessed, and meticulously designed.
+
+### 11.1 Project Overview & Completeness
+
+- **Purpose**: Layered, async-first HTTP client with strong security boundaries (egress control / SSRF protection, credential redaction, pinned TLS), rate limiting, retry, multi-engine transport (aiohttp + httpx2/httpcore2 for H2), session management, payload codecs, observability hooks, and a verb-shaped `HttpClient` facade.
+- **Structure**: Clean package layout under `src/css_http_client/` with focused subpackages (`auth`, `encoders`, `middlewares`, `observability`, `rate_limit`, `retry`, `security`, `session`, `transport`) + core modules (`client.py`, `config.py`, `exceptions.py`, `redact.py`, `request.py`, `response.py`, `stream.py`, etc.). Extensive internal `plan.md` files document decisions (D#), gates, and history.
+- **Dependencies & portability**: Tightly coupled to non-present `css_mcp.core.*` modules (config, exceptions, logger, serialization, etc.). Imports assume a larger monorepo. Not independently installable or runnable from this repo alone.
+- **Maturity signals**: Extremely detailed design rationale, enforcement gates, residual risk statements, and measured behavior (including CPython 3.14 notes). This is production-grade internal infrastructure code, not a hobby project.
+
+**Verdict on completeness**: Incomplete as a public project. Strong internal engineering artifact that has been partially published.
+
+### 11.2 Design & Architecture Quality
+
+**Strengths (exceptionally high)**:
+
+- **Clear layering and ownership**: Strict separation of concerns. Security primitives live in leaves (e.g., `security/screen.py` is stdlib-only and imports nothing from the rest of `http` to break cycles). Session owns the egress guard; transport adapters apply connect-time screening; redaction is applied at construction time in the exception layer.
+- **DAG / acyclic imports**: Explicit effort to keep the intra-package graph acyclic (documented in module docstrings). `__init__.py` deliberately imports nothing to avoid cycles with logger/exceptions.
+- **Immutable value types**: Heavy use of frozen `msgspec.Struct`s for policies, requests, screened sends, configs. Protocols (e.g., `BasePayload`) for extensibility without inheritance bloat.
+- **Policy-driven security**: Security knobs are named, justified, and monotone (cannot widen security fields from session/call level). Examples:
+  - Origin allowlist is required; empty = refuse-all.
+  - Redirect policy defaults to forbidding scheme upgrade/downgrade and limits hops.
+  - TLS relaxation requires a non-blank justification and is logged.
+- **Concurrency model**: Explicit design around loops, daemon threads for sync bridge, locks, and free-threaded considerations (gates for shared registries).
+- **Error taxonomy**: Rich, hierarchical, redacting exceptions (`BaseHttpError` and subtypes) that apply redaction at construction so `str`/`repr`/`to_dict` are safe by inheritance.
+- **Documentation density**: Module and class docstrings are unusually precise about *why* decisions were made, residuals, measured behavior, and which gate owns which property. Plan files track open work vs shipped decisions.
+
+**Weaknesses / risks**:
+
+- Extremely high complexity and cognitive load. The volume of decision IDs, gate numbers, and residual notes makes onboarding or external contribution difficult.
+- Tight coupling to the larger `css_mcp` ecosystem reduces reusability.
+- Some design choices (e.g., IPv4-only source address binding by explicit ruling, specific refused IP classes) are opinionated and documented as user rulings rather than general best practice.
+- Middleware seam is currently empty/reserved.
+
+Overall architecture quality is **excellent** for a security-sensitive internal HTTP substrate—far above typical open-source HTTP clients in rigor.
+
+### 11.3 Code Quality
+
+**Strengths**:
+
+- High consistency: naming, typing (modern Python: PEP 695 type aliases, `Self`, overrides, Protocols), immutability, and error handling.
+- Defensive programming: extensive validation (`__post_init__`), refusal of ambiguous states, explicit handling of edge cases (IPv4-mapped IPv6 unmapping, mixed DNS answers, empty answers, credential-bearing redirects).
+- Redaction and sanitization are first-class and applied early (construction-time rather than render-time only).
+- Careful resource management (bounded queues for streaming, timeouts on close, daemon threads, session closure gates).
+- Measured residual risks are stated rather than hidden (e.g., 6to4/NAT64 not decoded, free-prose secrets not redacted by key-name rules, certain `__cause__` paths after `raise ... from`).
+
+**Weaknesses**:
+
+- Very long files in places (`client.py` is large).
+- Heavy reliance on internal conventions and plan documents; hard to understand in isolation.
+- No visible tests, CI, or packaging metadata in the published repo (though plans reference extensive gate tests elsewhere in the monorepo).
+- Some residual hazards remain intentionally (documented).
+
+Code quality of the present modules is **very high**—professional, defensive, and well-reasoned.
+
+### 11.4 Cybersecurity-Relevant Analysis
+
+This is the strongest dimension of the project. The authors clearly treat SSRF, credential leakage, and TLS trust as primary concerns.
+
+**Major positive controls**:
+
+- **SSRF / egress control (D31)**:
+  - Origin allowlist (normalized scheme/host/port) required at construction; empty = refuse everything.
+  - Per-hop re-screening of redirects (engines forced to `allow_redirects=False` / equivalent).
+  - Credential stripping on cross-origin hops.
+  - Connect-time resolve-then-pin with whole-answer refusal on mixed or uniformly-refused results.
+  - Explicit refused classes: loopback, link-local, unspecified, ULA (`fc00::/7`), CGNAT (`100.64.0.0/10`). `is_private` is deliberately avoided because it is incorrect for CGNAT and over-refuses other ranges.
+  - IPv4-mapped IPv6 unmapped before classification.
+  - Optional `allow_private_network` opt-in (disables the classes).
+  - Wildcard allowlist support with warnings and continued private-network refusal.
+
+- **Credential redaction (D30)**: Comprehensive key-token denylist + header allowlist (default-deny for headers). Applied at error construction so `str`/`repr`/`to_dict` and cause chains are redacted. URL userinfo stripping, special handling for URL-shaped keys and headers. Explicit residuals documented (free-prose secrets, certain traceback paths).
+
+- **TLS trust (D32)**:
+  - Pinned, process-wide reference context; per-transport copies to avoid mutation issues (ALPN etc.).
+  - Environment variables (`SSL_CERT_FILE` / `SSL_CERT_DIR`) that conflict with configured anchors are refused.
+  - `trust_env=False` constant (no ambient proxy/trust inheritance).
+  - Insecure mode requires explicit non-blank justification + warning log; no public `verify=False` knobs.
+  - Separate trust handling for proxy hops.
+
+- **Other**:
+  - No ad-hoc `ClientSession` / `AsyncClient` outside the controlled layer (AST gate planned).
+  - Proxy config carefully sanitizes credentials in repr/errors.
+  - Redirect hop limits and scheme-change controls.
+  - Rate-limit and retry designed with concurrency safety in mind.
+
+**Residual / open risks** (mostly acknowledged in plans):
+
+- 6to4 and NAT64 embeddings of IPv4 are not decoded (can potentially bypass some class checks).
+- Free-prose secrets in messages are not caught by key-name redaction.
+- Certain `raise X from exc` paths can leave raw causes visible in formatted tracebacks (mitigated in `to_dict` and logs where controlled).
+- DNS rebinding is addressed by resolve-then-pin + whole-answer refusal, but timing/race nuances exist in any pure-client approach.
+- The published repo itself lacks the full test suite and surrounding monorepo guards, so the claimed gates are not verifiable from this snapshot alone.
+- Complexity itself is a risk: subtle interactions between engines, guards, and redaction could hide bugs.
+
+**Overall security posture**: Significantly stronger than typical HTTP client libraries (including many popular ones). The design actively prevents common failure modes (SSRF via redirects/DNS, credential leakage in logs/errors, environment-controlled trust/proxy, silent TLS relaxation). Residual risks are documented rather than ignored.
+
+### 11.5 Summary Assessment
+
+| Dimension              | Rating          | Notes |
+|------------------------|-----------------|-------|
+| Code quality           | Excellent      | Defensive, typed, consistent, well-commented |
+| Design & architecture  | Excellent      | Layered, policy-driven, cycle-aware, immutable values |
+| Cybersecurity          | Excellent (with residuals) | Strong SSRF, redaction, TLS controls; residuals stated |
+| Completeness / usability as public project | Poor          | Partial extract, missing packaging, tests, docs, dependencies |
+| Maintainability        | Good for insiders; hard for outsiders | Extreme documentation density helps but also overwhelms |
+
+**Recommendation**: Treat this as high-quality internal reference architecture for a security-conscious HTTP substrate rather than a drop-in library. If the goal is public reuse, the extract needs packaging, a real README, dependency isolation or vendoring of the core pieces, and the accompanying test/gate suite. The security thinking (especially egress screening + construction-time redaction + pinned TLS) is worth studying and adapting.
+
+The authors have invested heavily in making failure modes explicit and fail-closed. That is rare and valuable.
+
 *This document consolidates architectural guidance for keeping tortoise-extended competitive and
 maintainable as LLM harnesses, GraphRAG patterns, and agent memory systems evolve.*
