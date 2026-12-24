@@ -264,7 +264,7 @@ Already present — do not re-propose:
   `plan.md` §I.4 item 12.
 - `TrigramIndex` (GIN/GiST) + trigram filters/annotate builders + `docs/api/trigram.md`.
 - Upstream `GinIndex` for `tsvector` (`docs/api/full-text-search.md:19,43`) and upstream
-  `PartialIndex` / expression-index (`Index(*expressions)`) docs (`docs/api/indexes.md:360-383`).
+  `PartialIndex` / expression-index (`Index(*expressions)`) docs (`docs/api/indexes.md:382-489`).
 - `rebuild_derived()` / `validate_node()` (`NodeMixin`) and `rebuild_paths()` /
   `validate_hierarchy()` (`HierarchyModel`).
 - Composite `(namespace, depth)` enforcement on `NodeMixin` subclasses; `Edge` docstrings recommend
