@@ -179,7 +179,7 @@ class TestIncoming:
 
     @pytest.mark.asyncio
     async def test_incoming_filtered(self) -> None:
-        a, _b, _c = await _make_edges()
+        _a, _b, _c = await _make_edges()
         edges = await QueryEdge.incoming(_b, edge_type="parent")
         assert len(edges) == 1
 
