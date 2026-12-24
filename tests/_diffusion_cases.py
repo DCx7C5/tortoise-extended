@@ -133,6 +133,49 @@ class NoTargetEdge(Model):
         table = "diffuse_no_target_edges"
 
 
+class RenamedEndpointEdge(Model):
+    """Edge mapping endpoints onto renamed ``src_id`` / ``tgt_id`` columns."""
+
+    id = fields.UUIDField(primary_key=True, default=uuid.uuid4)
+    source_id = fields.UUIDField(source_field="src_id")
+    target_id = fields.UUIDField(source_field="tgt_id")
+
+    class Meta:
+        table = "diffuse_renamed_endpoint_edges"
+
+
+class NamedDiffNode(Model):
+    """UUID-pk node with a non-UUID ``name`` field for ``node_key`` validation."""
+
+    id = fields.UUIDField(primary_key=True)
+    name = fields.CharField(max_length=50, default="node")
+
+    class Meta:
+        table = "diffuse_named_nodes"
+
+
+class IntEdge(Model):
+    """Edge with non-UUID (BigInt) endpoints."""
+
+    id = fields.BigIntField(primary_key=True)
+    source_id = fields.BigIntField()
+    target_id = fields.BigIntField()
+
+    class Meta:
+        table = "diffuse_int_edges"
+
+
+class UnifiedDiffNode(Model):
+    """UnifiedNode-style node: BigInt pk plus a separate UUID ``uid`` field."""
+
+    id = fields.BigIntField(primary_key=True)
+    uid = fields.UUIDField(unique=True, default=uuid.uuid4)
+    name = fields.CharField(max_length=50, default="")
+
+    class Meta:
+        table = "diffuse_unified_nodes"
+
+
 _TABLES = (
     "diffuse_nodes",
     "diffuse_edges",
@@ -145,6 +188,10 @@ _TABLES = (
     "diffuse_ns_edges",
     "diffuse_no_source_edges",
     "diffuse_no_target_edges",
+    "diffuse_renamed_endpoint_edges",
+    "diffuse_named_nodes",
+    "diffuse_int_edges",
+    "diffuse_unified_nodes",
 )
 
 

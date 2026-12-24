@@ -16,6 +16,7 @@ DSN honours ``TORTOISE_TEST_DB``.
 """
 
 import re
+from typing import cast
 
 import pytest
 from tortoise.models import Model
@@ -25,10 +26,46 @@ from tortoise_extended.expressions.diffusion import diffuse_scores
 from tests._diffusion_cases import (
     DiffEdge,
     DiffNode,
+    IntEdge,
+    NamedDiffNode,
     NoSourceEdge,
     NoTargetEdge,
+    UnifiedDiffNode,
     _node_key,
 )
+
+# ---------------------------------------------------------------------------
+# Metadata doubles for unprojectable-field validation
+# ---------------------------------------------------------------------------
+
+
+class _ProjectionlessNodeMeta:
+    """Node metadata where ``relation`` is in ``fields_map`` but not projected."""
+
+    db_table = "diffuse_nodes"
+    pk_attr = "id"
+    fields_map = {"id": None, "relation": None}
+    fields_db_projection = {"id": "id"}
+
+
+class _ProjectionlessNode:
+    """Node model double exposing only the metadata contract."""
+
+    _meta = _ProjectionlessNodeMeta()
+
+
+class _ProjectionlessEdgeMeta:
+    """Edge metadata with ``source_id`` / ``target_id`` absent from projection."""
+
+    fields_map = {"source_id": None, "target_id": None}
+    fields_db_projection = {"id": "id", "src_id": "src_id"}
+
+
+class _ProjectionlessEdge:
+    """Edge model double exposing only the metadata contract."""
+
+    _meta = _ProjectionlessEdgeMeta()
+
 
 # ---------------------------------------------------------------------------
 # Validation - no database required
@@ -172,3 +209,103 @@ class TestDiffuseValidation:
         message = f"seed score for {key!r} must be a finite number; got {score!r}"
         with pytest.raises(GraphTraversalError, match=re.escape(message)):
             await diffuse_scores(DiffNode, DiffEdge, seeds={key: score})
+
+
+class TestEdgeEndpointProjection:
+    """Endpoint columns resolve through ``_meta.fields_db_projection``."""
+
+    async def test_unprojected_endpoint_field_is_rejected(self) -> None:
+        message = (
+            "Edge field 'source_id' on _ProjectionlessEdge has no projected "
+            "column; expected one of id, src_id"
+        )
+        with pytest.raises(GraphTraversalError, match=re.escape(message)):
+            await diffuse_scores(
+                DiffNode,
+                cast(type[Model], _ProjectionlessEdge),
+                seeds={_node_key(1): 1.0},
+            )
+
+
+class TestNodeKeyValidation:
+    """``node_key`` resolves, type-checks and fails before any SQL."""
+
+    async def test_unknown_node_key_is_rejected(self) -> None:
+        message = "Unknown node key field 'missing' on DiffNode; expected one of id"
+        with pytest.raises(GraphTraversalError, match=re.escape(message)):
+            await diffuse_scores(
+                DiffNode,
+                DiffEdge,
+                seeds={_node_key(1): 1.0},
+                node_key="missing",
+            )
+
+    async def test_unprojectable_node_key_is_rejected(self) -> None:
+        message = (
+            "Unknown node key field 'relation' on _ProjectionlessNode; "
+            "expected one of id"
+        )
+        with pytest.raises(GraphTraversalError, match=re.escape(message)):
+            await diffuse_scores(
+                cast(type[Model], _ProjectionlessNode),
+                DiffEdge,
+                seeds={_node_key(1): 1.0},
+                node_key="relation",
+            )
+
+    async def test_non_uuid_node_key_with_uuid_endpoints_is_rejected(self) -> None:
+        message = (
+            "node_key 'name' on NamedDiffNode is not a UUID field, but "
+            "DiffEdge has UUID endpoints; pass node_key='uid' (or another UUID field)."
+        )
+        with pytest.raises(GraphTraversalError, match=re.escape(message)):
+            await diffuse_scores(
+                NamedDiffNode,
+                DiffEdge,
+                seeds={_node_key(1): 1.0},
+                node_key="name",
+            )
+
+    async def test_default_bigint_pk_with_uuid_endpoints_is_rejected(self) -> None:
+        message = (
+            "node_key 'id' on UnifiedDiffNode is not a UUID field, but "
+            "DiffEdge has UUID endpoints; pass node_key='uid' (or another UUID field)."
+        )
+        with pytest.raises(GraphTraversalError, match=re.escape(message)):
+            await diffuse_scores(
+                UnifiedDiffNode,
+                DiffEdge,
+                seeds={_node_key(1): 1.0},
+            )
+
+    @pytest.mark.parametrize(
+        ("node_model", "node_key", "message"),
+        [
+            pytest.param(
+                NamedDiffNode,
+                "name",
+                "diffuse_scores() requires a UUID node key on NamedDiffNode; "
+                "key field 'name' is not a UUID field "
+                "(pass node_key='uid' for a UUID column)",
+                id="char-node-key",
+            ),
+            pytest.param(
+                UnifiedDiffNode,
+                None,
+                "diffuse_scores() requires a UUID node key on UnifiedDiffNode; "
+                "key field 'id' is not a UUID field "
+                "(pass node_key='uid' for a UUID column)",
+                id="bigint-pk-default",
+            ),
+        ],
+    )
+    async def test_non_uuid_node_key_with_non_uuid_endpoints_is_rejected(
+        self, node_model: type[Model], node_key: str | None, message: str
+    ) -> None:
+        with pytest.raises(GraphTraversalError, match=re.escape(message)):
+            await diffuse_scores(
+                node_model,
+                IntEdge,
+                seeds={_node_key(1): 1.0},
+                node_key=node_key,
+            )

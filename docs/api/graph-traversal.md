@@ -217,6 +217,7 @@ async def diffuse_scores(
     iterations: int = 5,
     damping: float = 0.85,
     namespace: str | None = None,
+    node_key: str | None = None,
     using_db: BaseDBAsyncClient | None = None,
 ) -> dict[UUID, float]
 ```
@@ -231,7 +232,8 @@ s_t(v) = damping * sum_{u -> v} s_{t-1}(u) * w(u, v) / W(u)
 ```
 
 `u -> v` ranges over `u`'s live outgoing edges (`source_id -> target_id`,
-directed — `is_bidirectional` is not interpreted) whose target node is live
+directed — `is_bidirectional` is not interpreted; renamed endpoint columns map
+through the model projection) whose target node is live
 and in the requested namespace; `W(u)` is the sum of those same edges'
 weights. When the edge model declares no `weight` column, `w = 1.0` and `W(u)`
 is the live out-degree. The returned score per node is the sum over all
@@ -254,7 +256,11 @@ Scores are **not rounded** (PostgreSQL `double precision` sums).
 - **Validation (`GraphTraversalError`):** `iterations` must be a positive
   `int` (`bool` rejected); `damping` a finite number in `[0, 1]`; `seeds`
   non-empty with `UUID` keys and finite numeric scores; `namespace` non-blank;
-  the edge model must declare `source_id` / `target_id`.
+  the edge model must declare projected `source_id` / `target_id` fields (a
+  `source_field`-renamed endpoint is resolved through
+  `_meta.fields_db_projection`); `node_key` (default: the pk attribute) must be
+  a projectable UUID field — pass `node_key="uid"` for a `UnifiedNode`-style
+  model whose UUID column is not the primary key.
 - **Escape hatch:** a different normalization or teleport term is a raw
   `RecursiveCTE` statement; community detection is intentionally not part of
   this helper (`plan.md` §I.4 item 10).

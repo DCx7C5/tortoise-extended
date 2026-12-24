@@ -26,10 +26,12 @@ from tests._diffusion_cases import (
     DiffNode,
     NsEdge,
     NsNode,
+    RenamedEndpointEdge,
     RenamedSoftEdge,
     RenamedSoftNode,
     SoftEdge,
     SoftNode,
+    UnifiedDiffNode,
     WeightEdge,
     _node_key,
 )
@@ -436,6 +438,69 @@ class TestNamespaceScoping:
         assert scoped.keys() == plain.keys()
         for key, value in plain.items():
             assert scoped[key] == pytest.approx(value, abs=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# Endpoint projection and node_key
+# ---------------------------------------------------------------------------
+
+
+class TestEdgeEndpointProjectionLive:
+    """Edge endpoints mapped to renamed columns propagate like ordinary edges."""
+
+    pytestmark = _requires_pg
+
+    async def test_renamed_endpoint_columns_propagate_scores(self) -> None:
+        a, b = _node_key(1), _node_key(2)
+        await DiffNode.create(id=a)
+        await DiffNode.create(id=b)
+        await RenamedEndpointEdge.create(source_id=a, target_id=b)
+        conn = Tortoise.get_connection("default")
+        rows = await conn.execute_query_dict(
+            "SELECT src_id, tgt_id FROM diffuse_renamed_endpoint_edges"
+        )
+        assert len(rows) == 1
+        assert rows[0]["src_id"] == a
+        assert rows[0]["tgt_id"] == b
+
+        scores = await diffuse_scores(
+            DiffNode,
+            RenamedEndpointEdge,
+            seeds={a: 1.0},
+            iterations=1,
+            damping=0.85,
+        )
+
+        assert set(scores) == {a, b}
+        assert scores[a] == pytest.approx(1.0, abs=1e-12)
+        assert scores[b] == pytest.approx(0.85, abs=1e-12)
+
+
+class TestUnifiedNodeKeyLive:
+    """A UnifiedNode-style model diffuses on its separate UUID ``uid`` column."""
+
+    pytestmark = _requires_pg
+
+    async def test_node_key_uid_diffuses_between_uids(self) -> None:
+        a = await UnifiedDiffNode.create(name="a")
+        b = await UnifiedDiffNode.create(name="b")
+        c = await UnifiedDiffNode.create(name="c")
+        await DiffEdge.create(source_id=a.uid, target_id=b.uid)
+        await DiffEdge.create(source_id=b.uid, target_id=c.uid)
+
+        scores = await diffuse_scores(
+            UnifiedDiffNode,
+            DiffEdge,
+            seeds={a.uid: 1.0},
+            iterations=2,
+            damping=0.85,
+            node_key="uid",
+        )
+
+        assert set(scores) == {a.uid, b.uid, c.uid}
+        assert scores[a.uid] == pytest.approx(1.0, abs=1e-12)
+        assert scores[b.uid] == pytest.approx(0.85, abs=1e-12)
+        assert scores[c.uid] == pytest.approx(0.7225, abs=1e-12)
 
 
 # ---------------------------------------------------------------------------

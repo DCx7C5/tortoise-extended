@@ -62,6 +62,7 @@ from pypika_tortoise.terms import (
 from pypika_tortoise.terms import Function as PypikaFunction
 from tortoise import connections
 
+from tortoise_extended._endpoint import is_uuid_field
 from tortoise_extended._types import RowMapping, RowValue
 from tortoise_extended.exceptions import GraphTraversalError
 from tortoise_extended.expressions._edge_filter import live_predicate as _live_predicate
@@ -143,20 +144,35 @@ def _validate_namespace(namespace: str | None) -> None:
         )
 
 
-def _validate_edge_fields(edge_model: type[Model]) -> None:
-    """Validate the conventional edge endpoint field names.
+def _edge_endpoint_columns(edge_model: type[Model]) -> tuple[str, str]:
+    """Resolve the projected columns of the conventional edge endpoints.
+
+    ``source_id`` / ``target_id`` are the conventional endpoint field names;
+    a model may map a renamed field onto a renamed column
+    (``source_id = fields.UUIDField(source_field="src_id")``), so the SQL
+    builder reads the column names from ``_meta.fields_db_projection``.
 
     :param edge_model: The Tortoise ORM model for graph edges.
+    :returns: ``(source_column, target_column)`` projected column names.
     :raises GraphTraversalError: If ``source_id`` or ``target_id`` is not
-        declared on the edge model's ``_meta.fields_map``.
+        declared on the edge model's ``_meta.fields_map`` or has no projected
+        column in ``_meta.fields_db_projection``.
     """
     edge_fields = edge_model._meta.fields_map
+    projection = edge_model._meta.fields_db_projection
     for name in (_SOURCE_FIELD, _TARGET_FIELD):
         if name not in edge_fields:
             raise GraphTraversalError(
                 f"Unknown edge field {name!r} on {edge_model.__name__}; "
                 f"expected one of {', '.join(sorted(edge_fields))}"
             )
+        if name not in projection:
+            raise GraphTraversalError(
+                f"Edge field {name!r} on {edge_model.__name__} has no "
+                "projected column; expected one of "
+                f"{', '.join(sorted(projection))}"
+            )
+    return projection[_SOURCE_FIELD], projection[_TARGET_FIELD]
 
 
 def _validated_seeds(seeds: Mapping[UUID, float]) -> list[tuple[UUID, float]]:
@@ -278,19 +294,30 @@ def _build_sql_and_params(
     iterations: int,
     damping: float,
     namespace: str | None,
+    *,
+    node_key: str | None,
+    endpoint_columns: tuple[str, str],
 ) -> tuple[str, list[RowValue | UUID]]:
     """Build the single recursive-CTE diffusion statement and bound values."""
     node_table = node_model._meta.db_table
     edge_table = edge_model._meta.db_table
     node_soft_delete_column = _soft_delete_column(node_model)
     edge_soft_delete_column = _soft_delete_column(edge_model)
+    source_column, target_column = endpoint_columns
     key_field, _ = _node_key_column(
         node_model,
-        None,
+        node_key,
         edge_model=edge_model,
         source_field=_SOURCE_FIELD,
         target_field=_TARGET_FIELD,
     )
+    key_field_obj = node_model._meta.fields_map.get(key_field)
+    if key_field_obj is not None and not is_uuid_field(key_field_obj):
+        raise GraphTraversalError(
+            f"diffuse_scores() requires a UUID node key on "
+            f"{node_model.__name__}; key field {key_field!r} is not a UUID "
+            "field (pass node_key='uid' for a UUID column)"
+        )
     key_column = node_model._meta.fields_db_projection[key_field]
     weight_column = _weight_column(edge_model)
 
@@ -310,24 +337,27 @@ def _build_sql_and_params(
     n_target = Table(node_table, alias="n_target")
     e_target = Table(edge_table, alias="e_target")
 
-    node_key = Field(key_column, table=n)
-    node_key_d = Field(key_column, table=d)
+    node_key_field = Field(key_column, table=n)
+    # The recursive CTE projects its node key under the fixed alias ``id``, so
+    # CTE-side references (``table=d``) always address ``d.id`` even when the
+    # underlying join column is renamed (``node_key='uid'``).
+    node_key_d = Field("id", table=d)
     node_key_target = Field(key_column, table=n_target)
-    edge_source = Field(_SOURCE_FIELD, table=e)
-    edge_target = Field(_TARGET_FIELD, table=e)
-    edge_target_source = Field(_SOURCE_FIELD, table=e_target)
-    edge_target_target = Field(_TARGET_FIELD, table=e_target)
+    edge_source = Field(source_column, table=e)
+    edge_target = Field(target_column, table=e)
+    edge_target_source = Field(source_column, table=e_target)
+    edge_target_target = Field(target_column, table=e_target)
 
     seed_id_params = [Parameter(f"${2 * index + 1}") for index in range(seed_count)]
     anchor = (
         QueryBuilder()
         .from_(n)
         .select(
-            node_key.as_("id"),
-            _seed_score_case(node_key, seeds).as_("score"),
+            node_key_field.as_("id"),
+            _seed_score_case(node_key_field, seeds).as_("score"),
             ValueWrapper(0).as_("iteration"),
         )
-        .where(ContainsCriterion(node_key, Tuple(*seed_id_params)))
+        .where(ContainsCriterion(node_key_field, Tuple(*seed_id_params)))
     )
     if node_soft_delete_column is not None:
         anchor = anchor.where(
@@ -386,9 +416,9 @@ def _build_sql_and_params(
         .join(e)
         .on(edge_source == node_key_d)
         .join(n)
-        .on(node_key == edge_target)
+        .on(node_key_field == edge_target)
         .select(
-            node_key.as_("id"),
+            node_key_field.as_("id"),
             contribution.as_("score"),
             (Field("iteration", table=d) + 1).as_("iteration"),
         )
@@ -434,6 +464,7 @@ async def diffuse_scores(
     iterations: int = 5,
     damping: float = 0.85,
     namespace: str | None = None,
+    node_key: str | None = None,
     using_db: BaseDBAsyncClient | None = None,
 ) -> dict[UUID, float]:
     """Diffuse seed scores across a graph in bounded fixed iterations.
@@ -461,8 +492,11 @@ async def diffuse_scores(
 
     Soft-delete and namespace predicates are applied to both seeds (anchor)
     and reached nodes, and to edges; models lacking those columns generate
-    the exact same predicates as before (none).  Edge endpoints must be
-    declared as ``source_id`` / ``target_id`` on ``edge_model``.
+    the exact same predicates as before (none).  Edge endpoint fields must be
+    declared as ``source_id`` / ``target_id`` on ``edge_model``; their
+    projected column names are resolved from ``_meta.fields_db_projection``,
+    so models mapping the endpoint fields onto renamed columns are supported.
+    The node join key must be a UUID field.
 
     :param node_model: Tortoise ORM model for nodes.
     :param edge_model: Tortoise ORM model for edges.
@@ -471,17 +505,23 @@ async def diffuse_scores(
         integer; ``bool`` is rejected).
     :param damping: Damping factor in ``[0, 1]`` (finite number).
     :param namespace: Optional tenant namespace; a blank value is rejected.
+    :param node_key: Node field to join on; ``None`` selects the model's
+        primary-key attribute.  The resolved field must be a UUID field —
+        pass ``node_key="uid"`` for models (such as ``UnifiedNode``) whose
+        UUID column is not the primary key.
     :param using_db: Optional DB connection; ``None`` uses the default.
     :returns: Mapping of every reached node UUID to its unrounded score.
     :raises GraphTraversalError: If ``iterations`` is not a positive int,
         ``damping`` is non-numeric/non-finite/outside ``[0, 1]``, ``seeds`` is
         empty or has a non-UUID key or non-finite score, ``namespace`` is
-        blank, or ``edge_model`` lacks ``source_id`` / ``target_id``.
+        blank, ``edge_model`` lacks projected ``source_id`` / ``target_id``
+        endpoints, or the resolved node key field is unknown, not projectable
+        or not a UUID field.
     """
     _validate_iterations(iterations)
     _validate_damping(damping)
     _validate_namespace(namespace)
-    _validate_edge_fields(edge_model)
+    endpoint_columns = _edge_endpoint_columns(edge_model)
     seed_items = _validated_seeds(seeds)
 
     sql, params = _build_sql_and_params(
@@ -491,6 +531,8 @@ async def diffuse_scores(
         iterations,
         damping,
         namespace,
+        node_key=node_key,
+        endpoint_columns=endpoint_columns,
     )
     conn = using_db if using_db is not None else connections.get("default")
     # asyncpg accepts UUID parameters; the local client stub's Sequence type
