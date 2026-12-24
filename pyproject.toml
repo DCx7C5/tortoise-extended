@@ -1,6 +1,6 @@
 [project]
 name = "tortoise-extended"
-version = "0.6.0"
+version = "0.7.0"
 description = "Tortoise ORM extensions: pgvector, TimescaleDB, HNSW indexes, recursive CTEs, and Redis caching"
 requires-python = ">=3.14"
 license = "MIT"
@@ -39,7 +39,7 @@ ignore = ["RUF002"]
 # Never re-add a root pyrightconfig.json.
 typeCheckingMode = "strict"
 pythonVersion = "3.14"
-venvPath = "."
+venvPath = ".."
 venv = ".venv"
 stubPath = "src/tortoise_extended/stubs"
 
