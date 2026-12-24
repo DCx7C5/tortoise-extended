@@ -4,6 +4,11 @@ Combines a recursive-CTE graph traversal (seed node, bounded hops) with a
 pgvector distance predicate in ONE SQL statement, then hydrates the raw
 result rows back into typed Tortoise model instances.
 
+Also provides :func:`edge_vector_scores` — an opt-in queryset helper that
+scores the edges incident to one node against a query embedding by cosine
+distance on the edge model's vector field (one parameterized query; the
+:class:`GraphVectorSearch` raw-SQL query above is unchanged).
+
 Typing layer:
     Raw rows from ``conn.execute_query`` are :data:`~tortoise_extended._types.RowMapping`
     dicts. The typing layer maps each row's DB column names back to model
@@ -40,20 +45,26 @@ Usage (illustrative; needs async context + configured DB)::
         print(entity.name, hit.distance, hit.hops)
 """
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Generic, TypeVar, cast
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 import msgspec
+from pypika_tortoise.terms import ValueWrapper
 from tortoise import connections
+from tortoise.expressions import Q
+from tortoise.models import Model
 
 from tortoise_extended._quote import quote_ident
 from tortoise_extended._types import RowMapping, RowValue
-from tortoise_extended.exceptions import GraphTraversalError
+from tortoise_extended.exceptions import GraphError, GraphTraversalError
 from tortoise_extended.expressions._edge_filter import et_clause as _et_clause
 from tortoise_extended.expressions._edge_filter import live_predicate as _live_predicate
 from tortoise_extended.expressions._edge_filter import (
     namespace_column as _namespace_column,
+)
+from tortoise_extended.expressions._edge_filter import (
+    namespace_field as _namespace_field,
 )
 from tortoise_extended.expressions._edge_filter import (
     namespace_predicate as _namespace_predicate,
@@ -62,18 +73,18 @@ from tortoise_extended.expressions._node_key import node_key_column as _node_key
 from tortoise_extended.expressions._soft_delete import (
     soft_delete_column as _soft_delete_column,
 )
-from tortoise_extended.expressions.graph_filters import vector_encoder
+from tortoise_extended.expressions.graph_filters import CosineDistance, vector_encoder
 from tortoise_extended.expressions.graph_traversal import warn_if_deep
+from tortoise_extended.fields.sparse_vector import SparseVectorField, format_sparsevec
+from tortoise_extended.fields.vector import VectorField
 
 if TYPE_CHECKING:
-    from tortoise.models import Model
+    from tortoise.backends.base.client import BaseDBAsyncClient
 
-ModelT = TypeVar("ModelT", bound="Model")
-
-__all__ = ["GraphVectorHit", "GraphVectorSearch"]
+__all__ = ["GraphVectorHit", "GraphVectorSearch", "edge_vector_scores"]
 
 
-class GraphVectorHit(msgspec.Struct, Generic[ModelT]):
+class GraphVectorHit[ModelT: Model](msgspec.Struct):
     """A typed vector+graph hit: a hydrated node model plus search metadata.
 
     Attributes:
@@ -88,7 +99,7 @@ class GraphVectorHit(msgspec.Struct, Generic[ModelT]):
     hops: int
 
 
-class GraphVectorSearch:
+class GraphVectorSearch[ModelT: Model]:
     """Find nodes that are both vector-similar and reachable from a seed.
 
     Executes a single parameterized SQL statement: a recursive CTE walks the
@@ -470,3 +481,180 @@ class GraphVectorSearch:
             operation="GraphVectorSearch.search",
         )
         return hits
+
+
+# ---------------------------------------------------------------------------
+# Opt-in edge-vector scoring (queryset API, one parameterized query)
+# ---------------------------------------------------------------------------
+
+# Prefixed so the annotation cannot collide with a model field of the same name.
+_EDGE_DISTANCE_ALIAS = "_te_edge_vector_distance"
+
+
+def _edge_endpoint_field(edge_model: type[Model], column: str) -> str | None:
+    """Resolve the model field that projects the conventional endpoint *column*.
+
+    ``source_id`` / ``target_id`` are the conventional columns (matching
+    :class:`GraphVectorSearch`'s defaults). A model may declare a field of
+    that name (the ordinary shape) or project a renamed field onto the column
+    (``from_id = fields.UUIDField(source_field='source_id')``); the field name
+    is what the queryset API filters on.
+
+    Args:
+        edge_model: The edge model to inspect.
+        column: The endpoint column name (``"source_id"`` or ``"target_id"``).
+
+    Returns:
+        The model field name mapping to *column*, or ``None`` when the model
+        declares neither the column nor a field of that name.
+    """
+    field_name = edge_model._meta.fields_db_projection_reverse.get(column)
+    if field_name is not None:
+        return field_name
+    if column in edge_model._meta.fields_map:
+        return column
+    return None
+
+
+async def edge_vector_scores(
+    edge_model: type[Model],
+    *,
+    node_id: UUID,
+    query_embedding: Sequence[float],
+    field: str = "embedding",
+    limit: int = 10,
+    namespace: str | None = None,
+    using_db: BaseDBAsyncClient | None = None,
+) -> list[tuple[UUID, float]]:
+    """Score the edges incident to one node by cosine distance.
+
+    Builds ONE parameterized query through the Tortoise queryset API (never raw
+    SQL): it filters to edges whose ``source_id`` or ``target_id`` equals
+    *node_id*, annotates the pgvector **cosine distance** between the edge's
+    *field* column and *query_embedding* (``<=>``, i.e.
+    ``1 - cosine_similarity`` — smaller is more similar; 0 for parallel
+    vectors, 2 for opposite), orders ascending by that distance (closest
+    first), and limits to *limit* rows. Rows whose *field* column is NULL are
+    excluded so every returned distance is a float.
+
+    Soft-delete awareness: when *edge_model* projects a ``deleted_at`` column
+    (an ordinary ``deleted_at`` field, or another field mapped onto that
+    column) an ``IS NULL`` filter excludes soft-deleted edges, using the same
+    column-based rule as ``SoftDeleteQuerySet``. A model with no such column is
+    unaffected (``Edge`` itself stays not soft-delete-capable by default).
+
+    Namespace scoping: when *namespace* is given and *edge_model* projects a
+    ``namespace`` column (a field of that name or a renamed field mapped onto
+    it), the query is filtered to that tenant namespace; a model without the
+    column ignores the argument and keeps its query unchanged.
+
+    :param edge_model: Tortoise ORM model for graph edges (a subclass of
+        ``Edge`` or any model declaring ``source_id`` / ``target_id`` columns).
+    :param node_id: Node endpoint value; matches edges whose source or target
+        equals it.
+    :param query_embedding: Dense query vector (a sequence of floats). For a
+        :class:`~tortoise_extended.fields.vector.VectorField` it is encoded as a
+        dense pgvector literal; for a
+        :class:`~tortoise_extended.fields.sparse_vector.SparseVectorField` its
+        non-zero entries are encoded as a ``sparsevec`` literal using the
+        field's declared dimensions.
+    :param field: Name of the vector field column on *edge_model* (default:
+        ``"embedding"``). Must be a declared ``VectorField`` or
+        ``SparseVectorField`` (the field classes the shipped cosine-distance
+        operator is registered on).
+    :param limit: Maximum number of rows to return; an integer ``>= 1``
+        (``bool`` is rejected — it is not a row count). Defaults to ``10``.
+    :param namespace: Optional tenant namespace. Applied only when the edge
+        model projects a ``namespace`` column; otherwise ignored.
+    :param using_db: Optional DB connection to run the query on; ``None`` uses
+        the default connection.
+
+    :returns: ``[(edge_pk, cosine_distance), ...]`` ordered by cosine distance
+        ascending (most similar edge first), at most *limit* entries. The pk
+        type is the conventional ``Edge`` UUID4 primary key.
+    :raises GraphError: If *limit* is not an integer ``>= 1`` (including a
+        ``bool``), *field* is not a declared field of *edge_model*, *field* is
+        not a vector field class accepted by the cosine-distance operator
+        (``VectorField`` / ``SparseVectorField``), or *edge_model* lacks the
+        ``source_id`` / ``target_id`` endpoint columns.
+    """
+    # `type(x) is not int` rejects both bool (whose type is bool) and other
+    # non-int values; an `isinstance(x, int)` on the typed `int` view is
+    # flagged as unnecessary by basedpyright (same idiom as guards.py).
+    if type(limit) is not int or limit < 1:
+        raise GraphError(
+            f"edge_vector_scores() limit must be an integer >= 1, got {limit!r}"
+        )
+
+    fields_map = edge_model._meta.fields_map
+    if field not in fields_map:
+        raise GraphError(
+            f"Unknown vector field {field!r} on {edge_model.__name__}; "
+            f"expected one of {', '.join(sorted(fields_map))}"
+        )
+    field_obj = fields_map[field]
+    if isinstance(field_obj, VectorField):
+        literal = vector_encoder([float(value) for value in query_embedding])
+    elif isinstance(field_obj, SparseVectorField):
+        literal = format_sparsevec(
+            {
+                index + 1: float(value)
+                for index, value in enumerate(query_embedding)
+                if float(value) != 0.0
+            },
+            field_obj.dimensions,
+        )
+    else:
+        raise GraphError(
+            f"Field {field!r} on {edge_model.__name__} is a "
+            f"{type(field_obj).__name__}, not a pgvector vector field accepted "
+            "by the cosine-distance operator; use a VectorField or "
+            "SparseVectorField"
+        )
+
+    endpoint_fields: list[str] = []
+    for column in ("source_id", "target_id"):
+        endpoint_field = _edge_endpoint_field(edge_model, column)
+        if endpoint_field is None:
+            raise GraphError(
+                f"{edge_model.__name__} has no {column!r} column; "
+                "edge_vector_scores() requires an edge model declaring "
+                "source_id / target_id endpoint columns (declared fields: "
+                f"{', '.join(sorted(fields_map))})"
+            )
+        endpoint_fields.append(endpoint_field)
+    source_field, target_field = endpoint_fields
+
+    # ``Q``'s constructor names ``join_type``, so a dynamic string-keyed
+    # mapping splat is checked against it; cast the constructor to the same
+    # ``Callable[..., Q]`` boundary used in ``models/graph_edge.py``.
+    make_q = cast(Callable[..., Q], Q)
+    conditions: list[Q] = [
+        make_q(**{source_field: node_id}) | make_q(**{target_field: node_id}),
+        make_q(**{f"{field}__isnull": False}),
+    ]
+    if namespace is not None:
+        namespace_field = _namespace_field(edge_model)
+        if namespace_field is not None:
+            conditions.append(make_q(**{namespace_field: namespace}))
+    delete_column = _soft_delete_column(edge_model)
+    if delete_column is not None:
+        delete_field = edge_model._meta.fields_db_projection_reverse.get(
+            delete_column, delete_column
+        )
+        conditions.append(make_q(**{f"{delete_field}__isnull": True}))
+
+    db_column = edge_model._meta.fields_db_projection.get(field, field)
+    rows = await (
+        edge_model.all(using_db=using_db)
+        .filter(*conditions)
+        .annotate(
+            **{_EDGE_DISTANCE_ALIAS: CosineDistance(db_column, ValueWrapper(literal))}
+        )
+        .order_by(_EDGE_DISTANCE_ALIAS)
+        .limit(limit)
+    )
+    return [
+        (cast(UUID, row.pk), cast(float, getattr(row, _EDGE_DISTANCE_ALIAS)))
+        for row in rows
+    ]
