@@ -4498,3 +4498,63 @@ files unless this note is revised first. Model primitives are exported from
   (+ `test_diffusion_live.py`, `_diffusion_cases.py`; 54 tests).
 - The earlier gated design rows (4923, 4925–4935) are superseded by their build rows; nothing
   further is dispatchable without a fresh ready (rule 8).
+
+## AG. 0.7.1 review fixes, future-guide retirement and release (2026-12-24)
+
+### AG.1 Code-review fixes — rows 5005–5011 (source: Track 1 review row 4976)
+
+- **5005 / 5006 (`expressions/diffusion.py`):** edge endpoint columns resolve through
+  `_meta.fields_db_projection` (`_edge_endpoint_columns`, `GraphTraversalError` when an
+  endpoint is unprojectable); `diffuse_scores(..., *, node_key: str | None = None)`
+  forwards to `node_key_column` and rejects a resolved non-UUID node key via
+  `GraphTraversalError` when the edge model has non-UUID endpoints, while the node-key
+  helper keeps its UUID-endpoint message. The recursive CTE addresses its own projected
+  key as `d.id` (alias), not the underlying column — caught by the live `node_key="uid"`
+  test and fixed before commit. Docs: `docs/api/graph-traversal.md`,
+  `docs/guides/llm-reference.md`.
+- **5007 (`observability.py`):** `recall_at_k` rejects non-`int` and `bool` `k` with
+  `FieldDefinitionError` (`type(k) is not int or k < 1`). Docs: `docs/guides/performance.md`.
+- **5008 (`models/document.py`):** `reparent_chunks` filters `pk__in` (`pk` alias) so a
+  `ChunkMixin` model with a non-`id` primary key works. Docs: `docs/api/models.md`,
+  `docs/architecture/design-decisions.md`.
+- **5009 / 5010 (`fields/vector.py`):** constructor validates `vector_type`
+  (`"vector"` / `"halfvec"`) and `dimensions` (`None` or int `>= 1`) with `ValueError`;
+  `_decode_binary` returns `[]` for `b""` and raises `VectorFieldError` for 1–3-byte
+  buffers (shorter than the 4-byte header). Docs: `docs/api/vector-field.md`.
+- **5011 (`models/base.py`, `stubs/tortoise-stubs/models/__init__.pyi`):** `MetaInfo`
+  stub declares `db_default_db_columns: tuple[str, ...]`; `_reorder_meta_fields` assigns
+  `meta.db_default_db_columns` directly instead of `setattr`.
+- Tests added for every fix in `tests/test_diffusion.py`, `tests/test_diffusion_live.py`,
+  `tests/_diffusion_cases.py`, `tests/test_observability.py`,
+  `tests/test_document_consistency_live.py`, `tests/_document_consistency_cases.py`,
+  `tests/test_vector_field.py`, `tests/test_fields.py`.
+- Gate (2026-12-24, after all fixes): `ruff format --check` clean, `ruff check` clean,
+  `basedpyright` 0 errors / 0 warnings / 0 notes, `pytest tests/ -q` → **3714 passed,
+  35 skipped** (1 `test_all.py` aggregator + 34 Redis AUTH-gated; live PG on
+  `127.0.0.1:5434`).
+
+### AG.2 Future-proofing guide retired (user request 2026-12-24)
+
+- `TORTOISE_EXTENDED_FUTURE.md` removed. Its last open §2 rows were checked before
+  removal and needed no new code or TODOs:
+  - `pg_stat_statements` — docs-only recipe already shipped in `docs/guides/performance.md`
+    (row 4857); absent from `lifecycle.EXTENSIONS` and Docker init; `$n` normalization /
+    bound values not shown noted; also referenced in `docs/api/pgcrypto.md` and
+    `docs/guides/tenant-security.md`.
+  - `pg_search` / ParadeDB (BM25) — optional only, never integrated, never in
+    `lifecycle.EXTENSIONS` or Docker init; `BaseBM25RankerAdapter` protocol surface and
+    `docs/guides/adapters.md` note already shipped (row 4859; adapter-protocol table row
+    `BaseBM25RankerAdapter` in `src/tortoise_extended/adapters.py`).
+- References rewired: `README.md`, `docs/README.md`, `docs/api/indexes.md` (watch-list
+  paragraph now self-contained), `docs/guides/adapters.md` (points at
+  `../api/indexes.md#other-vector-index-extensions-optional-not-integrated`), and the
+  historical CHANGELOG entries reworded without the dead path. `plan.md` references are
+  retained as project history.
+
+### AG.3 Release 0.7.1
+
+- Cut `CHANGELOG.md` `[Unreleased]` into `## [0.7.1] - 2026-12-24`; version bump in
+  `pyproject.toml` + `uv.lock`; install pins `@v0.7.0` → `@v0.7.1` in `README.md`,
+  `docs/getting-started/installation.md`, `docs/api/cache.md`, `docs/guides/caching.md`,
+  `docs/guides/migration.md`; annotated tag `v0.7.1`; branch and tag pushed.
+- Row 4962 (content-hash invalidation helpers) stays `pending` / designed-and-gated.

@@ -543,10 +543,9 @@ COMMIT;
 
 pgvector is the only vector index engine this package targets — `HNSWIndex` / `IVFFlatIndex`
 emit pgvector DDL only. Other options stay optional and non-integrated: `pgvectorscale`
-(StreamingDiskANN), `VectorChord` / `pgvecto.rs` successors and `pg_vectorsearch` (PRISM) are
-listed in the [Future-Proofing Guide §2](../../TORTOISE_EXTENDED_FUTURE.md). None is added to
-`lifecycle.EXTENSIONS` or the Docker init scripts, and none is exercised by this repository's
-gate. If you adopt one, create its indexes with raw SQL DDL (migration `RunSQL` or
+(StreamingDiskANN), `VectorChord` / `pgvecto.rs` successors and `pg_vectorsearch` (PRISM).
+None is added to `lifecycle.EXTENSIONS` or the Docker init scripts, and none is exercised by
+this repository's gate. If you adopt one, create its indexes with raw SQL DDL (migration `RunSQL` or
 `connections.get(...).execute_query(...)`, the same escape hatch as the partial-index recipe)
 — no `Meta.indexes` class is provided.
 

@@ -13,7 +13,6 @@
   - [Graph Traversal](architecture/graph-traversal.md)
   - [Vector Search](architecture/vector-search.md)
   - [Design Decisions](architecture/design-decisions.md)
-  - [Future-Proofing Guide](../TORTOISE_EXTENDED_FUTURE.md)
 
 - **[API Reference](api/)**
   - [Overview](api/index.md)

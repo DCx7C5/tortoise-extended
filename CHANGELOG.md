@@ -6,6 +6,39 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ## [Unreleased]
 
+### Added
+
+- `diffuse_scores(..., node_key=...)` keyword selects the node join field when a
+  model's UUID column is not its primary key (e.g. `UnifiedNode`'s `uid`); the
+  resolved node key must be a UUID field (`GraphTraversalError` otherwise).
+
+### Fixed
+
+- `diffuse_scores` resolves `source_id` / `target_id` edge columns through
+  `_meta.fields_db_projection` (a `source_field`-renamed endpoint model no
+  longer emits SQL against a nonexistent column) and rejects unprojectable
+  endpoints.
+- `recall_at_k` validates `k` as a non-bool `int >= 1` (`FieldDefinitionError`
+  instead of silently slicing with `True` or raising `TypeError`).
+- `reparent_chunks` filters `pk__in` so a `ChunkMixin` model with a non-`id`
+  primary-key attribute works.
+- `VectorField` validates `vector_type` and `dimensions` at construction
+  (`ValueError`); `_decode_binary` raises `VectorFieldError` for 1–3-byte
+  truncated buffers (empty `b""` still decodes to `[]`).
+- `MetaInfo` stub declares `db_default_db_columns`; the column-order metaclass
+  assigns it directly instead of via `setattr`.
+
+### Removed
+
+- `TORTOISE_EXTENDED_FUTURE.md` (the future-proofing guide) — its still-relevant
+  content lives in the docs themselves: optional-extension recipes in
+  `docs/guides/performance.md`, `docs/api/indexes.md` and
+  `docs/guides/adapters.md` (`pg_stat_statements` and `pg_search` / ParadeDB
+  §2 rows are docs-only/optional and were already shipped in 0.7.0, never in
+  `lifecycle.EXTENSIONS` or Docker init); architecture decisions in
+  `docs/architecture/design-decisions.md`. References to the removed file were
+  replaced with the in-tree equivalents.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added
@@ -14,9 +47,8 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
   indexes and partitioning (`docs/guides/tenant-security.md`), filtered-ANN iterative scans
   (`docs/api/indexes.md`, pgvector 0.8.6), `unaccent` / `fuzzystrmatch`
   (`docs/api/full-text-search.md`), `auto_explain` plan logging
-  (`docs/guides/performance.md`) and the optional vector-index extension watch list
-  (`TORTOISE_EXTENDED_FUTURE.md` §2). Nothing is added to `lifecycle.EXTENSIONS` or the
-  Docker init.
+  (`docs/guides/performance.md`) and the optional vector-index extension watch list.
+  Nothing is added to `lifecycle.EXTENSIONS` or the Docker init.
 - `docs/guides/adapters.md` recipe for implementing `BaseEmbeddingAdapter` /
   `BaseLLMAdapter` in application code (the protocols stay the whole surface).
 - `tortoise_extended.observability` — opt-in retrieval hooks: frozen slotted `RetrievalEvent`,
@@ -69,8 +101,8 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ### Changed
 
-- Future-proofing guide (`TORTOISE_EXTENDED_FUTURE.md`) and architecture docs record the
-  2026-12-24 decisions: hop-depth defaults unchanged, post-filter recall documented, and the
+- Architecture docs record the 2026-12-24 decisions: hop-depth defaults unchanged,
+  post-filter recall documented, and the
   opt-in helper scope (tenant scoping, document/chunk layer and consistency helpers, cost
   guards, observability, multi-vector, edge vectors, diffusion, opclass cross-check) landed
   in this release — content-hash invalidation helpers (row 4962) remain designed and gated on
@@ -181,7 +213,7 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
   vector-only branches when the model projects a `deleted_at` column (ordinary `deleted_at`
   field or a renamed field with `source_field="deleted_at"`), matching `SoftDeleteQuerySet`;
   models without the column generate unchanged SQL.
-- Documentation corrections with no code impact: `TORTOISE_EXTENDED_FUTURE.md` was reconciled
+- Documentation corrections with no code impact: the future-proofing guide was reconciled
   with the post-§Y model names (`Node`/`NodeMixin`, `Edge`, `HierarchyModel`, BigInt-pk `Model`
   root) and current capability status (`HybridRetriever`, general `filters`, memory primitives,
   namespace scoping, adapter protocols, RLS recipe and depth warnings are marked shipped; the

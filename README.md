@@ -104,7 +104,6 @@ tortoise-orm range (`>=1.1.7,<1.2`) is checked at import (`TortoiseVersionError`
 - **Quickstart & installation** — [Getting Started](docs/getting-started/installation.md)
 - **Docker** — [Docker setup](docs/docker/setup.md), [configuration](docs/docker/configuration.md)
 - **Design decisions** — [Design Decisions](docs/architecture/design-decisions.md)
-- **Future-proofing guide** — [TORTOISE_EXTENDED_FUTURE.md](TORTOISE_EXTENDED_FUTURE.md)
 
 ## License
 
