@@ -4,6 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from tortoise.expressions import RawSQL
+from tortoise.fields import TextField
+from tortoise.models import Model
 
 from tortoise_extended.exceptions import IndexDefinitionError
 from tortoise_extended.expressions.graph_filters import (
@@ -11,6 +14,11 @@ from tortoise_extended.expressions.graph_filters import (
     InnerProductOp,
     L2DistanceOp,
     get_vector_filters,
+)
+from tortoise_extended.fields import (
+    BitVectorField,
+    SparseVectorField,
+    VectorField,
 )
 from tortoise_extended.indexes.hnsw_index import HNSWIndex, IVFFlatIndex
 
@@ -325,3 +333,412 @@ class TestOpclassFilterDocConsistency:
         _doc_opclass, doc_operator, _description, doc_filter = matching[0]
         assert doc_operator == f"`{operator}`"
         assert doc_filter == f"`{query_filter}`"
+
+
+# ---------------------------------------------------------------------------
+# 4935 — opclass cross-check at get_sql: field family vs dist_metric family
+# ---------------------------------------------------------------------------
+
+_DIMS = 3
+
+
+class OpclassVectorModel(Model):
+    """Model with a plain ``vector`` column."""
+
+    embedding = VectorField(dimensions=_DIMS)
+
+    class Meta:
+        table = "opclass_vector_model"
+
+
+class OpclassHalfvecModel(Model):
+    """Model with a ``halfvec`` column (a ``VectorField(vector_type="halfvec")``)."""
+
+    embedding = VectorField(dimensions=_DIMS, vector_type="halfvec")
+
+    class Meta:
+        table = "opclass_halfvec_model"
+
+
+class OpclassSparseVectorModel(Model):
+    """Model with a ``sparsevec`` column."""
+
+    embedding = SparseVectorField(dimensions=_DIMS)
+
+    class Meta:
+        table = "opclass_sparse_vector_model"
+
+
+class OpclassBitVectorModel(Model):
+    """Model with a ``bit`` column."""
+
+    bits = BitVectorField(dimensions=_DIMS)
+
+    class Meta:
+        table = "opclass_bit_vector_model"
+
+
+class OpclassTextModel(Model):
+    """Model with a non-vector column."""
+
+    text = TextField()
+
+    class Meta:
+        table = "opclass_text_model"
+
+
+class OpclassMixedModel(Model):
+    """Model with two vector-ish columns of different field classes."""
+
+    embedding = VectorField(dimensions=_DIMS)
+    bits = BitVectorField(dimensions=_DIMS)
+
+    class Meta:
+        table = "opclass_mixed_model"
+
+
+class OpclassMixedPrecisionModel(Model):
+    """Model with a ``vector`` column and a ``halfvec`` column."""
+
+    full = VectorField(dimensions=_DIMS)
+    half = VectorField(dimensions=_DIMS, vector_type="halfvec")
+
+    class Meta:
+        table = "opclass_mixed_precision_model"
+
+
+_IndexCls = type[HNSWIndex] | type[IVFFlatIndex]
+
+# (index_cls, model, field_name, dist_metric) — every metric is in the index's
+# constructor-valid set AND matches the field's family.
+_VALID_OPCLASS_CASES: tuple[tuple[_IndexCls, type[Model], str, str], ...] = (
+    (HNSWIndex, OpclassVectorModel, "embedding", "vector_l2_ops"),
+    (HNSWIndex, OpclassVectorModel, "embedding", "vector_ip_ops"),
+    (HNSWIndex, OpclassVectorModel, "embedding", "vector_cosine_ops"),
+    (HNSWIndex, OpclassVectorModel, "embedding", "vector_l1_ops"),
+    (HNSWIndex, OpclassHalfvecModel, "embedding", "halfvec_l2_ops"),
+    (HNSWIndex, OpclassHalfvecModel, "embedding", "halfvec_ip_ops"),
+    (HNSWIndex, OpclassHalfvecModel, "embedding", "halfvec_cosine_ops"),
+    (HNSWIndex, OpclassHalfvecModel, "embedding", "halfvec_l1_ops"),
+    (HNSWIndex, OpclassSparseVectorModel, "embedding", "sparsevec_l2_ops"),
+    (HNSWIndex, OpclassSparseVectorModel, "embedding", "sparsevec_ip_ops"),
+    (HNSWIndex, OpclassSparseVectorModel, "embedding", "sparsevec_cosine_ops"),
+    (HNSWIndex, OpclassSparseVectorModel, "embedding", "sparsevec_l1_ops"),
+    (HNSWIndex, OpclassBitVectorModel, "bits", "bit_hamming_ops"),
+    (HNSWIndex, OpclassBitVectorModel, "bits", "bit_jaccard_ops"),
+    (IVFFlatIndex, OpclassVectorModel, "embedding", "vector_l2_ops"),
+    (IVFFlatIndex, OpclassVectorModel, "embedding", "vector_ip_ops"),
+    (IVFFlatIndex, OpclassHalfvecModel, "embedding", "halfvec_l2_ops"),
+    (IVFFlatIndex, OpclassHalfvecModel, "embedding", "halfvec_ip_ops"),
+    (IVFFlatIndex, OpclassBitVectorModel, "bits", "bit_hamming_ops"),
+)
+
+# (index_cls, model, field_name, field_class, dist_metric, allowed text)
+_MISMATCH_CASES: tuple[tuple[_IndexCls, type[Model], str, str, str, str], ...] = (
+    (
+        HNSWIndex,
+        OpclassBitVectorModel,
+        "bits",
+        "BitVectorField",
+        "vector_cosine_ops",
+        "bit_hamming_ops, bit_jaccard_ops",
+    ),
+    (
+        HNSWIndex,
+        OpclassVectorModel,
+        "embedding",
+        "VectorField",
+        "bit_hamming_ops",
+        "vector_cosine_ops, vector_ip_ops, vector_l1_ops, vector_l2_ops",
+    ),
+    (
+        HNSWIndex,
+        OpclassVectorModel,
+        "embedding",
+        "VectorField",
+        "sparsevec_l2_ops",
+        "vector_cosine_ops, vector_ip_ops, vector_l1_ops, vector_l2_ops",
+    ),
+    (
+        HNSWIndex,
+        OpclassVectorModel,
+        "embedding",
+        "VectorField",
+        "halfvec_cosine_ops",
+        "vector_cosine_ops, vector_ip_ops, vector_l1_ops, vector_l2_ops",
+    ),
+    (
+        HNSWIndex,
+        OpclassSparseVectorModel,
+        "embedding",
+        "SparseVectorField",
+        "vector_cosine_ops",
+        "sparsevec_cosine_ops, sparsevec_ip_ops, sparsevec_l1_ops, sparsevec_l2_ops",
+    ),
+    (
+        HNSWIndex,
+        OpclassHalfvecModel,
+        "embedding",
+        "VectorField",
+        "vector_cosine_ops",
+        "halfvec_cosine_ops, halfvec_ip_ops, halfvec_l1_ops, halfvec_l2_ops",
+    ),
+    (
+        HNSWIndex,
+        OpclassHalfvecModel,
+        "embedding",
+        "VectorField",
+        "sparsevec_l2_ops",
+        "halfvec_cosine_ops, halfvec_ip_ops, halfvec_l1_ops, halfvec_l2_ops",
+    ),
+    (
+        HNSWIndex,
+        OpclassTextModel,
+        "text",
+        "TextField",
+        "vector_cosine_ops",
+        "none",
+    ),
+    (
+        IVFFlatIndex,
+        OpclassBitVectorModel,
+        "bits",
+        "BitVectorField",
+        "vector_l2_ops",
+        "bit_hamming_ops",
+    ),
+    (
+        IVFFlatIndex,
+        OpclassVectorModel,
+        "embedding",
+        "VectorField",
+        "bit_hamming_ops",
+        "vector_ip_ops, vector_l2_ops",
+    ),
+    (
+        IVFFlatIndex,
+        OpclassVectorModel,
+        "embedding",
+        "VectorField",
+        "halfvec_l2_ops",
+        "vector_ip_ops, vector_l2_ops",
+    ),
+    (
+        IVFFlatIndex,
+        OpclassHalfvecModel,
+        "embedding",
+        "VectorField",
+        "vector_l2_ops",
+        "halfvec_ip_ops, halfvec_l2_ops",
+    ),
+    (
+        IVFFlatIndex,
+        OpclassSparseVectorModel,
+        "embedding",
+        "SparseVectorField",
+        "vector_l2_ops",
+        "none",
+    ),
+    (
+        IVFFlatIndex,
+        OpclassTextModel,
+        "text",
+        "TextField",
+        "bit_hamming_ops",
+        "none",
+    ),
+)
+
+
+class TestOpclassCrossCheckValid:
+    """4935 — matching field family and opclass emit the same DDL as before."""
+
+    @pytest.mark.parametrize(
+        ("index_cls", "model", "field_name", "metric"),
+        _VALID_OPCLASS_CASES,
+    )
+    def test_valid_opclass_emits_ddl(
+        self,
+        index_cls: _IndexCls,
+        model: type[Model],
+        field_name: str,
+        metric: str,
+    ) -> None:
+        idx = index_cls(fields=(field_name,), dist_metric=metric)
+        sql = idx.get_sql(FakeSchemaGenerator(), model, safe=False)
+        assert f"USING {idx.INDEX_TYPE}" in sql
+        assert f'ON "{model._meta.db_table}"' in sql
+        assert f'"{field_name}" {metric}' in sql
+
+
+class TestOpclassCrossCheckMismatch:
+    """4935 — a field whose family cannot use dist_metric raises on get_sql."""
+
+    @pytest.mark.parametrize(
+        ("index_cls", "model", "field_name", "field_class", "metric", "allowed"),
+        _MISMATCH_CASES,
+    )
+    def test_mismatch_raises_with_full_context(
+        self,
+        index_cls: _IndexCls,
+        model: type[Model],
+        field_name: str,
+        field_class: str,
+        metric: str,
+        allowed: str,
+    ) -> None:
+        idx = index_cls(fields=(field_name,), dist_metric=metric)
+        with pytest.raises(IndexDefinitionError) as exc_info:
+            idx.get_sql(FakeSchemaGenerator(), model, safe=False)
+        message = str(exc_info.value)
+        assert message.startswith(f"{index_cls.__name__} field {field_name!r}")
+        assert f"on {model.__name__} is a {field_class}" in message
+        assert f"cannot use dist_metric {metric!r}" in message
+        assert f"allowed metrics for {field_class}: {allowed}" in message
+
+
+class TestOpclassCrossCheckMixedIndex:
+    """4935 — mixed-type indexes are checked field by field, both orderings."""
+
+    @pytest.mark.parametrize(
+        ("fields", "index_cls", "metric", "offender", "field_class", "allowed"),
+        [
+            (
+                ("embedding", "bits"),
+                HNSWIndex,
+                "vector_cosine_ops",
+                "bits",
+                "BitVectorField",
+                "bit_hamming_ops, bit_jaccard_ops",
+            ),
+            (
+                ("bits", "embedding"),
+                HNSWIndex,
+                "vector_cosine_ops",
+                "bits",
+                "BitVectorField",
+                "bit_hamming_ops, bit_jaccard_ops",
+            ),
+            (
+                ("embedding", "bits"),
+                HNSWIndex,
+                "bit_hamming_ops",
+                "embedding",
+                "VectorField",
+                "vector_cosine_ops, vector_ip_ops, vector_l1_ops, vector_l2_ops",
+            ),
+            (
+                ("bits", "embedding"),
+                HNSWIndex,
+                "bit_hamming_ops",
+                "embedding",
+                "VectorField",
+                "vector_cosine_ops, vector_ip_ops, vector_l1_ops, vector_l2_ops",
+            ),
+            (
+                ("embedding", "bits"),
+                IVFFlatIndex,
+                "vector_l2_ops",
+                "bits",
+                "BitVectorField",
+                "bit_hamming_ops",
+            ),
+        ],
+    )
+    def test_mixed_index_names_offending_field(
+        self,
+        fields: tuple[str, ...],
+        index_cls: _IndexCls,
+        metric: str,
+        offender: str,
+        field_class: str,
+        allowed: str,
+    ) -> None:
+        idx = index_cls(fields=fields, dist_metric=metric)
+        with pytest.raises(IndexDefinitionError) as exc_info:
+            idx.get_sql(FakeSchemaGenerator(), OpclassMixedModel, safe=False)
+        message = str(exc_info.value)
+        assert f"field {offender!r}" in message
+        assert f"on OpclassMixedModel is a {field_class}" in message
+        assert f"cannot use dist_metric {metric!r}" in message
+        assert f"allowed metrics for {field_class}: {allowed}" in message
+
+
+class TestOpclassCrossCheckMixedPrecision:
+    """4935 — ``vector`` and ``halfvec`` VectorFields are distinct families."""
+
+    @pytest.mark.parametrize(
+        ("fields", "metric", "offender", "allowed"),
+        [
+            (
+                ("full", "half"),
+                "vector_l2_ops",
+                "half",
+                "halfvec_cosine_ops, halfvec_ip_ops, halfvec_l1_ops, halfvec_l2_ops",
+            ),
+            (
+                ("full", "half"),
+                "halfvec_l2_ops",
+                "full",
+                "vector_cosine_ops, vector_ip_ops, vector_l1_ops, vector_l2_ops",
+            ),
+            (
+                ("half", "full"),
+                "halfvec_l2_ops",
+                "full",
+                "vector_cosine_ops, vector_ip_ops, vector_l1_ops, vector_l2_ops",
+            ),
+        ],
+    )
+    def test_vector_type_mismatch_names_offender(
+        self,
+        fields: tuple[str, ...],
+        metric: str,
+        offender: str,
+        allowed: str,
+    ) -> None:
+        idx = HNSWIndex(fields=fields, dist_metric=metric)
+        with pytest.raises(IndexDefinitionError) as exc_info:
+            idx.get_sql(FakeSchemaGenerator(), OpclassMixedPrecisionModel, safe=False)
+        message = str(exc_info.value)
+        assert f"field {offender!r}" in message
+        assert "on OpclassMixedPrecisionModel is a VectorField" in message
+        assert f"allowed metrics for VectorField: {allowed}" in message
+
+
+class TestOpclassCrossCheckSkippedPaths:
+    """4935 — expression indexes and models/fields without real field objects are skipped."""
+
+    @pytest.mark.parametrize(
+        ("index_cls", "metric"),
+        [
+            (HNSWIndex, "halfvec_cosine_ops"),
+            (HNSWIndex, "bit_hamming_ops"),
+            (HNSWIndex, "sparsevec_l2_ops"),
+            (IVFFlatIndex, "halfvec_l2_ops"),
+            (IVFFlatIndex, "bit_hamming_ops"),
+        ],
+    )
+    def test_raw_expression_index_skips_cross_check(
+        self, index_cls: _IndexCls, metric: str
+    ) -> None:
+        # Every metric is mismatched for OpclassVectorModel's column, yet a raw
+        # SQL expression carries no field object to cross-check.
+        idx = index_cls(RawSQL("embedding"), dist_metric=metric)
+        sql = idx.get_sql(FakeSchemaGenerator(), OpclassVectorModel, safe=False)
+        assert f"USING {idx.INDEX_TYPE}" in sql
+        assert metric in sql
+
+    @pytest.mark.parametrize("index_cls", [HNSWIndex, IVFFlatIndex])
+    def test_unknown_field_name_skips_cross_check(self, index_cls: _IndexCls) -> None:
+        idx = index_cls(fields=("missing",), dist_metric="bit_hamming_ops")
+        sql = idx.get_sql(FakeSchemaGenerator(), OpclassVectorModel, safe=False)
+        assert '"missing" bit_hamming_ops' in sql
+
+    @pytest.mark.parametrize("index_cls", [HNSWIndex, IVFFlatIndex])
+    def test_model_without_fields_map_skips_cross_check(
+        self, index_cls: _IndexCls
+    ) -> None:
+        idx = index_cls(fields=("embedding",), dist_metric="bit_hamming_ops")
+        sql = idx.get_sql(FakeSchemaGenerator(), FakeModel("chunks"), safe=False)
+        assert '"embedding" bit_hamming_ops' in sql

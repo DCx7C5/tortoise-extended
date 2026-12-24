@@ -11,6 +11,7 @@ from tortoise_extended._quote import quote_ident
 from tortoise_extended._types import RowValue, SchemaGeneratorLike
 from tortoise_extended.exceptions import IndexDefinitionError
 from tortoise_extended.indexes._dialect import assert_postgres_dialect
+from tortoise_extended.indexes._opclass import validate_opclass_for_fields
 
 if TYPE_CHECKING:
     from tortoise.backends.base.schema_generator import BaseSchemaGenerator
@@ -170,13 +171,21 @@ class HNSWIndex(Index):
         :param model: The model the index belongs to.
         :param safe: Whether to emit ``IF NOT EXISTS``.
         :returns: The index DDL statement.
-        :raises IndexDefinitionError: If the active dialect is not PostgreSQL.
+        :raises IndexDefinitionError: If the active dialect is not PostgreSQL,
+            or a field's class cannot use ``dist_metric``.
         """
         # NOTE: Can't use _get_index_sql() — pgvector's USING ... WITH ()
         # syntax doesn't match INDEX_CREATE_TEMPLATE. If Tortoise adds a
         # hook for custom index SQL, migrate to that.
         assert_postgres_dialect(schema_generator, "HNSWIndex")
         self.resolve_expressions(model)
+        validate_opclass_for_fields(
+            model=model,
+            field_names=self.fields,
+            dist_metric=self.dist_metric,
+            valid_metrics=_VALID_HNSW_METRICS,
+            index_type="HNSWIndex",
+        )
         table_name = _qualify_table_name(
             schema_generator, model._meta.db_table, model._meta.schema
         )
@@ -266,13 +275,21 @@ class IVFFlatIndex(Index):
         :param model: The model the index belongs to.
         :param safe: Whether to emit ``IF NOT EXISTS``.
         :returns: The index DDL statement.
-        :raises IndexDefinitionError: If the active dialect is not PostgreSQL.
+        :raises IndexDefinitionError: If the active dialect is not PostgreSQL,
+            or a field's class cannot use ``dist_metric``.
         """
         # NOTE: Can't use _get_index_sql() — pgvector's USING ... WITH ()
         # syntax doesn't match INDEX_CREATE_TEMPLATE. If Tortoise adds a
         # hook for custom index SQL, migrate to that.
         assert_postgres_dialect(schema_generator, "IVFFlatIndex")
         self.resolve_expressions(model)
+        validate_opclass_for_fields(
+            model=model,
+            field_names=self.fields,
+            dist_metric=self.dist_metric,
+            valid_metrics=_VALID_IVFFLAT_METRICS,
+            index_type="IVFFlatIndex",
+        )
         table_name = _qualify_table_name(
             schema_generator, model._meta.db_table, model._meta.schema
         )
