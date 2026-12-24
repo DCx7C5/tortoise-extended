@@ -55,7 +55,7 @@ API pages are indexed in [docs/README.md](docs/README.md).
 No PyPI release yet — install from git and pin a release tag (add `[redis]` for caching):
 
 ```bash
-uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.7.0"
+uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.7.1"
 ```
 
 ```python

@@ -6,6 +6,8 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-24
+
 ### Added
 
 - `diffuse_scores(..., node_key=...)` keyword selects the node join field when a

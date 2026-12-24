@@ -17,10 +17,10 @@ There is no PyPI release yet, so `uv add tortoise-extended` resolves nothing —
 package as a git dependency and pin a release tag:
 
 ```bash
-uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.7.0"
+uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.7.1"
 ```
 
-`main` tracks development, so a tag is the fixed point to build against; `v0.7.0` is the current
+`main` tracks development, so a tag is the fixed point to build against; `v0.7.1` is the current
 release and [CHANGELOG](../../CHANGELOG.md) records what each version contains.
 
 ## Dependencies
@@ -43,7 +43,7 @@ corrects specific gaps for this library's strict type gate and never reaches a c
 Optional Redis caching (`redis[hiredis]>=7.0.0`):
 
 ```bash
-uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.7.0"
+uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.7.1"
 ```
 
 ## Verify Installation
