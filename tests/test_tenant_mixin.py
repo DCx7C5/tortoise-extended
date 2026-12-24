@@ -1,7 +1,7 @@
 """Tests for :class:`tortoise_extended.models.TenantMixin` and its explicit
 ``for_tenant()`` helper.
 
-``TenantMixin`` is a plain field-only mixin: it declares no columns, overrides
+``TenantMixin`` is a plain mixin: it declares no columns, overrides
 no ``save()``/``delete()`` and installs no implicit tenant filter.  A concrete
 model declares its own tenant key column and names it in ``tenant_key``; the
 classmethod returns the normal lazy queryset filtered on that key and refuses
@@ -38,7 +38,7 @@ _TABLES = (TABLE, UNCONFIGURED_TABLE, BAD_KEY_TABLE)
 
 
 class Note(Model, TenantMixin):
-    """Concrete tenant-scoped model: field-only mixin after the identity base."""
+    """Concrete tenant-scoped model: plain mixin after the identity base."""
 
     tenant_key = "tenant_id"
     tenant_id = fields.CharField(max_length=64)
@@ -114,7 +114,7 @@ async def _clean_rows(_db: None) -> AsyncGenerator[None]:
 
 
 class TestTenantMixinContract:
-    """The mixin is plain and field-only; ``for_tenant`` validates explicitly."""
+    """The mixin is plain and declares no fields; ``for_tenant`` validates explicitly."""
 
     def test_tenant_key_defaults_to_none(self) -> None:
         """The mixin attribute starts as ``None`` (not configured)."""

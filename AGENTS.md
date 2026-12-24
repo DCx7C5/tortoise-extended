@@ -50,10 +50,10 @@ What the package provides:
   mixin + BigInt identity), `UnifiedIdModel` (BigInt pk + UUID7 `uid` for cross-table
   refs), `UnifiedNode`, `SoftDeleteNode`, `TimeSeriesModel`; plain mixins
   `CachedFieldsMixin` / `VersionMixin` / `PolymorphicRefMixin` (with `ref_label` /
-  `resolve_ref_model`) and field-only `TimestampMixin` / `TimestampEndMixin` /
+  `resolve_ref_model`) / `TenantMixin` (+ explicit `for_tenant()` helper; declares no
+  fields), and field-only `TimestampMixin` / `TimestampEndMixin` /
   `TemporalMemoryMixin` (+ `supersede` helper) / `ProvenanceMixin` (+
-  `ExtractionMetadata` TypedDict contract) / `TenantMixin` (+ explicit
-  `for_tenant()`); `DocumentMixin` / `ChunkMixin` and abstract `BaseDocument` /
+  `ExtractionMetadata` TypedDict contract); `DocumentMixin` / `ChunkMixin` and abstract `BaseDocument` /
   `BaseChunk` (+ explicit `reparent_chunks` / `soft_delete_document` helpers in
   `models/document.py`, not re-exported from `tortoise_extended.models`) — all
   model primitives are imported from `tortoise_extended.models` only (not re-exported
@@ -244,7 +244,7 @@ src/tortoise_extended/
 │   ├── versioned.py           # VersionMixin (optimistic locking: version + guarded save)
 │   ├── temporal.py            # TemporalMemoryMixin + supersede (bi-temporal validity, no hard DELETE)
 │   ├── provenance.py          # ProvenanceMixin + ExtractionMetadata (source/confidence/extraction_metadata)
-│   ├── tenant.py              # TenantMixin (field-only, explicit for_tenant() helper; no implicit filtering)
+│   ├── tenant.py              # TenantMixin (plain mixin, no fields; explicit for_tenant() helper; no implicit filtering)
 │   ├── document.py            # DocumentMixin / ChunkMixin + abstract BaseDocument / BaseChunk; reparent_chunks / soft_delete_document
 │   ├── unified_node.py        # UnifiedNode (UnifiedIdModel + NodeMixin, integer parent_id)
 │   └── time_series.py         # TimeSeriesModel (time-series base, subclass of SampleModel)

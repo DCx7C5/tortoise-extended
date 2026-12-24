@@ -223,7 +223,7 @@ CREATE POLICY documents_tenant_isolation ON documents
   table-wide query. Database RLS is the reliable backstop for any query that omits it (see
   [Design Decisions → Future Considerations](../architecture/design-decisions.md#potential-enhancements)).
 - **`TenantMixin` + `for_tenant()` is explicit only (shipped 2026-12-24):**
-  `tortoise_extended.models.TenantMixin` is a plain field-only mixin declaring no fields; the
+  `tortoise_extended.models.TenantMixin` is a plain mixin declaring no fields; the
   concrete model sets `tenant_key` to its tenant column and calls
   `Model.for_tenant(value)` to get a lazy filtered queryset (see
   [API reference → TenantMixin](../api/models.md#tenantmixin--explicit-tenant-scoped-reads)).

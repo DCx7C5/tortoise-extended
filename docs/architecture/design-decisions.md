@@ -334,7 +334,7 @@ commitments.
      the tenant GUC; `VectorField`/ltree columns participate in policies like
      any other column, and the recipe stays manual.
    - **Decided 2026-12-24 (`plan.md` §AF OD-8 / row 4923), shipped:**
-     `TenantMixin` (plain field-only mixin declaring no fields; `tenant_key` names
+     `TenantMixin` (plain mixin declaring no fields; `tenant_key` names
      the model's tenant column) + `for_tenant()` (lazy `cls.filter(**{tenant_key:
      tenant})`, explicit call only, never implicit filtering, overrides no
      `save()`/`delete()`, no GUC/RLS policy/partition DDL). Explicit

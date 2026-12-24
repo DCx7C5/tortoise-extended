@@ -26,7 +26,7 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 - `tortoise_extended.guards` — opt-in `QueryBudget` / `validate_budget` value validation and
   the transaction-scoped `apply_statement_timeout` helper (parameterized
   `set_config('statement_timeout', $1, true)`). Defaults and query builders are unchanged.
-- `tortoise_extended.models.TenantMixin` — plain field-only mixin with the explicit
+- `tortoise_extended.models.TenantMixin` — plain mixin (declares no fields) with the explicit
   `for_tenant()` queryset helper (`tenant_key` names the model's declared tenant column; no
   implicit filtering, no policy or partition DDL).
 - Document/chunk primitives in `tortoise_extended.models` — field-only `DocumentMixin`

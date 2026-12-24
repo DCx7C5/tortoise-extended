@@ -4334,7 +4334,7 @@ files unless this note is revised first. Model primitives are exported from
   `src/tortoise_extended/models/__init__.py`, `tests/test_tenant_mixin.py` (new),
   `tests/test_exports.py`, `docs/api/models.md`, `docs/guides/tenant-security.md`,
   `docs/architecture/design-decisions.md`, `CHANGELOG.md`.
-  - `TenantMixin` declares **no fields** (field-only mixin; concrete model adds its own key
+  - `TenantMixin` declares **no fields** (plain mixin; concrete model adds its own key
     column, e.g. `tenant_id` or the shipped `namespace`). Class attribute
     `tenant_key: ClassVar[str | None] = None` names the model column.
   - `for_tenant(cls, tenant: str) -> QuerySet[Self]` classmethod returns

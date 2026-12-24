@@ -513,7 +513,7 @@ call `refresh_from_db()` before saving again.
 
 ## TenantMixin — explicit tenant-scoped reads
 
-`TenantMixin` is a plain, field-only mixin (`class Note(Model, TenantMixin)`) that adds one
+`TenantMixin` is a plain mixin that declares no fields (`class Note(Model, TenantMixin)`) and adds one
 explicit helper — `for_tenant()` — and **nothing else**: no fields, no `save()`/`delete()`
 override, no default queryset filter, no GUC, RLS policy or partition DDL. Tenancy is
 never implicit.
