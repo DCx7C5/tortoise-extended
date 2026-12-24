@@ -174,7 +174,7 @@ def _reorder_meta_fields(
         for field in fields_map.values()
         if field.has_db_default() and not field.generated
     )
-    setattr(meta, "db_default_db_columns", db_default_columns)
+    meta.db_default_db_columns = db_default_columns
 
 
 class _ModelMeta(_TortoiseModelMeta):

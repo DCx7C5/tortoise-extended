@@ -67,6 +67,7 @@ class MetaInfo:
     fields_db_projection: dict[str, str]
     fields_db_projection_reverse: dict[str, str]
     generated_db_fields: tuple[str, ...]
+    db_default_db_columns: tuple[str, ...]
 
 class ModelMeta(type):
     """Metaclass for all Tortoise models (mirrors the runtime metaclass)."""
