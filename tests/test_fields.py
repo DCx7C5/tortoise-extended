@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
+from tortoise_extended.exceptions import VectorFieldError
 from tortoise_extended.fields.ipv4 import IPv4Field
 from tortoise_extended.fields.ltree import LTreeField
 from tortoise_extended.fields.path import PathField
@@ -291,8 +292,9 @@ class TestVectorFieldDecodeBinary:
         assert result == []
 
     def test_short_header(self) -> None:
-        """Data shorter than 4 bytes should return empty list."""
-        assert VectorField._decode_binary(b"\x00\x01") == []
+        """Data shorter than the 4-byte header raises VectorFieldError."""
+        with pytest.raises(VectorFieldError, match="shorter than the 4-byte header"):
+            VectorField._decode_binary(b"\x00\x01")
 
 
 class TestVectorFieldRepr:

@@ -1,6 +1,7 @@
 """Tests for VectorField."""
 
 import struct
+from typing import Literal, cast
 
 import pytest
 
@@ -165,6 +166,81 @@ class TestDecodeBinaryRealLayout:
         payload = struct.pack(">HH", 3, 0) + struct.pack(">2f", 1.0, 2.0)
         with pytest.raises(VectorFieldError, match="Truncated vector binary"):
             VectorField._decode_binary(payload)
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param(b"\x00", id="one-byte"),
+            pytest.param(b"\x00\x01", id="two-bytes"),
+            pytest.param(b"\x00\x01\x02", id="three-bytes"),
+        ],
+    )
+    def test_short_header_raises(self, payload: bytes) -> None:
+        """A 1-3 byte buffer is truncated before the 4-byte header ends."""
+        with pytest.raises(VectorFieldError, match="shorter than the 4-byte header"):
+            VectorField._decode_binary(payload)
+
+    def test_empty_buffer_returns_empty_list(self) -> None:
+        """An entirely empty buffer is still treated as an empty vector."""
+        assert VectorField._decode_binary(b"") == []
+
+
+# ---------------------------------------------------------------------------
+# Constructor validation — vector_type and dimensions
+# ---------------------------------------------------------------------------
+
+
+class TestVectorFieldConstructorValidation:
+    """``VectorField.__init__`` rejects unsupported types and dimensions."""
+
+    @pytest.mark.parametrize(
+        ("vector_type", "dimensions"),
+        [
+            pytest.param("vector", None, id="vector-unconstrained"),
+            pytest.param("vector", 3, id="vector-dimensioned"),
+            pytest.param("halfvec", None, id="halfvec-unconstrained"),
+            pytest.param("halfvec", 3, id="halfvec-dimensioned"),
+        ],
+    )
+    def test_valid_vector_type_and_dimensions_are_accepted(
+        self,
+        vector_type: Literal["vector", "halfvec"],
+        dimensions: int | None,
+    ) -> None:
+        field = VectorField(dimensions=dimensions, vector_type=vector_type)
+        assert field.vector_type == vector_type
+        assert field.dimensions == dimensions
+
+    @pytest.mark.parametrize(
+        "vector_type",
+        [
+            pytest.param("float", id="unsupported-type"),
+            pytest.param("VECTOR", id="uppercase"),
+            pytest.param("", id="empty"),
+            pytest.param(None, id="none"),
+            pytest.param(1, id="int"),
+        ],
+    )
+    def test_invalid_vector_type_raises(self, vector_type: object) -> None:
+        with pytest.raises(ValueError, match="vector_type"):
+            VectorField(
+                dimensions=1,
+                vector_type=cast(Literal["vector", "halfvec"], vector_type),
+            )
+
+    @pytest.mark.parametrize(
+        "dimensions",
+        [
+            pytest.param(0, id="zero"),
+            pytest.param(-1, id="negative"),
+            pytest.param(True, id="bool-true"),
+            pytest.param(1.5, id="float"),
+            pytest.param("3", id="str"),
+        ],
+    )
+    def test_invalid_dimensions_raises(self, dimensions: object) -> None:
+        with pytest.raises(ValueError, match="dimensions"):
+            VectorField(dimensions=cast(int, dimensions))
 
 
 # ---------------------------------------------------------------------------

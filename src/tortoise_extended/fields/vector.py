@@ -25,6 +25,10 @@ VectorType = Literal["vector", "halfvec"]
 a modest precision trade-off, identical ``list[float]`` Python API.
 """
 
+# Runtime validation tuple: a widened ``tuple[str, ...]`` keeps the membership
+# check from reading as statically always-false against ``VectorType``.
+_VALID_VECTOR_TYPES: tuple[str, ...] = ("vector", "halfvec")
+
 
 class VectorField(Field[list[float]]):
     """PostgreSQL vector column for pgvector similarity search.
@@ -32,13 +36,16 @@ class VectorField(Field[list[float]]):
     Stores fixed-dimension float vectors. Requires the ``vector`` extension
     to be created in the database.
 
-    :param dimensions: Number of dimensions in the vector.
+    :param dimensions: Number of dimensions in the vector (``None`` for an
+        unconstrained ``vector`` column; otherwise an int ``>= 1``).
     :param vector_type: ``"vector"`` (full precision, default) or
         ``"halfvec"`` (half-precision 2-byte floats). Both expose the same
         ``list[float]`` Python value; ``halfvec`` halves storage.
     :param null: Allow NULL values.
     :param default: Default vector value.
     :param description: Column comment.
+    :raises ValueError: If ``vector_type`` is not ``"vector"`` or
+        ``"halfvec"``, or ``dimensions`` is not ``None`` or an int ``>= 1``.
 
     Usage::
 
@@ -73,6 +80,13 @@ class VectorField(Field[list[float]]):
         description: str | None = None,
         **kwargs: Unpack[FieldInitKwargs],
     ) -> None:
+        if vector_type not in _VALID_VECTOR_TYPES:
+            raise ValueError(
+                "VectorField 'vector_type' must be 'vector' or 'halfvec'; "
+                f"got {vector_type!r}"
+            )
+        if dimensions is not None and (type(dimensions) is not int or dimensions < 1):
+            raise ValueError("VectorField 'dimensions' must be None or >= 1")
         super().__init__(
             null=null,
             default=default,
@@ -198,12 +212,19 @@ class VectorField(Field[list[float]]):
 
         :param data: Raw binary value.
         :param vector_type: Column type — ``"vector"`` or ``"halfvec"``.
-        :returns: A float list.
-        :raises VectorFieldError: If the header declares more elements than
-            the payload contains (truncated data).
+        :returns: A float list; empty data and a zero-dimension header return
+            ``[]``.
+        :raises VectorFieldError: If the data is 1–3 bytes (shorter than the
+            4-byte header), or the header declares more elements than the
+            payload contains (truncated data).
         """
-        if len(data) < 4:
+        if not data:
             return []
+        if len(data) < 4:
+            raise VectorFieldError(
+                f"cannot decode binary vector: {len(data)} bytes is shorter "
+                "than the 4-byte header"
+            )
         # Header: int16 dimensions, int16 unused (both big-endian)
         ndim = struct.unpack_from(">H", data, 0)[0]
         if ndim == 0:

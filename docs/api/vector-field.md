@@ -45,8 +45,8 @@ VectorField(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `dimensions` | `int \| None` | `None` | Number of vector dimensions. When set, writes of any other length raise `VectorFieldError`; `None` leaves the length unconstrained. |
-| `vector_type` | `Literal["vector", "halfvec"]` | `"vector"` | Column type — `halfvec` stores half-precision floats (~2x storage savings, pgvector 0.7+). |
+| `dimensions` | `int \| None` | `None` | Number of vector dimensions. When set, writes of any other length raise `VectorFieldError`; `None` leaves the length unconstrained. Must be `None` or a positive `int` (`ValueError` otherwise). |
+| `vector_type` | `Literal["vector", "halfvec"]` | `"vector"` | Column type — `halfvec` stores half-precision floats (~2x storage savings, pgvector 0.7+). Anything other than `"vector"` / `"halfvec"` raises `ValueError` at construction. |
 | `null` | `bool` | `False` | Allow NULL values |
 | `default` | `Any` | `None` | Default value |
 | `description` | `str \| None` | `None` | Column comment |
@@ -229,8 +229,9 @@ The element is a 4-byte big-endian `float32` for `vector` and a 2-byte big-endia
 
 This layout is implemented by `VectorField._encode_binary` / `_decode_binary`, which
 mirror pgvector's wire functions. It is **not** the active asyncpg codec — the live
-codec is text (see [Requirements](#requirements)). A truncated payload (a header
-declaring more elements than the bytes contain) raises `VectorFieldError`.
+codec is text (see [Requirements](#requirements)). A truncated payload (fewer than the
+4 header bytes, or a header declaring more elements than the bytes contain) raises
+`VectorFieldError`; empty `b""` decodes to `[]`.
 
 ## Memory Usage
 
