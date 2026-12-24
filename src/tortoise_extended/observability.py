@@ -10,10 +10,10 @@ recall metrics. Hooks are context-local (``ContextVar``), so concurrent
 tasks can install different hooks without sharing mutable state.
 
 A hook that raises is caught and logged through this module's logger — the
-query or result the caller is producing is unaffected. This module depends on
-the standard library only, adds no tokenizer and never imports a model or
-query layer: wiring the hook into retrieval call sites is a separate opt-in
-slice.
+query or result the caller is producing is unaffected. This module adds no
+third-party dependency (standard library plus the package's own ``exceptions``
+module), adds no tokenizer and never imports a model or query layer: wiring the
+hook into retrieval call sites is a separate opt-in slice.
 
 Usage::
 

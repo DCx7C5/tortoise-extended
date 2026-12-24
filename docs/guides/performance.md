@@ -622,7 +622,8 @@ SET auto_explain.log_parameter_max_length = 0;  -- default -1 logs bound paramet
 ### Retrieval observability hooks (opt-in, in-core)
 
 `tortoise_extended.observability` is a zero-cost-when-disabled hook surface for measuring
-retrieval calls from application code — no tokenizer, no server module, stdlib only:
+retrieval calls from application code — no tokenizer, no server module, no third-party
+dependency (stdlib plus the package's own `exceptions` module):
 
 ```python
 from tortoise_extended.observability import (

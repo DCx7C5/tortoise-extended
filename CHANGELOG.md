@@ -22,7 +22,8 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 - `tortoise_extended.observability` — opt-in retrieval hooks: frozen slotted `RetrievalEvent`,
   `ContextVar`-backed `set_retrieval_hook` / `get_retrieval_hook`, `emit_retrieval_event`
   (no-op when unset; hook exceptions are caught and logged as warnings) and the pure
-  `recall_at_k` helper. Stdlib only; no automatic instrumentation of retrieval helpers.
+  `recall_at_k` helper. No third-party dependencies (stdlib plus the package `exceptions`
+  module); no automatic instrumentation of retrieval helpers.
 - `tortoise_extended.guards` — opt-in `QueryBudget` / `validate_budget` value validation and
   the transaction-scoped `apply_statement_timeout` helper (parameterized
   `set_config('statement_timeout', $1, true)`). Defaults and query builders are unchanged.
