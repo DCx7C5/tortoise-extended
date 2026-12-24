@@ -11,7 +11,7 @@ backend, `src/` layout).
 What the package provides:
 
 - **`VectorField`** — self-contained pgvector `vector` column (no `tortoise-embeddings` dependency); **`SparseVectorField`** (`sparsevec(N)`, 1-based `dict[int, float]`) and **`BitVectorField`** (`bit(N)`, `'0'`/`'1'` string)
-- **`HNSWIndex` / `IVFFlatIndex` / `GiSTIndex` / `TrigramIndex`** — pgvector, ltree and pg_trgm index types
+- **`HNSWIndex` / `IVFFlatIndex` / `GiSTIndex` / `TrigramIndex`** — pgvector, ltree and pg_trgm index types; `HNSWIndex` / `IVFFlatIndex` cross-check `dist_metric` against each indexed field's family at DDL time (`indexes/_opclass.py`)
 - **pgvector filters** — `__l1_distance`, `__l2_distance`, `__cosine_distance`, `__inner_product`; bit-only `__hamming_distance` / `__jaccard_distance` on `BitVectorField`
 - **`RecursiveCTE` / `GraphTraversal` / pathfinding** — recursive CTE builders and graph helpers
   (explicit `node_key` join field; `PathNode` results with UUID `id`)
@@ -28,6 +28,14 @@ What the package provides:
   optional reranker hook
 - **Decay & recency scoring** (`expressions/decay.py`) — pure deterministic
   `decay_score` / `recency_score` exponential half-life helpers (root-exported)
+- **Multi-vector, edge vectors, diffusion** — pure `max_sim` late-interaction scorer
+  (`expressions/multivector.py`); `edge_vector_scores()` (`expressions/graph_vector_search.py`);
+  bounded fixed-iteration `diffuse_scores()` (`expressions/diffusion.py`) — all imported from
+  their modules, not root-exported
+- **Cost guards & observability** — opt-in `QueryBudget` / `validate_budget` /
+  `apply_statement_timeout` (`guards.py`) and `RetrievalEvent` / `set_retrieval_hook` /
+  `get_retrieval_hook` / `emit_retrieval_event` / `recall_at_k` (`observability.py`); nothing in
+  core calls them
 - **Optional adapter protocols** (`adapters.py`) — public structural `typing.Protocol`
   contracts for specialized graph engines (`BaseGraphEngineAdapter`), BM25 / keyword
   rankers (`BaseBM25RankerAdapter`), external re-rankers (`BaseRerankerAdapter`, composes
@@ -44,7 +52,10 @@ What the package provides:
   `CachedFieldsMixin` / `VersionMixin` / `PolymorphicRefMixin` (with `ref_label` /
   `resolve_ref_model`) and field-only `TimestampMixin` / `TimestampEndMixin` /
   `TemporalMemoryMixin` (+ `supersede` helper) / `ProvenanceMixin` (+
-  `ExtractionMetadata` TypedDict contract) — all
+  `ExtractionMetadata` TypedDict contract) / `TenantMixin` (+ explicit
+  `for_tenant()`); `DocumentMixin` / `ChunkMixin` and abstract `BaseDocument` /
+  `BaseChunk` (+ explicit `reparent_chunks` / `soft_delete_document` helpers in
+  `models/document.py`, not re-exported from `tortoise_extended.models`) — all
   model primitives are imported from `tortoise_extended.models` only (not re-exported
   at the package root; `PolymorphicRefError` is a root exception)
 - **`LTreeField` + ltree filters** — PostgreSQL `ltree` hierarchical column type
@@ -210,6 +221,8 @@ src/tortoise_extended/
 ├── adapters.py              # optional structural Protocols (graph engine, BM25 ranker, reranker, embedding/LLM)
 ├── bulk.py                  # bulk_insert — asyncpg COPY ingestion for any model (patch site 7)
 ├── exceptions.py            # exception hierarchy (VectorFieldError, GraphTraversalError, ...)
+├── guards.py                # opt-in QueryBudget / validate_budget + apply_statement_timeout
+├── observability.py         # opt-in retrieval hooks (RetrievalEvent, ContextVar hook, recall_at_k)
 ├── lifecycle.py             # ensure_extensions / setup — extension, schema and hypertable fan-out
 ├── pagination.py            # QuerySet.paginate + PageInfo (offset pagination with page metadata)
 ├── queryset.py              # QuerySet.random + random_ordering (ORDER BY RANDOM())
@@ -231,6 +244,8 @@ src/tortoise_extended/
 │   ├── versioned.py           # VersionMixin (optimistic locking: version + guarded save)
 │   ├── temporal.py            # TemporalMemoryMixin + supersede (bi-temporal validity, no hard DELETE)
 │   ├── provenance.py          # ProvenanceMixin + ExtractionMetadata (source/confidence/extraction_metadata)
+│   ├── tenant.py              # TenantMixin (field-only, explicit for_tenant() helper; no implicit filtering)
+│   ├── document.py            # DocumentMixin / ChunkMixin + abstract BaseDocument / BaseChunk; reparent_chunks / soft_delete_document
 │   ├── unified_node.py        # UnifiedNode (UnifiedIdModel + NodeMixin, integer parent_id)
 │   └── time_series.py         # TimeSeriesModel (time-series base, subclass of SampleModel)
 ├── fields/
@@ -255,17 +270,20 @@ src/tortoise_extended/
 │   ├── hnsw_index.py        # HNSWIndex, IVFFlatIndex (pgvector index DDL)
 │   ├── ltree_index.py       # GiSTIndex
 │   ├── trigram_index.py     # TrigramIndex (pg_trgm gin/gist index DDL)
+│   ├── _opclass.py          # dist_metric vs indexed field family (vector/halfvec/sparsevec/bit)
 │   └── _dialect.py          # shared PostgreSQL-dialect guard for index DDL
 ├── expressions/
 │   ├── recursive_cte.py     # RecursiveCTE builder
 │   ├── graph_filters.py     # L2/Cosine/InnerProduct/Hamming/Jaccard distance operators
 │   ├── graph_traversal.py   # GraphTraversal (ancestors / descendants / neighbors)
 │   ├── graph.py             # Graph — model-class facade over traversal, pathfinding, vector search
-│   ├── graph_vector_search.py  # GraphVectorSearch (graph + vector compositor)
+│   ├── graph_vector_search.py  # GraphVectorSearch (graph + vector compositor) + edge_vector_scores
+│   ├── diffusion.py         # diffuse_scores — bounded fixed-iteration score diffusion (recursive CTE)
 │   ├── pathfinding.py       # shortest_path, all_paths, find_cycles
 │   ├── hybrid_search.py     # HybridSearch (vector + FTS weighted scoring + general filters)
 │   ├── hybrid_retriever.py  # HybridRetriever (hybrid + graph retrieval, fusion, hydration)
 │   ├── decay.py             # decay_score / recency_score exponential half-life helpers
+│   ├── multivector.py       # max_sim — pure late-interaction (multi-vector) scorer, stdlib only
 │   ├── _node_key.py         # node join-key resolution (node_key_column)
 │   ├── fusion.py            # rank/score fusion + MMR diversity re-ranking
 │   ├── distinct_on.py       # PostgreSQL DISTINCT ON as hydrated models

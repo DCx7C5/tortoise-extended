@@ -19,7 +19,7 @@ They are optional. Nothing changes for models that do not use them.
 ## Requirements
 
 - The `redis` extra —
-  `uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.6.0"`.
+  `uv add "tortoise-extended[redis] @ git+https://github.com/DCx7C5/tortoise-extended@v0.7.0"`.
   (`uv add 'tortoise-extended[redis]'` resolves nothing: there is no PyPI release yet.)
 - `RedisCache.init(...)` before the first cache call. Field construction never touches
   Redis; the backend is resolved lazily on each operation.
@@ -150,6 +150,18 @@ own `save()` does.
 for every key, then one pipelined write for the misses. An empty list is a no-op and makes
 no Redis call, and instances without a primary key are skipped. There is no automatic
 prefetch on model load — call it explicitly where it pays.
+
+## Content-change invalidation (designed, gated)
+
+When a document or chunk's text changes, any embedding stored for it is stale. The package
+ships no automatic invalidation: embedders are application code (see
+[Design Decisions → What We Won't Do](../architecture/design-decisions.md#what-we-wont-do)).
+The decided shape (2026-12-24, `plan.md` §AF row 4927) is a `content_hash` column plus
+explicit helpers for recomputing the digest, listing stale chunks and invalidating the
+cached value through `cached_invalidate` / `CachedFieldsMixin`; it is **not implemented
+yet** and needs a go-ahead before code lands. Today do it by hand:
+`await chunk.save(update_fields=["content", "content_hash"])` and invalidate the affected
+key with `cached_invalidate(...)` when the field is cache-backed.
 
 ## Testing
 

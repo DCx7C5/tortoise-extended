@@ -218,6 +218,11 @@ await connections.get("default").execute_query("""
 
 # Tune search-time parameters (per session)
 await connections.get("default").execute_query("SET hnsw.ef_search = 100")
+
+# Opt-in: cap the statement for one transaction instead of globally
+from tortoise_extended.guards import apply_statement_timeout
+async with in_transaction() as conn:
+    await apply_statement_timeout(conn, 500)  # SET LOCAL statement_timeout = '500ms'
 ```
 
 ---

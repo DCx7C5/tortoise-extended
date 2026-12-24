@@ -17,6 +17,9 @@ What do you need?
 │                                         └─ Typed/weighted edges ──► Edge
 ├─ Graph traversal (edge table) ──────────► GraphTraversal (ancestors/descendants/neighbors)
 ├─ Graph + vector in one query ───────────► GraphVectorSearch / Graph
+├─ Score a node's edges by vector ────────► edge_vector_scores (edge VectorField recipe)
+├─ Diffuse scores over a graph ───────────► diffuse_scores (bounded fixed-iteration PPR-style)
+├─ Late-interaction (multi-vector) score ─► max_sim (pure Python)
 ├─ Shortest path / pathfinding ───────────► shortest_path, all_paths, find_cycles
 ├─ Hybrid search (vector + FTS) ──────────► HybridSearch
 ├─ Hybrid + graph + fusion in one call ───► HybridRetriever
@@ -33,6 +36,10 @@ What do you need?
 ├─ Cache individual scalar columns ───────► CachedField / RedisPrimaryField + CachedFieldsMixin
 ├─ Timestamps on every row ───────────────► TimestampMixin / TimestampEndMixin (stackable)
 ├─ Soft delete (keep rows, hide them) ────► SoftDeleteModel + SoftDeleteQuerySet
+├─ Tenant-scoped reads (explicit) ────────► TenantMixin + for_tenant() (RLS/index recipe: docs/guides/tenant-security.md)
+├─ Document + chunks (RAG layer) ─────────► DocumentMixin / ChunkMixin + BaseDocument / BaseChunk (+ reparent_chunks, soft_delete_document)
+├─ Query cost / timeout guards ───────────► QueryBudget, validate_budget, apply_statement_timeout (guards.py)
+├─ Retrieval observability / recall@k ────► RetrievalEvent, set_retrieval_hook, recall_at_k (observability.py)
 ├─ Optimistic locking ────────────────────► VersionMixin
 ├─ 64-bit JOIN-fast primary key ──────────► Model
 ├─ Cross-table / external refs ───────────► UnifiedIdModel (BigInt pk + UUID7 uid)
@@ -187,6 +194,11 @@ Pick the base per model — each is opt-in and independent:
 | `TrigramIndex` | `from tortoise_extended import TrigramIndex` | `pg_trgm` `%`/`<%`/`%>`/`<<%` similarity or distance queries on text columns (`method="gin"` for filters, `"gist"` for KNN/cheaper builds) | exact-match/equality lookups (B-tree) or non-text columns; requires `pg_trgm` |
 
 Partial and expression indexes are upstream Tortoise (`Index`), not re-exported here.
+`HNSWIndex` / `IVFFlatIndex` validate `dist_metric` against each indexed model field's family
+(`vector_*`/`halfvec_*` ↔ `VectorField` with matching `vector_type`, `sparsevec_*` ↔
+`SparseVectorField`, `bit_*` ↔ `BitVectorField`) at `get_sql()` time — a mismatch raises
+`IndexDefinitionError` naming the field, class, metric and allowed metrics; raw expression
+indexes are skipped.
 
 ### Vector, bit, ltree and trigram filters, comparators and builders
 
@@ -246,6 +258,9 @@ Partial and expression indexes are upstream Tortoise (`Index`), not re-exported 
 | `all_paths` | `from tortoise_extended import all_paths` | enumerate every simple path (bounded by `max_hops`) | dense graphs where the path count explodes; only the shortest path is needed |
 | `find_cycles` | `from tortoise_extended import find_cycles` | integrity checks / cycle detection on an edge table | queries on a guaranteed tree (`HierarchyModel` enforces a path, cycles are impossible) |
 | `NodeTree` | `from tortoise_extended.models import NodeTree` | materialized forest element returned by `NodeMixin.to_tree` | flat `QuerySet` results (use the models directly) |
+| `edge_vector_scores` | `from tortoise_extended.expressions.graph_vector_search import edge_vector_scores` | score the edges incident to a node by pgvector cosine distance in one parameterized query (edge model declares a `VectorField`; soft-delete- and namespace-aware) | no edge embedding (edges are not soft-delete-capable by default); graph-wide ranking (`diffuse_scores`) |
+| `diffuse_scores` | `from tortoise_extended.expressions.diffusion import diffuse_scores` | bounded fixed-iteration personalized-PageRank-style score diffusion over a node/edge model in one recursive CTE (weighted out-degree when `weight` declared) | convergence-based PPR; entity resolution / community detection (parked); soft-delete or namespace columns absent by mistake (helpers only add predicates when the column exists) |
+| `max_sim` | `from tortoise_extended.expressions.multivector import max_sim` | pure-Python late-interaction (multi-vector) scoring for the companion-table recipe | server-side ANN over many vectors as a single column type (does not exist); `numpy`-scale throughput expectations |
 
 ### Models, mixins and querysets
 
@@ -281,6 +296,12 @@ types are:
 | `CacheableModel` | `from tortoise_extended.models import CacheableModel` | model-level Redis caching after `RedisCache.init()` | no Redis extra configured; rows that must never be stale |
 | `CachedFieldsMixin` | `from tortoise_extended.models import CachedFieldsMixin` | refresh `CachedField`/`RedisPrimaryField` keys on `save()`/`delete()` — outermost base | models without cached fields |
 | `UserModel` | `from tortoise_extended.models import UserModel` | Django-style email/password auth (argon2id hashing in a thread) | OAuth/external identity or username-only login |
+| `TenantMixin` | `from tortoise_extended.models import TenantMixin` | field-only mixin adding the explicit `for_tenant(tenant)` queryset helper over your own `tenant_key` column | implicit/global tenant filtering, RLS/GUC policies or partition DDL (apps own those; see the tenant-security guide) |
+| `DocumentMixin` | `from tortoise_extended.models import DocumentMixin` | field-only document columns (`title`, nullable `content` / `content_hash`, `metadata_json`) | a full document store or blob/vector storage (no embedding, no FK, no hooks) |
+| `ChunkMixin` | `from tortoise_extended.models import ChunkMixin` | field-only chunk columns (indexed `document_id`, `ordinal`, `content`, nullable `content_hash`, `metadata_json`) | cascade/FK semantics (add your own FK) or automatic embedding generation |
+| `BaseDocument` / `BaseChunk` | `from tortoise_extended.models import BaseDocument, BaseChunk` | abstract bases: root `Model` BigInt pk + mixin + `TimestampMixin` | inheriting `Meta.indexes` from the base (Tortoise does not — redeclare per model) |
+| `reparent_chunks` | `from tortoise_extended.models.document import reparent_chunks` | move chunks to another document in one parameterized `UPDATE` (empty list no-op; max 10 000 ids per call) | per-row saves or save hooks; models that are not `ChunkMixin` subclasses |
+| `soft_delete_document` | `from tortoise_extended.models.document import soft_delete_document` | stamp the projected `deleted_at` column on a document and its chunks in one transaction (never `DELETE`) | models without a `deleted_at` column, or physical deletes |
 
 ### Time-series, TimescaleDB and migrations
 
@@ -345,6 +366,20 @@ types are:
 | `scores_from_hybrid_rows` | `from tortoise_extended import scores_from_hybrid_rows` | build score maps from `HybridSearch` rows (known scoring formula) | raw `GraphVectorHit` (distance has no metric tag — that is why `scores_from_hits` is deliberately absent) |
 | `TSVectorField` | `from tortoise.contrib.postgres.fields import TSVectorField` | generated `tsvector` column (**upstream**; `config=` is mandatory) | — |
 | `SearchQuery` / `SearchRank` / `SearchHeadline` / `Lexeme` | `from tortoise.contrib.postgres.search import ...` | `tsquery` matching, `ts_rank`/`ts_rank_cd`, headlines (**upstream**) | building `ts_rank_cd` next to a vector distance — `HybridSearch` does that |
+
+### Guards and observability
+
+Opt-in helpers; nothing in core calls or emits them and unused budgets/hooks cost nothing.
+
+| Name | Import | Use when | Not when |
+|------|--------|----------|----------|
+| `QueryBudget` | `from tortoise_extended.guards import QueryBudget` | frozen slotted value object (`max_hops`, `max_depth`, `max_results`, `statement_timeout_ms`, each `int \| None = None`) carried through your retrieval code | you expect it to enforce anything by itself (no query builder reads it) |
+| `validate_budget` | `from tortoise_extended.guards import validate_budget` | reject non-positive / non-int budget values with `FieldDefinitionError` (constructing `QueryBudget` alone does not validate) | budgets validated elsewhere in your app |
+| `apply_statement_timeout` | `from tortoise_extended.guards import apply_statement_timeout` | parameterized, transaction-scoped `set_config('statement_timeout', $1, true)` on a connection (resets at COMMIT/ROLLBACK; accepts a budget or an ms int) | session-wide timeouts (this is `is_local=true`); non-PostgreSQL backends |
+| `RetrievalEvent` | `from tortoise_extended.observability import RetrievalEvent` | frozen slotted event record (`op`, `namespace`, `result_count`, optional `duration_ms` / `recall_at_k`) for your own hook | expecting the library to emit events for you (nothing in core emits) |
+| `set_retrieval_hook` / `get_retrieval_hook` | `from tortoise_extended.observability import set_retrieval_hook, get_retrieval_hook` | install/read a `ContextVar`-backed callback (`None` clears) to receive events from your own wrapper code | assuming hook exceptions propagate (`emit_retrieval_event` catches and logs a warning) |
+| `emit_retrieval_event` | `from tortoise_extended.observability import emit_retrieval_event` | emit an event from your own retrieval wrapper (no-op when no hook is set) | replacing your logging/metrics stack |
+| `recall_at_k` | `from tortoise_extended.observability import recall_at_k` | pure recall@k measurement of retrieved against expected ids (`expected`, `retrieved`, `k=10`) | ranking metrics other than recall@k |
 
 ### Optional adapter protocols
 

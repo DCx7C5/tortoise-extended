@@ -4,15 +4,16 @@ API documentation for the public modules.
 
 ## Modules
 
-- **[VectorField](vector-field.md)** — pgvector column type for vector similarity search
+- **[VectorField](vector-field.md)** — pgvector column type for vector similarity search, plus the pure [`max_sim`](vector-field.md#multi-vector-late-interaction-max-sim-recipe) late-interaction scorer (`expressions/multivector.py`, stdlib only)
 - **[LTreeField](ltree-field.md)** — PostgreSQL ltree type for hierarchical paths, filter operators (`@>`, `<@`, `~`, `@` and non-indexed `^@>`, `^<@`, `^~`) and `nlevel`/`subltree`/`subpath`/`lca`/`ltree2text`/`text2ltree` annotate builders
 - **[Fields](fields.md)** — CharField, CharEnumField, IPv4Field, InetField, MacAddrField, MacAddr8Field, CitextField, PathField, URLField, UUID4Field, UUID7Field, PGPEncryptedField, CachedField, RedisPrimaryField, SparseVectorField, BitVectorField
 - **[pg_trgm](trigram.md)** — trigram similarity filters (`%`, `<%`, `%>`, `<<%`, distance operators), `similarity`/`word_similarity`/`strict_word_similarity`/`show_trgm` annotate builders and `TrigramIndex`
 - **[Indexes](indexes.md)** — HNSW, IVFFlat, GiST and Trigram index types
 - **[Graph Filters](graph-filters.md)** — pgvector distance operators (L1, L2, cosine, inner product; bit-only Hamming, Jaccard)
 - **[Recursive CTE](recursive-cte.md)** — Recursive Common Table Expressions
-- **[Graph Traversal](graph-traversal.md)** — CTE-based ancestors, descendants, neighbors
-- **[Graph Vector Search](graph-vector-search.md)** — single-query vector + graph compositor with typed results
+- **[Graph Traversal](graph-traversal.md)** — CTE-based ancestors, descendants, neighbors, and the bounded score diffusion helper [`diffuse_scores`](graph-traversal.md#diffusion-diffuse_scores)
+- **[Graph Vector Search](graph-vector-search.md)** — single-query vector + graph compositor with typed results, plus the edge-vector helper [`edge_vector_scores`](graph-vector-search.md#edge-vectors)
+- **[Cost guards & observability](../guides/performance.md)** — opt-in `QueryBudget` / `validate_budget` / `apply_statement_timeout` (`tortoise_extended.guards`) and retrieval hooks (`RetrievalEvent`, `set_retrieval_hook`, `recall_at_k` in `tortoise_extended.observability`); nothing in core calls them and nothing changes when unused
 - **[Pathfinding](pathfinding.md)** — Shortest path, all paths, cycle detection
 - **[Hybrid Search](hybrid-search.md)** — Vector + FTS weighted scoring
 - **[Hybrid Retriever](hybrid-retriever.md)** — one-call retrieval over hybrid search + graph branches, fused and hydrated into typed `RetrieverHit` structs
@@ -25,7 +26,7 @@ API documentation for the public modules.
 - **[QuerySet helpers](queryset.md)** — `QuerySet.random()` (random ordering) and `distinct_on()` (`DISTINCT ON`, hydrated instances)
 - **[pgcrypto](pgcrypto.md)** — pgcrypto query helpers (Digest, DigestHex, HMACDigest)
 - **[Graph (Node/Edge/Hierarchy)](graph.md)** — `Node`, `Edge`, `HierarchyModel` base classes
-- **[Model Bases](models.md)** — root `Model`, `UnifiedIdModel`, `UserModel`, `SoftDeleteModel` + `SoftDeleteQuerySet`, plain mixins (`NodeMixin`, `SampleMixin`, `CachedFieldsMixin`, `VersionMixin`, `PolymorphicRefMixin`), field-only `TimestampMixin`, `TimestampEndMixin`
+- **[Model Bases](models.md)** — root `Model`, `UnifiedIdModel`, `UserModel`, `SoftDeleteModel` + `SoftDeleteQuerySet`, plain mixins (`NodeMixin`, `SampleMixin`, `CachedFieldsMixin`, `VersionMixin`, `PolymorphicRefMixin`, `TenantMixin` with explicit `for_tenant()`), `DocumentMixin` / `ChunkMixin` + abstract `BaseDocument` / `BaseChunk` (with explicit `reparent_chunks` / `soft_delete_document` consistency helpers from `tortoise_extended.models.document`), field-only `TimestampMixin`, `TimestampEndMixin`
 - **[Memory Primitives](memory.md)** — field-only `TemporalMemoryMixin` (`valid_from` / `valid_to` / `recorded_at`) and `supersede` helper (timestamp retirement, never hard DELETE); field-only `ProvenanceMixin` (`source` / `confidence` / `extraction_metadata`) with `ExtractionMetadata` contract
 - **[TimescaleDB](timescale.md)** — HypertableManager (hypertables, chunks, settings), CompressionManager, RetentionPolicy, JobsManager, ContinuousAggregateManager
 - **[Time-Series Models](time-series.md)** — SampleModel + TimeSeriesModel (time-series subclass): hypertables, COPY ingestion, typed rollups
@@ -57,6 +58,11 @@ from tortoise_extended import nlevel, subltree, subpath, lca, ltree2text, text2l
 from tortoise_extended import GraphTraversal, GraphVectorSearch, HybridSearch, Graph
 from tortoise_extended import HybridRetriever, RetrieverHit
 from tortoise_extended import shortest_path, all_paths, find_cycles
+from tortoise_extended.expressions.graph_vector_search import edge_vector_scores
+from tortoise_extended.expressions.diffusion import diffuse_scores
+from tortoise_extended.expressions.multivector import max_sim
+from tortoise_extended.guards import QueryBudget, apply_statement_timeout, validate_budget
+from tortoise_extended.observability import RetrievalEvent, get_retrieval_hook, recall_at_k, set_retrieval_hook
 from tortoise_extended import (
     decay_score,
     recency_score,
@@ -88,8 +94,12 @@ from tortoise_extended.models import (
 
 ```python
 from tortoise_extended.models import (
+    BaseChunk,
+    BaseDocument,
     CacheableModel,
     CachedFieldsMixin,
+    ChunkMixin,
+    DocumentMixin,
     Edge,
     ExtractionMetadata,
     HierarchyModel,
@@ -106,6 +116,7 @@ from tortoise_extended.models import (
     SoftDeleteNodeQuerySet,
     SoftDeleteQuerySet,
     TemporalMemoryMixin,
+    TenantMixin,
     TimeSeriesModel,
     TimestampEndMixin,
     TimestampMixin,
@@ -117,6 +128,7 @@ from tortoise_extended.models import (
     resolve_ref_model,
     supersede,
 )
+from tortoise_extended.models.document import reparent_chunks, soft_delete_document
 ```
 
 ### TimescaleDB

@@ -280,6 +280,47 @@ except VectorFieldError as exc:
 `VectorFieldError` derives from `FieldDefinitionError`, itself a subclass of
 `TortoiseExtendedError`, so either base catch works.
 
+## Multi-vector (late-interaction max-sim) recipe
+
+`VectorField` stores a **single** vector per column — there is no multi-vector column type.
+The ColBERT-style late-interaction pattern is a companion table with one row per token
+vector plus a pure-Python scorer:
+
+```sql
+-- app-owned DDL (Tortoise does not model a multi-vector column)
+CREATE TABLE chunk_token_embedding (
+    chunk_id bigint NOT NULL,
+    token_index smallint NOT NULL,
+    embedding vector(128) NOT NULL,
+    PRIMARY KEY (chunk_id, token_index)
+);
+
+CREATE INDEX chunk_token_embedding_hnsw
+    ON chunk_token_embedding
+    USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);
+```
+
+```python
+from tortoise_extended.expressions.multivector import max_sim
+
+# candidate chunks fetched per query token with the shipped pgvector distance
+# filters / VectorField SQL, then re-ranked application-side against the
+# candidate's token rows:
+score = max_sim(query_vectors, doc_vectors)
+# sum over query tokens of max(cosine(q, d) for d in doc_vectors);
+# 0.0 when either collection is empty; zero-norm pair -> 0.0;
+# dimension mismatch between q and d -> ValueError
+```
+
+- `max_sim` is pure Python (stdlib `math` only — no `numpy`), deterministic, and does no
+  database access: fetch each candidate chunk's `(token_index, embedding)` rows, order them
+  by `token_index`, and call `max_sim` per candidate.
+- The primary key `(chunk_id, token_index)` makes the per-chunk lookup an index scan; the
+  HNSW index serves candidate generation per query token.
+- `document_id`/`chunk_id` links stay application columns (no FK; see the
+  [Document/chunk layer](models.md#documentchunk-layer--documentmixin-chunkmixin-basedocument-basechunk)).
+
 ## Notes
 
 - Vectors are stored as `NULL` if not provided.

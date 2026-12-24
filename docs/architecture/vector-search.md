@@ -276,10 +276,43 @@ await connections.get("default").execute_query("""
 ### Query Optimization
 
 1. **Use `LIMIT` early** — Always limit results to reduce memory
-2. **Filter before vector search** — Reduce candidate set with WHERE clauses
+2. **Filter carefully** — A `WHERE` clause is applied **after** the approximate index scan, so
+   it narrows the returned rows but not the scan; see
+   [Filtered searches and iterative scans](#filtered-searches-and-iterative-scans)
 3. **Tune `hnsw.ef_search` / `ivfflat.probes`** — the recall/speed trade-off is a per-query
-   setting, not a constructor argument
+   setting, not a constructor argument (`ef_search` default 40, `probes` default 1)
 4. **Batch inserts** — Use `bulk_create` for large datasets
+
+### Filtered searches and iterative scans
+
+With approximate indexes, filtering is applied after the index scan: HNSW with the default
+`hnsw.ef_search` of 40 and a filter matching 10% of rows returns only ~4 rows on average.
+pgvector 0.8.0+ adds **iterative index scans** (the repo pins pgvector 0.8.6):
+
+```sql
+SET LOCAL hnsw.iterative_scan = relaxed_order;    -- off (default) | relaxed_order | strict_order
+-- or: SET LOCAL ivfflat.iterative_scan = relaxed_order;  (IVFFlat has no strict_order)
+
+SET LOCAL hnsw.max_scan_tuples = 20000;           -- default 20000; initial scan unaffected
+SET LOCAL hnsw.scan_mem_multiplier = 2;           -- multiple of work_mem (default 1)
+-- or: SET LOCAL ivfflat.max_probes = 100;         (capped by lists; probes wins if larger)
+```
+
+- `SET LOCAL` (or `set_config(..., true)`) scopes the GUC to the transaction; nothing in
+  tortoise-extended sets these settings — the `HybridSearch` / `GraphVectorSearch` queries
+  you issue inherit whatever the session/transaction has.
+- `relaxed_order` may return rows slightly out of distance order with better recall; sort in a
+  materialized CTE (`SELECT * FROM (… ORDER BY distance LIMIT n) s ORDER BY distance + 0`) for
+  strict order, and place distance filters outside that CTE.
+- Over-fetch (e.g. `LIMIT 100`) and re-rank app-side; widen `ef_search`/`probes` first; a
+  selective filter can also be served exactly by a btree index on the filter column (or a
+  sequential scan + sort — the planner may prefer it).
+- Soft-deleted rows stay in the ANN index and are filtered after the scan — partial HNSW
+  indexes on `deleted_at IS NULL` plus iterative scans are the documented recipe (decision
+  OD-7, `plan.md` §AF).
+- Full GUC table, caps and caveats: [Indexes → Filtered vector search (iterative scans)](../api/indexes.md#filtered-vector-search-iterative-scans).
+  Tenant-scoped index and partitioning guidance:
+  [Tenant Security & RLS](../guides/tenant-security.md#tenant-scoped-indexes-and-partitioning).
 
 ### Memory Management
 

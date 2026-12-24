@@ -3,11 +3,19 @@
 **Audience:** Maintainers and contributors of [tortoise-extended](https://github.com/dcx7c5/tortoise-extended)  
 **Goal:** Keep the library the strongest PostgreSQL-native data & retrieval substrate for modern LLM harnesses, GraphRAG, agent memory, and hybrid search workloads.
 
-**Status (2026-12-23):** reconciled with the current tree and `plan.md` §AA. Names and APIs follow
+**Status (2026-12-23; decisions 2026-12-24):** reconciled with the current tree and `plan.md` §AA.
+Names and APIs follow
 the post-§Y model taxonomy and the §Z cross-relations design; shipped items are marked **present**
 (or **shipped**), partially covered surfaces **partial**, and genuinely new work **planned**.
-Rulings recorded in `plan.md` (§H/§I/§V/§Y/§Z/§AA) and `docs/architecture/design-decisions.md` win
-over this guide when they differ.
+Rulings recorded in `plan.md` (§H/§I/§V/§Y/§Z/§AA/§AF) and `docs/architecture/design-decisions.md` win
+over this guide when they differ. The 2026-12-24 decision round (`plan.md` §AF, rows 4920–4938)
+keeps the traversal defaults unchanged, ships the docs recipes (tenant indexes/partitioning,
+filtered-ANN iterative scans, `unaccent`/`fuzzystrmatch`, `auto_explain`, extension watch list)
+and the opt-in build helpers: tenant `TenantMixin`, the document/chunk layer with its
+consistency helpers, cost guards, observability hooks, multi-vector `max_sim`, edge-vector
+scoring, bounded diffusion and the opclass cross-check (rows 4923, 4925–4926, 4930–4936,
+4959–4968). Content-hash invalidation helpers (row 4927 / 4962) remain designed and gated on
+an explicit go-ahead (rule 8).
 
 ---
 
@@ -24,8 +32,9 @@ tortoise-extended should remain:
 - **Production-aware** — soft-delete, namespaces, multi-tenancy, observability, and performance
   cliffs are first-class concerns. Soft-delete filtering and namespace scoping are enforced across
   the graph and hybrid query builders (models without the column keep byte-identical SQL), the
-  tenant-security / RLS recipe is documented in `docs/guides/tenant-security.md`, and observability
-  is deferred (`plan.md` §I.4 item 7) — see §3 and §8.
+  tenant-security / RLS recipe is documented in `docs/guides/tenant-security.md`, and
+  observability hooks ship as opt-in helpers (`tortoise_extended.observability`; `plan.md` §AF
+  OD-15 — the §I.4 item 7 deferral was superseded) — see §3 and §8.
 - **Low-magic** — prefer clear, documented building blocks over “it just works” abstractions that
   hide cost.
 
@@ -47,10 +56,25 @@ is to be the best possible **storage + retrieval substrate**.
 | **pg_stat_statements** | Medium | Query performance observability | **Not installed — docs-only** — absent from `lifecycle.EXTENSIONS` (`vector`, `ltree`, `timescaledb`, `pgcrypto`, `pg_trgm`, `citext`, `uuid-ossp`) and `docker/postgres-ext/scripts/00-extensions.sql`; requires `shared_preload_libraries`. Document opt-in diagnostics patterns only. Note: bound parameter values are not shown; statements are normalized to `$n` placeholders and tracked. |
 | **pg_search / BM25** (ParadeDB or equivalent) | Medium–High | Higher-quality keyword ranking for hybrid search | **Optional only — not integrated** — must never join `lifecycle.EXTENSIONS` (ensured unconditionally) and needs a different PostgreSQL image than the digest-pinned PG18 stack; any integration is an optional extra/protocol, never a hard dependency. |
 | **Apache AGE / pgGraph** (specialized graph engines) | Low (optional) | Escape hatch when deep multi-hop becomes a real bottleneck | **Not integrated — recorded ruling** — `docs/architecture/design-decisions.md` (“Why No Apache AGE?”) and the migration guide (“From Apache AGE”); plain tables + recursive CTEs are the deliberate design. Design adapter interfaces only; do not hard-depend. |
+| **unaccent** | Low (optional) | Diacritic-insensitive full-text search | **Optional only — not installed** — `CREATE EXTENSION unaccent` yourself; config + immutable-wrapper recipe in `docs/api/full-text-search.md` and `docs/guides/performance.md` (row 4937); never in `lifecycle.EXTENSIONS` or Docker init. |
+| **fuzzystrmatch** | Low (optional) | Phonetic / edit-distance string matching | **Optional only — not installed** — `CREATE EXTENSION fuzzystrmatch` yourself; `levenshtein` / `daitch_mokotoff` recipe beside `pg_trgm` in the same pages; never in `lifecycle.EXTENSIONS` or Docker init. |
+| **auto_explain** | Low (optional) | Automatic slow-statement plan logging | **Optional only — not installed** — needs `shared_preload_libraries` (or per-session `LOAD`); recipe in `docs/guides/performance.md` beside `pg_stat_statements`, incl. the parameter-logging sensitivity caveat (row 4938); never in `lifecycle.EXTENSIONS` or Docker init. |
+| **pgvectorscale** (StreamingDiskANN) | Medium–High (optional) | Disk-resident ANN index once pgvector HNSW no longer fits memory | **Optional only — not integrated** — needs a different extension build/image; adopt via raw SQL DDL (`RunSQL` / `execute_query`), no `Meta.indexes` class; never in `lifecycle.EXTENSIONS` or Docker init. |
+| **VectorChord / pgvecto.rs** (successor vector index engines) | Low (optional) | Alternative vector index engines (quantized / IVF families) | **Optional only — not integrated** — same raw-SQL DDL escape hatch; pgvector remains the only engine whose DDL this package emits. |
+| **pg_vectorsearch** (PRISM) | Low (optional) | Experimental filtered vector search | **Optional only — not integrated** — early-stage, not exercised by this repo; raw-SQL escape hatch only. |
+| **pg_knowledge_graph** | Low (inspiration only) | Early knowledge-graph extension experiment | **Not integrated — inspiration only** — no dependency, no planned integration; tracked for awareness. |
 
 **Rule:** No exotic extension may become a hard dependency. Optional integrations stay outside
 `lifecycle.EXTENSIONS` and Docker init, degrade gracefully when absent, and are documented as
 opt-in. The support boundary is PostgreSQL-only.
+
+- **Custom index DDL is the escape hatch:** third-party index extensions (pgvectorscale,
+  VectorChord, pgvecto.rs, pg_vectorsearch) are adopted with raw SQL through a migration
+  `RunSQL` or `connections.get(...).execute_query(...)` — no index class is provided. When
+  adopting one, pin its PostgreSQL support matrix; this repository's pinned image is
+  PostgreSQL 18 with pgvector 0.8.6, and none of these extensions is installed or tested by the
+  gate. The same applies to the `unaccent` / `fuzzystrmatch` / `auto_explain` recipes (rows
+  4937 / 4938), which are `CREATE EXTENSION` / server-config recipes only.
 
 ---
 
@@ -139,9 +163,19 @@ Requirements (all satisfied by the shipped implementation):
 
 **Remaining work**
 
-- Conservative defaults (2–3): lowering existing defaults is a behaviour-breaking change — record
-  an explicit acceptance decision before changing them. Existing defaults are unchanged today.
-- Support early-termination conditions (API shape not yet designed; design before implementing).
+- Conservative defaults (2–3): **decided 2026-12-24 (`plan.md` §AF OD-1 / row 4920)** — the
+  existing defaults above stay unchanged (lowering them would be a behaviour break); cap
+  `max_depth` / `max_hops` at the call site and keep the depth-warning threshold (`5`).
+- Early-termination conditions: **decided 2026-12-24 (OD-10 / row 4921)** — no dedicated API;
+  the documented pattern is an app-side predicate over a bounded fetch or a raw `RecursiveCTE`
+  whose recursive term carries the prune predicate (`docs/guides/performance.md`).
+- Edge-vector scoring: **shipped 2026-12-24 (OD-17 / row 4933; build row 4966)** — recipe
+  (`VectorField` on an `Edge` subclass) plus `edge_vector_scores()` in
+  `expressions/graph_vector_search.py` (`docs/api/graph-vector-search.md#edge-vectors`).
+- PPR-style diffusion / embedding propagation: **shipped 2026-12-24 (OD-18 / row 4934; build
+  row 4967)** — bounded fixed-iteration `diffuse_scores()` in `expressions/diffusion.py`
+  (`docs/api/graph-traversal.md#diffusion-diffuse_scores`); community detection stays parked
+  (`plan.md` §I.4 item 10).
 
 **Remember the documented cliff:** latency and RPS degrade primarily with **hop depth**, not
 fan-out. Keep this guidance prominent (hop depth is the documented concern; fan-out is
@@ -163,13 +197,14 @@ imported from `tortoise_extended.models` only).
 |----------------|---------|--------|
 | `TemporalMemoryMixin` | Bi-temporal fields (`valid_from`, `valid_to`, `recorded_at`, timezone-aware) — field-only mixin in `models/temporal.py`; supersession helper `supersede` in the same module | **shipped** (`docs/api/memory.md`) |
 | Fact supersession helpers | Retire a previous version by timestamp/status, never hard DELETE; coordinates with soft delete | **shipped** — `supersede(instance, *, at=None, using_db=None)` via `update_fields` |
-| Soft-delete + tombstone consistency | Across nodes, edges, and vector indexes — **partial**: `GraphTraversal`, `pathfinding`, `GraphVectorSearch` and `HybridSearch` are soft-delete-aware (`expressions/_soft_delete.py`, `expressions/_edge_filter.py`; `HybridSearch` excludes soft-deleted rows in both branches); `Edge` is not soft-delete-capable by default; HNSW still indexes soft-deleted rows (post-filtering affects recall) | **partial** — HNSW/tombstone recall semantics deferred (OD-7) |
+| Soft-delete + tombstone consistency | Across nodes, edges, and vector indexes — **partial**: `GraphTraversal`, `pathfinding`, `GraphVectorSearch` and `HybridSearch` are soft-delete-aware (`expressions/_soft_delete.py`, `expressions/_edge_filter.py`; `HybridSearch` excludes soft-deleted rows in both branches); `Edge` is not soft-delete-capable by default; HNSW still indexes soft-deleted rows (post-filtering affects recall) | **decided 2026-12-24 (OD-7 / row 4922)** — post-filtering kept and documented in `docs/api/indexes.md` (soft-deleted recall + partial HNSW index + iterative scans); no tombstone code planned |
 | `ProvenanceMixin` | Source, confidence, extraction metadata (typed `ExtractionMetadata` dict / `JSONField`, no `Any`) — field-only mixin in `models/provenance.py` | **shipped** (`docs/api/memory.md`) |
 | Decay / recency scoring | Pure deterministic helpers (`expressions/decay.py`: `decay_score`, `recency_score`) with documented half-life/recency semantics; no LLM/embedding dependency | **shipped** (`docs/api/decay.md`) |
 
 §Z D5 orphan cleanup is shipped separately: `Edge.for_node` / `Edge.delete_for_node`
 (`models/graph_edge.py`) and `NodeMixin.delete_edges()` (`models/node.py`). It is not
-tombstone/vector-index semantics — those remain the deferred OD-7 remainder above.
+tombstone/vector-index semantics; the OD-7 recall limit is documented (see the table row
+above), not implemented as tombstone protocol.
 
 ### 3.4 Multi-Tenancy & Security (namespace scoping and RLS recipe shipped)
 
@@ -187,23 +222,39 @@ tombstone/vector-index semantics — those remain the deferred OD-7 remainder ab
   `SET LOCAL app.current_tenant` / per-transaction scoping, policies with `USING` / `WITH CHECK`
   on pooled tables, pooled-connection caveats, and interaction with tortoise-extended helpers.
   No code in this package enforces RLS or sets the tenant GUC
-  (`docs/architecture/design-decisions.md`); tenant-scoped QuerySet/traversal helpers remain a
-  separate decision.
+  (`docs/architecture/design-decisions.md`).
+- **Tenant-scoped helper — shipped 2026-12-24 (OD-8 / row 4923):** `TenantMixin` +
+  `for_tenant()` in `src/tortoise_extended/models/tenant.py` (exported from
+  `tortoise_extended.models`; explicit `tenant_key` column, explicit helper call — never
+  implicit filtering, no policy or partition generation). See
+  `docs/api/models.md#tenantmixin--explicit-tenant-scoped-reads`.
+- **Tenant-scoped index / partitioning recipe shipped (row 4928):** composite indexes with the
+  tenant key first, partial-index raw DDL, shared-pooled table vs `PARTITION BY LIST` /
+  `HASH (tenant_id)` guidance, ANN sharing caveat and planner notes —
+  `docs/guides/tenant-security.md#tenant-scoped-indexes-and-partitioning`.
 - **Field encryption** — use `PGPEncryptedField` (stores application-produced ciphertext; the
   library does not encrypt/decrypt and the column is not indexable) plus `Digest` / `DigestHex` /
   `HMACDigest`. Symmetric wrappers were removed in `plan.md` §V and must not be re-proposed.
 
-### 3.5 Observability & Cost Control (deferred)
+### 3.5 Observability & Cost Control (shipped — opt-in helpers)
 
-- Overlaps `plan.md` §I.4 item 7 (structured logging/metrics of retrieval queries, slow
-  graph-expansion warnings), which is **deferred** until the §H ergonomics build-out ships. Route
-  any hook work through that ruling; do not re-file it as new P0/P1 work.
-- No structured retrieval logging/metrics hooks exist today (logging lives only in cache modules
-  and the package probe messages).
+- **Shipped 2026-12-24 (`plan.md` §AF OD-14 / OD-15; build rows 4963 / 4964):**
+  - **Cost / latency guards** — `tortoise_extended.guards`: frozen slotted `QueryBudget`
+    (`max_hops`, `max_depth`, `max_results`, `statement_timeout_ms`), `validate_budget()` and
+    the transaction-scoped parameterized `apply_statement_timeout()`; nothing in core reads
+    a budget and defaults are unchanged (`docs/guides/performance.md`).
+  - **Observability hooks** — `tortoise_extended.observability`: frozen slotted
+    `RetrievalEvent`, `ContextVar`-backed `set_retrieval_hook` / `get_retrieval_hook`,
+    `emit_retrieval_event()` (no-op when unset; hook exceptions are caught and logged) and
+    the pure `recall_at_k` helper. This supersedes the §I.4 item 7 deferral (§AD).
+- No automatic instrumentation ships: nothing in core emits events (logging lives only in
+  cache modules and the package probe messages); applications emit from their own wrappers.
 - **Token-cost estimation is out of scope** — the package carries no tokenizer dependency; token
   budgeting belongs to the harness/application.
 - Trace persistence: no trace model exists; if ever added, decide user-owned schema/table
   conventions first (no schema must be assumed).
+- The `pg_stat_statements` / `auto_explain` docs recipes (§2) stay ops-side: never in
+  `lifecycle.EXTENSIONS` or Docker init.
 
 ### 3.6 Index & Schema Helpers (present — recipes shipped)
 
@@ -227,6 +278,23 @@ All three recipe items are shipped (no new index classes are planned):
 - Hop-depth cliff table in `docs/guides/performance.md` referencing the existing architecture
   tables and the benchmark harness.
 
+Added 2026-12-24 (`plan.md` §AF; still no new index classes):
+
+- **Filtered-ANN scale recipe** (row 4929) — `docs/api/indexes.md#filtered-vector-search-iterative-scans`:
+  pgvector 0.8 iterative scans (`hnsw.iterative_scan` `off`/`relaxed_order`/`strict_order`,
+  `ivfflat.iterative_scan` `off`/`relaxed_order`, `hnsw.max_scan_tuples`, `hnsw.scan_mem_multiplier`,
+  `ivfflat.max_probes`), `ef_search`/`probes`, over-fetch + re-rank, selective-filter exact-plan
+  crossover, and the soft-deleted-row recall note (OD-7 / row 4922).
+- **Tenant-scoped indexes & partitioning recipe** (row 4928) —
+  `docs/guides/tenant-security.md#tenant-scoped-indexes-and-partitioning`.
+- **Extension watch list** (§2, row 4936) — pgvectorscale, VectorChord / pgvecto.rs,
+  pg_vectorsearch, pg_knowledge_graph: optional/not integrated, raw-SQL DDL escape hatch only.
+- **Opclass cross-check** (row 4935, **shipped 2026-12-24**) — helper
+  `src/tortoise_extended/indexes/_opclass.py` validates `dist_metric` against the indexed
+  field's family (`VectorField` / halfvec `VectorField` via `vector_type`, `SparseVectorField`,
+  `BitVectorField`) in `HNSWIndex`/`IVFFlatIndex.get_sql` after expression resolution
+  (`IndexDefinitionError` naming field, field class, metric and allowed metrics).
+
 ### 3.7 Optional Advanced Adapters (shipped — `tortoise_extended.adapters`)
 
 The public `typing.Protocol` layer is shipped in `src/tortoise_extended/adapters.py` (root-exported
@@ -243,6 +311,11 @@ They remain optional: no runtime implementation imports, no hard dependencies, n
 `pg_search` / ParadeDB and Apache AGE stay optional/non-integrated; `pg_stat_statements` remains
 docs-only. Prefer composition over inheritance.
 
+**Decided 2026-12-24 (row 4924):** the boundary stays protocols-only — no in-core in-database
+embedding/LLM helper implementations are planned; a recipe for implementing and calling
+`BaseEmbeddingAdapter` / `BaseLLMAdapter` in application code lives in
+`docs/guides/adapters.md#in-database-embedding-and-llm-adapters-recipe`.
+
 ---
 
 ## 4. Architectural Guidelines
@@ -250,8 +323,8 @@ docs-only. Prefer composition over inheritance.
 1. Prefer composition (mixins + helpers + strategies) over deep inheritance hierarchies; follow
    the §Y model-mixin ordering rule.
 2. Keep SQL generation explicit and inspectable — especially recursive CTEs.
-3. Default to safe, shallow traversals (target — current defaults are in §3.2; lowering them needs
-   an explicit breaking-change decision).
+3. Default to safe, shallow traversals (existing defaults are in §3.2; decided 2026-12-24 they
+   stay unchanged — cap `max_depth` / `max_hops` at the call site).
 4. Make expensive features opt-in.
 5. Namespace + soft-delete consistency is non-negotiable — the graph and hybrid builders enforce
    it (§3.4); every new query helper must keep the same contract (parameterized namespace
@@ -277,9 +350,13 @@ to a TODO row in `plan.md` §AA.4 (deferred items have no row).
 | **P1** | Tenant namespace scoping across traversal, pathfinding, vector and hybrid helpers | **Shipped** | Medium | High |
 | **P1** | RLS + multi-tenant security docs recipe | **Shipped** — `docs/guides/tenant-security.md` | Low | High |
 | **P1** | Stronger full-text / BM25 integration (optional protocol only; never a hard dependency) | **Protocol shipped** — `BaseBM25RankerAdapter`; integration stays optional/non-integrated | Medium | High |
-| **P2** | Observability & metrics hooks — **deferred** per `plan.md` §I.4 item 7 (do not re-file) | **Deferred** | Low–Medium | Medium |
+| **P1** | Tenant-scoped helper (`TenantMixin` + `for_tenant()`) | **Shipped** — `tortoise_extended.models.TenantMixin` (row 4923) | Medium | High |
+| **P1** | Document/chunk layer (`DocumentMixin`, `ChunkMixin`, `BaseDocument`, `BaseChunk`), parent-consistency and content-hash invalidation helpers | **Partially shipped** — models in `tortoise_extended.models` (rows 4925/4960) + consistency helpers `reparent_chunks` / `soft_delete_document` in `models/document.py` (rows 4926/4961); content-hash invalidation helpers still gated (row 4962) | High | High |
+| **P2** | Cost/latency guards and opt-in observability hooks (`recall@k`, no-op callbacks) | **Shipped** — `tortoise_extended.guards` (row 4930) and `tortoise_extended.observability` (row 4931); supersede the §I.4 item 7 deferral | Medium | Medium |
 | **P2** | Adapter protocols for advanced engines | **Shipped** — `adapters.py` | Medium | Future-proofing |
-| **P3** | Optional in-DB AI helpers (opt-in, niche) | **Not built** — `BaseEmbeddingAdapter` / `BaseLLMAdapter` protocols exist | High | Niche |
+| **P2** | Multi-vector max-sim recipe/helper, edge-vector scoring, bounded diffusion helper | **Shipped** — `expressions/multivector.max_sim` + recipe (row 4932), `edge_vector_scores` (row 4966), `diffuse_scores` (row 4967); community detection stays parked | Medium–High | Medium |
+| **P3** | Optional in-DB AI helpers (opt-in, niche) | **Not built — decided 2026-12-24:** protocols only (`BaseEmbeddingAdapter` / `BaseLLMAdapter`), recipe in `docs/guides/adapters.md` (row 4924) | High | Niche |
+| **P3** | Opclass cross-check (`dist_metric` vs indexed field type) | **Shipped** — `tortoise_extended.indexes._opclass` hooked into `HNSWIndex` / `IVFFlatIndex.get_sql` (row 4935) | Low | Low |
 
 Already deferred/parked elsewhere (do not re-file): benchmarks (§I.4 item 6), entity resolution /
 community detection (item 10), contribution guide / public roadmap (item 11), HNSW knob picker
@@ -292,8 +369,9 @@ community detection (item 10), contribution guide / public roadmap (item 11), HN
 
 - Do **not** turn tortoise-extended into a full agent / orchestration framework.
 - Do **not** make deep graph algorithms or exotic extensions required.
-- Do **not** add `pg_search` / ParadeDB, Apache AGE, or `pg_stat_statements` to
-  `lifecycle.EXTENSIONS` or the Docker init scripts.
+- Do **not** add `pg_search` / ParadeDB, Apache AGE, `pg_stat_statements`, `unaccent`,
+  `fuzzystrmatch`, `auto_explain`, `pgvectorscale`, `VectorChord` / `pgvecto.rs` or
+  `pg_vectorsearch` to `lifecycle.EXTENSIONS` or the Docker init scripts.
 - Do **not** add closure-table / materialized-neighborhood helpers (out of scope, `plan.md` §H.4).
 - Do **not** re-add symmetric `pgcrypto` wrappers removed by `plan.md` §V.
 - Do **not** add a tokenizer dependency for token-cost estimation.
@@ -336,7 +414,11 @@ Already present and to be preserved / strengthened (names as of the §Y taxonomy
   `UnifiedIdModel`, `UnifiedNode`, `SampleModel` / `SampleMixin`, `TimeSeriesModel`,
   `CacheableModel` / `CachedFieldsMixin`, `VersionMixin`, `TimestampMixin` / `TimestampEndMixin`,
   `TemporalMemoryMixin` + `supersede`, `ProvenanceMixin` + `ExtractionMetadata`,
+  `TenantMixin` (+ explicit `for_tenant()`), `DocumentMixin` / `ChunkMixin`,
+  `BaseDocument` / `BaseChunk`,
   `PolymorphicRefMixin` + `ref_label` / `resolve_ref_model`, `Model`, `UserModel`.
+  Explicit consistency helpers `reparent_chunks` / `soft_delete_document` live in
+  `tortoise_extended.models.document` (not re-exported).
 - **Query helpers (`from tortoise_extended import ...`)** — `RecursiveCTE`, `GraphTraversal`
   (ancestors, descendants, neighbors, has_cycle), pathfinding (`shortest_path`, `all_paths`,
   `find_cycles`), `GraphVectorSearch`, `Graph`, `HybridSearch`, `HybridRetriever` / `RetrieverHit`,
@@ -346,6 +428,11 @@ Already present and to be preserved / strengthened (names as of the §Y taxonomy
   `BaseRerankerAdapter`, `BaseEmbeddingAdapter`, `BaseLLMAdapter`), `distinct_on`, trigram
   filters/annotate builders, ltree filters/functions, `Digest` / `DigestHex` / `HMACDigest`,
   `bulk_insert`, `paginate`, `random_ordering`, `ensure_extensions` / `setup`.
+- **Opt-in helpers (module imports)** — `edge_vector_scores`
+  (`expressions.graph_vector_search`), `diffuse_scores` (`expressions.diffusion`), `max_sim`
+  (`expressions.multivector`), `QueryBudget` / `validate_budget` / `apply_statement_timeout`
+  (`guards`), `RetrievalEvent` / `set_retrieval_hook` / `get_retrieval_hook` /
+  `emit_retrieval_event` / `recall_at_k` (`observability`).
 - **Index & schema helpers** — `HNSWIndex`, `IVFFlatIndex`, `GiSTIndex`, `TrigramIndex`,
   `rebuild_derived` / `validate_node`, `rebuild_paths` / `validate_hierarchy`.
 
@@ -361,11 +448,23 @@ Status caveats (measured 2026-12-23):
   (models without the column keep identical SQL).
 - Soft-delete awareness: `GraphTraversal`, `pathfinding`, `GraphVectorSearch` and `HybridSearch`
   filter soft-deleted rows; `Edge` is not soft-delete-capable by default; HNSW post-filter recall
-  semantics remain deferred (OD-7).
+  is decided and documented (OD-7 / row 4922, `docs/api/indexes.md#soft-deleted-rows-and-recall`).
 - Hybrid retrieval layer: **shipped** — `HybridRetriever` composes hybrid, graph-vector and
   neighbor branches with fusion and an optional reranker hook.
 - Memory primitives (temporal, provenance, decay), adapter protocols and the RLS / tenant
-  security recipe: **shipped**.
+  security recipe: **shipped**; plus the 2026-12-24 docs recipes (tenant-scoped indexes &
+  partitioning, filtered-ANN iterative scans, `unaccent` / `fuzzystrmatch`, `auto_explain`) and
+  the extension watch list (§2).
+- Shipped 2026-12-24: tenant helper (`TenantMixin` + `for_tenant()`, row 4923), cost/latency
+  guards (`tortoise_extended.guards`, row 4930), opt-in observability hooks
+  (`tortoise_extended.observability`, row 4931), document/chunk models (`DocumentMixin`,
+  `ChunkMixin`, `BaseDocument`, `BaseChunk`, row 4925) and their consistency helpers
+  (`reparent_chunks` / `soft_delete_document` in `models/document.py`, row 4926), the
+  multi-vector `max_sim` helper + companion-table recipe (row 4932), edge-vector scoring
+  (`edge_vector_scores`, row 4933) and the bounded diffusion helper (`diffuse_scores`, row
+  4934), and the pgvector operator-class cross-check in `HNSWIndex` / `IVFFlatIndex.get_sql`
+  (row 4935). Still gated (rule 8, `plan.md` §AF): content-hash invalidation helpers (row
+  4927).
 
 Any new work should build on these foundations rather than replace them, and must not re-propose
 items already shipped or ruled out (see §5, §6).

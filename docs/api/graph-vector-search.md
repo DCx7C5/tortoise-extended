@@ -154,6 +154,89 @@ hits: list[GraphVectorHit[Entity]] = await graph.search(
 `seed` is required: the search is graph-scoped by construction, so there is no
 seedless (vector-only) mode on the facade.
 
+## Edge vectors
+
+A pgvector column may live on an `Edge` subclass (the recipe is a plain
+`VectorField` on the edge model — `Edge` itself stays not soft-delete-capable):
+
+```python
+from tortoise import fields
+from tortoise_extended import VectorField
+from tortoise_extended.models import Edge
+
+
+class Relationship(Edge):
+    embedding = VectorField(dimensions=1536)
+
+    class Meta:
+        table = "relationships"
+```
+
+`edge_vector_scores` is the opt-in helper that scores the edges **incident to
+one node** (where `source_id` or `target_id` equals the node) by cosine
+distance to a query vector, in one parameterized queryset query (no raw SQL):
+
+```python
+from tortoise_extended.expressions.graph_vector_search import edge_vector_scores
+
+scores = await edge_vector_scores(
+    Relationship,
+    node_id=anchor.pk,
+    query_embedding=[0.1, 0.2, 0.3],
+    limit=10,
+)
+# [(edge_pk, cosine_distance), ...] — closest (smallest distance) first
+for edge_id, distance in scores:
+    print(edge_id, distance)
+```
+
+### Signature
+
+```python
+async def edge_vector_scores(
+    edge_model: type[Model],
+    *,
+    node_id: UUID,
+    query_embedding: Sequence[float],
+    field: str = "embedding",
+    limit: int = 10,
+    namespace: str | None = None,
+    using_db: BaseDBAsyncClient | None = None,
+) -> list[tuple[UUID, float]]
+```
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `edge_model` | `type[Model]` | — | Edge model declaring `source_id` / `target_id` endpoint columns and the vector field |
+| `node_id` | `UUID` | — | Endpoint value; matches edges whose source **or** target equals it |
+| `query_embedding` | `Sequence[float]` | — | Dense query vector |
+| `field` | `str` | `"embedding"` | Declared `VectorField` or `SparseVectorField` column on the edge model |
+| `limit` | `int` | `10` | Maximum rows returned; integer `>= 1` (`bool` rejected) |
+| `namespace` | `str \| None` | `None` | Tenant namespace, applied only when the edge model projects a `namespace` column |
+| `using_db` | `BaseDBAsyncClient \| None` | `None` | Optional DB connection |
+
+### Notes
+
+- The annotation is the pgvector **cosine distance** (`<=>`, i.e.
+  `1 - cosine_similarity` — `0` for parallel vectors, `2` for opposite),
+  ordered ascending so the most similar edges come first.
+- Rows whose vector column is `NULL` are excluded, so every returned distance
+  is a float.
+- **Soft-delete awareness:** when the edge model projects a `deleted_at`
+  column, soft-deleted edges are excluded (`<column> IS NULL`), using the same
+  column-based rule as `SoftDeleteQuerySet`; an edge model without the column
+  is unaffected.
+- **Namespace scoping:** applied only when the edge model projects a
+  `namespace` column; the value is bound as a query parameter.
+- `GraphError` is raised when `limit` is not an integer `>= 1`, `field` is not
+  a declared field of the edge model, `field` is not a `VectorField` /
+  `SparseVectorField`, or the edge model lacks the `source_id` / `target_id`
+  endpoint columns.
+- Purely additive: existing `GraphTraversal` / `GraphVectorSearch` SQL is
+  unchanged.
+- Import from `tortoise_extended.expressions.graph_vector_search`; the helper
+  is not re-exported at the package root.
+
 ## See also
 
 - [Hybrid Retriever](hybrid-retriever.md) — composes this builder with `HybridSearch` and

@@ -6,8 +6,74 @@ commit that bumps `pyproject.toml`; `[Unreleased]` collects what has landed sinc
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Added
+
+- Documentation recipes for optional, not-installed PostgreSQL extension use: tenant-scoped
+  indexes and partitioning (`docs/guides/tenant-security.md`), filtered-ANN iterative scans
+  (`docs/api/indexes.md`, pgvector 0.8.6), `unaccent` / `fuzzystrmatch`
+  (`docs/api/full-text-search.md`), `auto_explain` plan logging
+  (`docs/guides/performance.md`) and the optional vector-index extension watch list
+  (`TORTOISE_EXTENDED_FUTURE.md` §2). Nothing is added to `lifecycle.EXTENSIONS` or the
+  Docker init.
+- `docs/guides/adapters.md` recipe for implementing `BaseEmbeddingAdapter` /
+  `BaseLLMAdapter` in application code (the protocols stay the whole surface).
+- `tortoise_extended.observability` — opt-in retrieval hooks: frozen slotted `RetrievalEvent`,
+  `ContextVar`-backed `set_retrieval_hook` / `get_retrieval_hook`, `emit_retrieval_event`
+  (no-op when unset; hook exceptions are caught and logged as warnings) and the pure
+  `recall_at_k` helper. Stdlib only; no automatic instrumentation of retrieval helpers.
+- `tortoise_extended.guards` — opt-in `QueryBudget` / `validate_budget` value validation and
+  the transaction-scoped `apply_statement_timeout` helper (parameterized
+  `set_config('statement_timeout', $1, true)`). Defaults and query builders are unchanged.
+- `tortoise_extended.models.TenantMixin` — plain field-only mixin with the explicit
+  `for_tenant()` queryset helper (`tenant_key` names the model's declared tenant column; no
+  implicit filtering, no policy or partition DDL).
+- Document/chunk primitives in `tortoise_extended.models` — field-only `DocumentMixin`
+  (`title`, nullable `content` / `content_hash`, `metadata_json`) and `ChunkMixin` (plain
+  indexed `document_id`, `ordinal`, `content`, nullable `content_hash`, `metadata_json`),
+  plus abstract `BaseDocument` / `BaseChunk` (root `Model` BigInt pk + `TimestampMixin`).
+  No vector column, no FK, no blob store, no auto-embedding.
+- Parent/chunk consistency helpers in `tortoise_extended.models.document` (imported from the
+  module, not re-exported from `tortoise_extended.models`): `reparent_chunks(chunk_model, *,
+  document_id, chunk_ids, using_db=None)` — one parameterized queryset `UPDATE … SET
+  document_id = $1 WHERE id IN (…)`, empty list is a no-op, id lists bounded at 10 000 per
+  call, `FieldDefinitionError` for a non-`ChunkMixin` model or invalid arguments;
+  `soft_delete_document(document, *, chunk_model, using_db=None)` — stamps the projected
+  `deleted_at` column (renamed field detected through the shipped soft-delete column rule) on
+  the document and its chunks in one transaction via queryset `update()` (never a hard
+  `DELETE`), returns `(document_rows, chunk_rows)`. No automatic save/delete hooks; the
+  content-hash invalidation helpers stay designed/pending.
+- `tortoise_extended.expressions.multivector.max_sim` — pure-Python late-interaction
+  max-sim scorer (cosine per query/document token pair, max per query token, summed) for the
+  companion-table recipe in `docs/api/vector-field.md`; no `numpy`, no new field type.
+- `edge_vector_scores()` in `tortoise_extended.expressions.graph_vector_search` — opt-in
+  queryset helper scoring the edges incident to a node by pgvector cosine distance
+  (`<=>`) in one parameterized query; declares the edge-vector recipe (a `VectorField` on
+  an `Edge` subclass). Soft-delete- and namespace-aware when the edge model declares those
+  columns; `GraphError` on a missing vector field or endpoint column; existing traversal
+  and graph-vector SQL unchanged.
+- pgvector operator-class cross-check in `HNSWIndex.get_sql` / `IVFFlatIndex.get_sql`
+  (`tortoise_extended.indexes._opclass`): each real model field is validated against
+  `dist_metric` (`vector_*`/`halfvec_*` on a matching `VectorField`, `sparsevec_*` on
+  `SparseVectorField`, `bit_*` on `BitVectorField`); mismatch raises `IndexDefinitionError`
+  naming the field, field class, metric and allowed metrics. Raw expression indexes skipped.
+- `tortoise_extended.expressions.diffusion.diffuse_scores` — opt-in bounded,
+  fixed-iteration score diffusion (personalized-PageRank-style recurrence) over a node/edge
+  model in one recursive CTE: parameterized seed UUID/score binds, iteration counter in the
+  recursive term (no convergence loop), edge `weight` when declared (else out-degree),
+  soft-delete/namespace predicates through the shipped helpers; `GraphTraversalError` on
+  invalid `iterations` / `damping` / seeds / namespace / edge endpoints. Community detection
+  stays parked.
+
 ### Changed
 
+- Future-proofing guide (`TORTOISE_EXTENDED_FUTURE.md`) and architecture docs record the
+  2026-12-24 decisions: hop-depth defaults unchanged, post-filter recall documented, and the
+  opt-in helper scope (tenant scoping, document/chunk layer and consistency helpers, cost
+  guards, observability, multi-vector, edge vectors, diffusion, opclass cross-check) landed
+  in this release — content-hash invalidation helpers (row 4962) remain designed and gated on
+  an explicit go-ahead.
 - Column order is now pinned for every model inheriting `tortoise_extended.models.Model`
   (abstract and concrete, shipped bases included): primary key first, then the class's own
   declared fields in class-body order, then inherited groups in declared base order — e.g.

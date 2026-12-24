@@ -3650,7 +3650,8 @@ delete / orphan rule; exports; CLI gate clean
 zero new `src/` warnings). No `[tool.ruff*]` / `[tool.basedpyright]` changes. Docs + skills
 updated in the same round (`CHANGELOG.md` `[Unreleased]` `### Added`; additive, no renames).
 
-**Status:** decisions recorded 2026-12-22; execution spec + TODO rows filed. Track 3 review
+**Status (design round, 2026-12-22):** decisions recorded 2026-12-22; execution spec + TODO rows
+filed. Track 3 review
 returned FIX-FIRST (missing `depends_on`, `NodeMixin` endpoint inconsistency, TRAVERSE scope
 split, exact test/doc/skill paths, missing docs API pages + root exception export); fixes
 applied to §Z.2/§Z.3 and CROSSREL rows 4838–4847. Track 2 review also returned FIX-FIRST
@@ -3668,7 +3669,34 @@ to `RowValue`), `tests/test_exports.py` update moved into CROSSREL-POLYMORPHIC, 
 `_saved_in_db` guard added to the D1 endpoint helper and `Graph._require_node`, shared
 `_endpoint.py` predicate with the both-endpoints quantifier, auto-`uid` vs
 explicit-`node_key` asymmetry documented, `README.md` added to CROSSREL-DOCS.
-Implementation dispatch pending re-verification of the revised plan/TODO batch.
+
+**Final status (2026-12-23, `CROSSREL-PLAN` row 4846):** implemented and shipped in the 0.6.0
+release line. Rows 4839–4847 are `completed` (4839 review: Track 2 §Z GO + Track 3 batch GO);
+umbrella 4838 closes with 4846. New files:
+`src/tortoise_extended/_endpoint.py`, `src/tortoise_extended/expressions/_node_key.py`,
+`src/tortoise_extended/models/polymorphic.py`, `tests/test_cross_relations.py` (89 tests).
+Modified: `exceptions.py`, root `__init__.py`, `models/__init__.py`, `models/node.py`,
+`models/graph_edge.py`, `expressions/{graph_traversal,pathfinding,graph_vector_search,graph}.py`,
+`tests/{test_exports,test_graph_facade,test_node_mixin_integration,test_unified_node}.py`, the
+`CROSSREL-DOCS` set (`docs/api/{models,graph,graph-traversal,pathfinding,graph-vector-search,exceptions,index}.md`,
+`docs/guides/{migration,llm-reference}.md`, `docs/architecture/overview.md`, `README.md`,
+`AGENTS.md`, `CHANGELOG.md` `[0.6.0]` `### Added`), and the three devel-lib skill references +
+review addendum (4845; `verify-agent.py --skill devel-lib` 13/13 PASS).
+
+**Measured gate (recorded by the slices; this planner session is bound to the css-mcp git root,
+so `type_check_and_lint_files` cannot reach this tree):** `ruff format --check src tests` — 176
+files already formatted (4843, 2026-12-22); `ruff check src tests` — All checks passed (4843);
+`basedpyright` — 0 errors, 0 warnings, 0 notes (4843, after the `graph.py` cast cleanup);
+`pytest tests/ -q` — full suite 3200 passed, 35 skipped at the §AB gate (2026-12-23, tree
+already containing the CROSSREL slice and its 89 tests; the 61-test `tests/test_field_order.py`
+from 4940 landed after that measurement). Focused runs: `tests/test_cross_relations.py` 89
+passed; graph/node/unified/soft-delete slices 162 passed (4843); `tests/test_exports.py` 314
+passed (4841).
+
+**Commit:** the §Z code, docs and skills landed in `1fd55f7` ("After dir change") and ship in
+0.6.0 (`v0.5.0` re-pointed to `1fd55f7`, `v0.6.0` tagged on the release commit, `origin main`
+pushed — §AB). `CROSSREL-PLAN` only updates this section; the planner-direct `.md` edits
+(§AC–§AE and this status block) ride with the plan file.
 
 ## AA. Future-proofing guide reconciliation (2026-12-22)
 
@@ -3801,9 +3829,10 @@ before a recorded decision and explicit user ready, rule 8), sequenced `4920 →
 
 ### AA.5 Open decisions (recorded, not blocking the doc rewrite)
 
-- **OD-1** — Lower the default traversal depth (`GraphTraversal.ancestors`/`descendants`
-  `max_depth=10`, `pathfinding` `max_hops=6`, `find_cycles`/`has_cycle` 10/20) to 2–3?
-  Breaking change; row 4849 adds warnings only and leaves defaults unchanged.
+- **OD-1** — **DECIDED 2026-12-24 (§AF / row 4920): keep defaults unchanged.** Lowering the
+  default traversal depth (`GraphTraversal.ancestors`/`descendants` `max_depth=10`, `pathfinding`
+  `max_hops=6`, `find_cycles`/`has_cycle` 10/20) to 2–3 is a breaking change and is not taken;
+  row 4849's warnings stay and `docs/guides/performance.md` carries call-site capping guidance.
 - **OD-2** — `HybridRetriever` final class name (avoids `HybridSearch` collision) and
   parameter names (`max_results` vs `k` vs `limit`, `query_vector`/`query_text`); settle at
   spec review of row 4851.
@@ -3817,37 +3846,45 @@ before a recorded decision and explicit user ready, rule 8), sequenced `4920 →
 - **OD-6** — shape of the general `filters` contract on the hybrid surface (mapping of field
   → scalar or tuple/list; equality + `__in` only; reject unknown field/operator); settled when
   row 4853 is specified, not part of row 4851.
-- **OD-7** — soft-deleted vector-index semantics (HNSW indexes soft-deleted rows;
-  post-filter recall) — decision-gated row 4922 (§AC, filed 2026-12-23; supersedes the earlier
-  "deferred, no row filed" note; no code before a recorded decision).
-- **OD-8** — tenant-scoped `QuerySet`/traversal helpers after the RLS recipe (row 4858) —
-  decision-gated row 4923 (§AC, filed 2026-12-23); no automatic tenant-filtering promise.
+- **OD-7** — **DECIDED 2026-12-24 (§AF / row 4922): post-filtering stays, documented.** HNSW
+  still indexes soft-deleted rows; the recall trade-off, partial HNSW index on `deleted_at IS
+  NULL` and iterative-scan recipe are in `docs/api/indexes.md#soft-deleted-rows-and-recall`;
+  no tombstone protocol is planned; `Edge` stays not soft-delete-capable by default.
+- **OD-8** — **DECIDED 2026-12-24 (§AF / row 4923): build an opt-in `TenantMixin` +
+  `for_tenant()` helper, gated (rule 8).** Explicit `tenant_key` column, explicit helper call —
+  never implicit filtering, no policy/partition DDL.
 - **OD-9** — `GraphTraversal.has_cycle` returns bool with no depth exposure; no depth
   warning applies (documented in row 4849).
-- **OD-10** — early-termination condition API for graph traversal/pathfinding (shape not yet
-  designed; guide §3.2 "Remaining work") — design-first row 4921 (§AC, filed 2026-12-23).
-- **OD-11** — generic document/chunk layer (content storage, typed metadata schema, parent
-  pointers, versioning, optional ACL; `FileNode`/Project tree out; no auto-embedding) —
-  reopens the §J BaseDocument ruling for tracking — design-first row 4925 (§AD, 2026-12-23).
-- **OD-12** — chunk ↔ parent ↔ document coherence invariants (soft-delete/versioning/moves
-  vs stored embeddings; mixin helpers vs documented pattern) — design-first row 4926 (§AD).
-- **OD-13** — content-hash-keyed embedding store + invalidation contract (caller supplies
-  embeddings; Redis cache/field integration; no external deps) — design-first row 4927 (§AD).
-- **OD-14** — cost/latency guardrail scope (statement_timeout recipe, budget knobs over
-  `max_hops`/`max_results`/`max_depth`, caching layers; no token estimation) — design-first
-  row 4930 (§AD; overlaps the superseded §I.4-7 deferral).
-- **OD-15** — observability/measurement hook boundary (embedding drift, index health,
-  recall@k, structured retrieval logging; zero-cost when disabled) — design-first row 4931
-  (§AD; supersedes the §I.4-7 deferral).
-- **OD-16** — multi-vector / late-interaction (ColBERT-style max-sim) support: storage shape,
-  max-sim scoring with pgvector primitives, index implications, raw-SQL escape hatch —
-  design-first row 4932 (§AD).
-- **OD-17** — edge-vector scoring/selection contract (storage recipe `VectorField` on an
-  `Edge` subclass vs optional scoring helper in graph traversal/`GraphVectorSearch`) —
-  design-first row 4933 (§AD).
-- **OD-18** — limited multi-hop scoring (PPR-style diffusion) + embedding propagation helpers
-  (fixed-iteration bounded SQL, namespace/soft-delete aware; community detection stays parked
-  §I.4-10) — design-first row 4934 (§AD).
+- **OD-10** — **DECIDED 2026-12-24 (§AF / row 4921): no new early-termination API.** Document
+  the app-side predicate over a bounded walk and the raw `RecursiveCTE` escape hatch (prune
+  predicate in the recursive term) in `docs/guides/performance.md`.
+- **OD-11** — **DECIDED 2026-12-24 (§AF / row 4925): build both shapes in
+  `models/document.py`, gated (rule 8).** Field-only `DocumentMixin` / `ChunkMixin` and
+  abstract `BaseDocument` / `BaseChunk` (root `Model` BigInt pk); content columns,
+  app-typed `metadata_json`, plain indexed `document_id` (no FK), no vector field, no
+  auto-embedding; `FileNode`/Project out.
+- **OD-12** — **DECIDED 2026-12-24 (§AF / row 4926): documented pattern + opt-in async
+  helpers, gated (rule 8).** No save/delete hooks; explicit re-parent and cascade soft-delete
+  helpers in `models/document.py`.
+- **OD-13** — **DECIDED 2026-12-24 (§AF / row 4927): `content_hash` + explicit stale helpers
+  and Redis/`CachedField` invalidation, gated (rule 8).** Caller supplies embeddings; no
+  external deps.
+- **OD-14** — **DECIDED 2026-12-24 (§AF / row 4930): opt-in guardrail helper module
+  (`guards.py`), gated (rule 8).** Budget validation over `max_hops`/`max_results`/`max_depth`
+  plus parameterized transaction-scoped `statement_timeout`; defaults unchanged; no token
+  estimation; supersedes the §I.4-7 deferral.
+- **OD-15** — **DECIDED 2026-12-24 (§AF / row 4931): opt-in no-op callbacks + `recall_at_k`
+  helper (`observability.py`), gated (rule 8).** Zero-cost when disabled; supersedes the
+  §I.4-7 deferral.
+- **OD-16** — **DECIDED 2026-12-24 (§AF / row 4932): app-side max-sim recipe + companion-table
+  helper (`expressions/multivector.py`), gated (rule 8).** Storage shapes unchanged
+  (`VectorField` stays single-vector).
+- **OD-17** — **DECIDED 2026-12-24 (§AF / row 4933): docs recipe (`VectorField` on an `Edge`
+  subclass) + opt-in edge-scoring helper, gated (rule 8).** `Edge` stays not
+  soft-delete-capable by default.
+- **OD-18** — **DECIDED 2026-12-24 (§AF / row 4934): bounded fixed-iteration diffusion helper
+  (`expressions/diffusion.py`) for a concrete use case, gated (rule 8), beside the raw-SQL
+  pattern.** Community detection stays parked (§I.4-10).
 
 ### AA.6 Guide rewrite and doc sync (this round)
 
@@ -4176,3 +4213,288 @@ the generated auto pk `id` on extended models (matches Tortoise `finalise_fields
 asserted as such). 4941 — docs edits applied (`docs/api/models.md` Column Order section,
 `docs/api/graph.md` Node field table aligned, `docs/architecture/design-decisions.md`
 section, `CHANGELOG.md` Unreleased/Changed); anchors/links checked.
+
+## AF. Future-review decisions and design notes — rows 4920–4938 (2026-12-24)
+
+**Trigger:** continuation of the 2026-12-23 guide/TODO review (§AC rows 4920–4924, §AD rows
+4925–4938). All 19 rows were walked with the user in two batched `question(multiple: true)`
+rounds on 2026-12-24; every answer is folded into §AA.5 (OD-1, OD-7, OD-8,
+OD-10…OD-18), this section, and the guide/docs. Planning-mode rules hold: nothing below is
+implementation; every gated helper needs an explicit user ready (rule 8) before any code
+dispatch, in ≤2–3-file slices. `FileNode`/Project models stay out; no automatic embedding
+generation; no tokenizer dependency; optional extensions never enter `lifecycle.EXTENSIONS`
+or the Docker init; no `[tool.*]` edits anywhere.
+
+**Docs-only rows applied this round (2026-12-24):** 4928 (tenant-scoped indexes &
+partitioning), 4929 (filtered-ANN iterative scans), 4936 (extension watch list), 4937
+(`unaccent` / `fuzzystrmatch`), 4938 (`auto_explain`). Edited docs:
+`docs/guides/tenant-security.md`, `docs/api/indexes.md`, `docs/guides/performance.md`,
+`docs/architecture/vector-search.md`, `docs/api/full-text-search.md`,
+`docs/guides/adapters.md`, `docs/architecture/design-decisions.md`,
+`TORTOISE_EXTENDED_FUTURE.md`, `CHANGELOG.md`.
+
+**Verification limitation:** this session's MCP linter/git tools are bound to the `css-mcp`
+worktree (`css_type_check_and_lint_files`, `css_git_*`, `css_git_set_working_dir`,
+`css_ide_git_status`), so the tortoise-extended CLI gate and git commands could not be run
+from here. Docs-only edits were verified by inspection against PostgreSQL 18 / pgvector
+0.8.6 documentation (pgvector README + `src/hnsw.c` / `src/ivfflat.c` at v0.8.6 fetched to
+`/tmp/opencode/`; PG 18 `unaccent`, `fuzzystrmatch`, `auto_explain` docs) and link/anchor
+checks; no `.py` file was touched.
+
+### AF.1 Recorded decisions — keep-current / docs-only rows
+
+- **4920 `FUTURE-TRAVERSE-DEFAULT-DEPTH` (OD-1) — keep defaults unchanged.** All hop-depth
+  defaults stay (`GraphTraversal.ancestors`/`descendants` 10, `neighbors` 1, `has_cycle` 20,
+  `pathfinding` `max_hops=6`, `find_cycles` 10, `GraphVectorSearch`/`Graph.search` 2,
+  `NodeMixin.descendants` 1000); lowering them would be a behaviour break. Guidance in
+  `docs/guides/performance.md` (call-site capping, 5+ hops is a red flag) and
+  `TORTOISE_EXTENDED_FUTURE.md` §3.2. No code row.
+- **4921 `FUTURE-TRAVERSE-EARLY-TERMINATION` (OD-10) — no dedicated API.** Documented
+  pattern only: an app-side predicate over a bounded fetch, or a raw `RecursiveCTE` whose
+  recursive term carries the prune predicate (terminal-node condition, visited-set filter or
+  node budget), kept parameterized/soft-delete/namespace aware — recipe in
+  `docs/guides/performance.md` linking `docs/api/recursive-cte.md` / `docs/api/graph-traversal.md`.
+  No code row.
+- **4922 `FUTURE-VECTOR-TOMBSTONE-RECALL` (OD-7) — post-filtering kept, documented.** HNSW
+  indexes soft-deleted rows until vacuum; recall trade-off + partial HNSW index on
+  `deleted_at IS NULL` + iterative scans in
+  `docs/api/indexes.md#soft-deleted-rows-and-recall`; `docs/guides/performance.md`,
+  `TORTOISE_EXTENDED_FUTURE.md` §3.3, `docs/architecture/design-decisions.md` updated. No
+  tombstone code planned; `Edge` stays not soft-delete-capable by default.
+- **4923 `FUTURE-TENANT-QUERYSET-HELPERS` (OD-8) — build opt-in `TenantMixin` +
+  `for_tenant()`, gated (rule 8).** Design note below (AF.2). Docs status updated in
+  `docs/guides/tenant-security.md`, `docs/architecture/design-decisions.md`,
+  `TORTOISE_EXTENDED_FUTURE.md` §3.4/§5.
+- **4924 `FUTURE-INDB-AI-HELPERS` — protocols only; recipe shipped.** No in-core
+  in-database embedding/LLM helper implementations: `BaseEmbeddingAdapter`/`BaseLLMAdapter`
+  stay structural contracts, never called by core, never in `lifecycle.EXTENSIONS`. Recipe
+  in `docs/guides/adapters.md#in-database-embedding-and-llm-adapters-recipe`; guide §3.7/§5
+  and `design-decisions.md` updated. No code row.
+- **4925 `FUTURE-DOCUMENT-CHUNK-MODEL` (OD-11) — build both shapes, gated (rule 8).**
+  Design note AF.2.
+- **4926 `FUTURE-CHUNK-PARENT-CONSISTENCY` (OD-12) — documented pattern + opt-in async
+  helpers, gated (rule 8).** Design note AF.2.
+- **4927 `FUTURE-INCREMENTAL-EMBEDDING-INVALIDATION` (OD-13) — `content_hash` + explicit
+  stale helpers with Redis/`CachedField` invalidation, gated (rule 8).** Design note AF.2.
+- **4928 `FUTURE-TENANT-INDEX-PARTITIONING` — docs recipe shipped.** New section
+  `docs/guides/tenant-security.md#tenant-scoped-indexes-and-partitioning`: composite btree
+  with the tenant key first, partial-index raw DDL (and the RLS-predicate/planner caveat),
+  shared-pooled table vs `PARTITION BY LIST`/`HASH (tenant_id)` guidance (guidance only —
+  no partitioning/RLS enforcement, no schema assumption), ANN sharing caveat; cross-refs in
+  `docs/guides/performance.md` and `docs/api/indexes.md`; `TORTOISE_EXTENDED_FUTURE.md` §3.4.
+- **4929 `FUTURE-FILTERED-ANN-SCALE` — docs recipe shipped.** `docs/api/indexes.md#filtered-vector-search-iterative-scans`
+  + `#soft-deleted-rows-and-recall`: pgvector 0.8.6 GUCs (`hnsw.iterative_scan`
+  off/relaxed_order/strict_order, `ivfflat.iterative_scan` off/relaxed_order,
+  `hnsw.max_scan_tuples` 20000, `hnsw.scan_mem_multiplier` 1, `ivfflat.max_probes` 32768),
+  `ef_search` default 40 / `probes` default 1, over-fetch + re-rank, materialized CTE
+  `ORDER BY distance + 0` (PG 17+), selective-filter exact-plan crossover; propagated to
+  `docs/guides/performance.md`, `docs/architecture/vector-search.md`,
+  `TORTOISE_EXTENDED_FUTURE.md` §3.6. Scope note: the test suite does not measure recall
+  and sets none of these GUCs.
+- **4930 `FUTURE-COST-LATENCY-GUARDS` (OD-14) — opt-in guardrail helper module, gated
+  (rule 8).** Design note below (AF.2). Supersedes the §I.4-7 deferral wording in
+  `TORTOISE_EXTENDED_FUTURE.md` §3.5.
+- **4931 `FUTURE-OBSERVABILITY-HOOKS` (OD-15) — opt-in no-op callbacks + `recall_at_k`
+  helper, gated (rule 8).** Design note below (AF.2); supersedes the §I.4-7 deferral.
+- **4932 `FUTURE-MULTIVECTOR-LATE-INTERACTION` (OD-16) — app-side max-sim recipe +
+  companion-table helper, gated (rule 8).** Design note below (AF.2).
+- **4933 `FUTURE-EDGE-VECTOR-SUPPORT` (OD-17) — docs recipe (`VectorField` on an `Edge`
+  subclass) + opt-in edge-scoring helper, gated (rule 8).** Design note below (AF.2).
+- **4934 `FUTURE-PPR-DIFFUSION` (OD-18) — bounded fixed-iteration diffusion helper,
+  gated (rule 8), beside the raw-SQL pattern.** Design note below (AF.2); community
+  detection stays parked (§I.4-10, not folded in).
+- **4935 `FUTURE-OPCLASS-CONSISTENCY` — design fixed, gated (rule 8).** Design note below
+  (AF.2); two slices (implementation, then docs).
+- **4936 `FUTURE-VECTOR-INDEX-EXTENSIONS-WATCH` — docs applied.** `TORTOISE_EXTENDED_FUTURE.md`
+  §2 table rows for `pgvectorscale`, `VectorChord`/`pgvecto.rs`, `pg_vectorsearch`,
+  `pg_knowledge_graph` (optional/not integrated or inspiration only; raw-SQL DDL escape
+  hatch; never `lifecycle.EXTENSIONS`/Docker init); short pointer in `docs/api/indexes.md`,
+  `docs/guides/adapters.md`.
+- **4937 `FUTURE-FTS-QUALITY-RECIPES` — docs recipe shipped.**
+  `docs/api/full-text-search.md#optional-fts-quality-extensions-unaccent-fuzzystrmatch` and
+  `docs/guides/performance.md#optional-fts-quality-unaccent-and-fuzzystrmatch`: opt-in
+  `CREATE EXTENSION` (trusted extensions), text-search-configuration route + `IMMUTABLE`
+  wrapper pinning the `unaccent` dictionary for index/generated expressions, `fuzzystrmatch`
+  `levenshtein`/`levenshtein_less_equal`/`daitch_mokotoff` alongside `pg_trgm`, and the
+  multibyte-UTF-8 caution for `soundex`/`metaphone`/`dmetaphone*`.
+- **4938 `FUTURE-AUTO-EXPLAIN-RECIPE` — docs recipe shipped.**
+  `docs/guides/performance.md#plan-logging-with-auto_explain-opt-in-not-installed` beside
+  the `pg_stat_statements` section: preload vs per-session `LOAD`, default `-1` no-op,
+  `log_min_duration`, `log_analyze` overhead + `log_timing`, `log_nested_statements`, and
+  the `log_parameter_max_length` default `-1` sensitivity caveat; listed as optional/not
+  installed in `TORTOISE_EXTENDED_FUTURE.md` §2/§6.
+
+### AF.2 Design notes — gated helpers (fixed paths; no code before rule 8)
+
+All paths are repo-relative and fixed: follow-up implementation rows must use these exact
+files unless this note is revised first. Model primitives are exported from
+`tortoise_extended.models` only (not the package root).
+
+- **4923 — Tenant helper.** `src/tortoise_extended/models/tenant.py` (new),
+  `src/tortoise_extended/models/__init__.py`, `tests/test_tenant_mixin.py` (new),
+  `tests/test_exports.py`, `docs/api/models.md`, `docs/guides/tenant-security.md`,
+  `docs/architecture/design-decisions.md`, `CHANGELOG.md`.
+  - `TenantMixin` declares **no fields** (field-only mixin; concrete model adds its own key
+    column, e.g. `tenant_id` or the shipped `namespace`). Class attribute
+    `tenant_key: ClassVar[str | None] = None` names the model column.
+  - `for_tenant(cls, tenant: str) -> QuerySet[Self]` classmethod returns
+    `cls.filter(**{cls.tenant_key: tenant})`; unset/unknown `tenant_key`, a non-string or
+    blank `tenant` raises `FieldDefinitionError` naming the attribute and model.
+  - Never implicit: no queryset/save/delete override, no default filter, no RLS policy/GUC/
+    partition DDL, no new traversal kwargs (tenant-scoped walks stay `namespace=` on
+    namespace-backed keys or explicit filters). The guide documents the manual call.
+  - Slices: (1) `models/tenant.py` + `models/__init__.py`; (2) `tests/test_tenant_mixin.py` +
+    `tests/test_exports.py`; (3) docs + `CHANGELOG.md`.
+
+- **4925 — Document/chunk layer.** `src/tortoise_extended/models/document.py` (new),
+  `src/tortoise_extended/models/__init__.py`, `tests/test_document_models.py` (new),
+  `tests/test_exports.py`, `docs/api/models.md`, `docs/architecture/design-decisions.md`,
+  `README.md`, `AGENTS.md` (layout), `CHANGELOG.md`.
+  - Field-only mixins: `DocumentMixin` (`title CharField(255)`, `content TextField(null=True)`,
+    `content_hash CharField(64, null=True, db_index=True)`, `metadata_json JSONField(default=dict)`)
+    and `ChunkMixin` (`document_id BigIntField(db_index=True)`, `ordinal IntField(default=0)`,
+    `content TextField`, `content_hash CharField(64, null=True, db_index=True)`,
+    `metadata_json JSONField(default=dict)`).
+  - Abstract base models: `BaseDocument(Model, DocumentMixin, TimestampMixin)` and
+    `BaseChunk(Model, ChunkMixin, TimestampMixin)` (root `Model` BigInt pk; field-only mixins
+    after the identity base per §Y; column order follows §AE).
+  - Content lives in columns (external blob storage stays out of scope); parent pointer is a
+    plain indexed `document_id` (no cross-table FK — apps subclass for that); metadata is an
+    app-typed `JSONField` dict (no `Any` annotations); no vector column is declared (apps add
+    `VectorField(dim)` to their chunk subclass and own embedding generation); concrete
+    subclasses redeclare `Meta.indexes = (("document_id", "ordinal"),)` (Tortoise does not
+    inherit `Meta.indexes`). `FileNode`/project models stay out.
+  - Slices: (1) `models/document.py` + `models/__init__.py`; (2) `tests/test_document_models.py`
+    + `tests/test_exports.py`; (3) docs/README/AGENTS/`CHANGELOG.md`.
+
+- **4926 — Parent/chunk consistency helpers.** Helpers live in
+  `src/tortoise_extended/models/document.py` (no new module); tests
+  `tests/test_document_consistency.py` (new); docs `docs/api/models.md`,
+  `docs/architecture/design-decisions.md`, `CHANGELOG.md`.
+  - No automatic save/delete hooks. Explicit async helpers:
+    - `reparent_chunks(chunk_model, *, document_id, chunk_ids, using_db=None) -> int` — one
+      parameterized `UPDATE … SET document_id = $1 WHERE id IN (…)` (bounded id list);
+      returns updated rows; `FieldDefinitionError` when the model is not a `ChunkMixin`.
+    - `soft_delete_document(document, *, chunk_model, using_db=None) -> tuple[int, int]` —
+      in one transaction stamps `deleted_at` on the document and its chunks via queryset
+      `update()` (never hard DELETE), using the shipped soft-delete column detection;
+      `FieldDefinitionError` when a model carries no `deleted_at` column.
+  - Slices: (1) helpers + `tests/test_document_consistency.py`; (2) docs + `CHANGELOG.md`.
+
+- **4927 — Content-hash invalidation.** Helpers in `src/tortoise_extended/models/document.py`;
+  unit tests `tests/test_document_models.py`; live-Redis (AUTH-gated) leg in
+  `tests/test_cached_field_live.py`; docs `docs/guides/caching.md`, `docs/api/models.md`,
+  `docs/api/fields.md`, `docs/architecture/design-decisions.md`, `CHANGELOG.md`.
+  - `content_digest(content: str) -> str` — UTF-8 `sha256` hex (stdlib `hashlib`); stored in
+    `content_hash`.
+  - `update_chunk_content(chunk, content: str, *, using_db=None) -> bool` — saves `content`
+    plus the recomputed `content_hash` (`update_fields`), returns `True` when the digest
+    changed (caller re-embeds explicitly); when the field is backed by
+    `CachedField`/`RedisPrimaryField`/`CachedFieldsMixin`, invalidate the affected cache
+    key through the shipped `cached_invalidate`/mixin path (cache-aside; column stays
+    authoritative; never auto-embeds).
+  - `stale_chunks(chunk_model, *, document_id=None, using_db=None) -> list[int]` — Python-side
+    compare of stored `content_hash` against `content_digest(content)` (no DB crypto
+    dependency), returns pks needing re-embedding.
+  - Slices: (1) `content_digest` + `update_chunk_content` + `stale_chunks` + unit tests;
+    (2) Redis invalidation wiring + live-Redis test; (3) docs + `CHANGELOG.md`.
+
+- **4930 — Cost/latency guards.** `src/tortoise_extended/guards.py` (new);
+  `tests/test_guards.py` (new); `docs/guides/performance.md`,
+  `docs/guides/troubleshooting.md`; `CHANGELOG.md`.
+  - Frozen slotted `QueryBudget` (`max_hops`, `max_depth`, `max_results`,
+    `statement_timeout_ms`, each `int | None = None`) + `validate_budget(...)` rejecting
+    non-positive/non-int values with `FieldDefinitionError`.
+  - `async def apply_statement_timeout(connection, budget_or_ms)` executes the
+    parameterized transaction-scoped `SELECT set_config('statement_timeout', $1, true)`
+    (never string-formatted; resets at COMMIT/ROLLBACK).
+  - Opt-in only: no core query builder applies a budget or timeout, defaults unchanged, no
+    caching layer, no token estimation. Slices: (1) module + tests; (2) docs + `CHANGELOG.md`.
+
+- **4931 — Observability hooks.** `src/tortoise_extended/observability.py` (new);
+  `tests/test_observability.py` (new); `docs/guides/performance.md`,
+  `docs/architecture/design-decisions.md`, `CHANGELOG.md`.
+  - Frozen slotted `RetrievalEvent` (`op: str`, `namespace: str | None`, `result_count: int`,
+    `duration_ms: float | None = None`, `recall_at_k: float | None = None`);
+    `set_retrieval_hook(hook | None)` / `get_retrieval_hook()` over a `ContextVar` defaulting
+    to `None` (no event constructed when unset → zero cost); a hook raising is caught and
+    logged via the module logger, the query result is unaffected.
+  - `recall_at_k(expected: Sequence[int], retrieved: Sequence[int], *, k: int = 10) -> float`
+    — pure helper (share of expected pks present in `retrieved[:k]`, `0.0` when expected is
+    empty).
+  - Slices: (1) module + tests; (2) docs; (3) hook call sites (separate gated slice:
+    `expressions/hybrid_search.py`, `expressions/graph_vector_search.py`,
+    `expressions/hybrid_retriever.py`). No tokenizer.
+
+- **4932 — Multi-vector / max-sim.** `src/tortoise_extended/expressions/multivector.py`
+  (new); `tests/test_multivector.py` (new); `docs/api/vector-field.md`,
+  `docs/architecture/design-decisions.md`, `CHANGELOG.md`.
+  - Recipe (docs): one row per token vector in a companion table (`chunk_id bigint`,
+    `token_index smallint`, `embedding vector(N)` with an HNSW index per migration raw DDL).
+  - Helper: `max_sim(query_vectors: Sequence[Sequence[float]], doc_vectors:
+    Sequence[Sequence[float]]) -> float` — cosine per pair, max per query token, summed
+    (pure Python, no numpy); no new field type, `VectorField` stays single-vector. Slices:
+    (1) helper + tests; (2) recipe docs + `CHANGELOG.md`.
+
+- **4933 — Edge vectors.** Gated helper in
+  `src/tortoise_extended/expressions/graph_vector_search.py`; tests
+  `tests/test_graph_integration.py` and `tests/test_graph_edge_queries.py`; docs
+  `docs/api/models.md`, `docs/api/graph-vector-search.md`, `docs/api/graph-traversal.md`,
+  `CHANGELOG.md`.
+  - Recipe (docs): an `Edge` subclass declares `embedding = VectorField(dimensions=N)`;
+    `Edge` stays not soft-delete-capable by default.
+  - Helper (opt-in): `edge_vector_scores(edge_model, *, node_id, query_embedding,
+    field="embedding", limit=10, namespace=None, using_db=None)` annotating the pgvector
+    distance on edge columns in one parameterized query; `GraphError` when the edge model
+    declares no matching `VectorField`; existing traversal/graph-vector SQL byte-identical.
+  - Slices: (1) helper + tests; (2) docs + `CHANGELOG.md`.
+
+- **4934 — Bounded diffusion.** `src/tortoise_extended/expressions/diffusion.py` (new);
+  `tests/test_diffusion.py` (new); `docs/api/graph-traversal.md`,
+  `docs/api/pathfinding.md`, `docs/architecture/design-decisions.md`, `CHANGELOG.md`.
+  - `async def diffuse_scores(node_model, edge_model, *, seeds: Mapping[UUID, float],
+    iterations: int = 5, damping: float = 0.85, namespace: str | None = None,
+    using_db=None) -> dict[UUID, float]` — fixed-iteration propagation built with
+    `RecursiveCTE` (iteration counter in the recursive term, no convergence loop);
+    parameterized seeds; soft-delete/namespace predicates through the shipped helpers
+    (byte-identical SQL for models without the columns); edge `weight` when present else
+    `1.0`; `GraphTraversalError` on `iterations < 1`, `damping` outside `[0, 1]` or empty
+    seeds. Documentation carries the raw-SQL pattern beside the helper; community detection
+    stays parked (§I.4-10). Slices: (1) helper + tests; (2) docs + `CHANGELOG.md`.
+
+- **4935 — Opclass cross-check.** `src/tortoise_extended/indexes/_opclass.py` (new),
+  `src/tortoise_extended/indexes/hnsw_index.py`, `tests/test_hnsw_index.py`;
+  second slice `docs/api/indexes.md`, `CHANGELOG.md`.
+  - Mapping: `vector_*` ↔ `VectorField` (`vector_type="vector"`); `halfvec_*` ↔
+    `VectorField(vector_type="halfvec")` (the field ships a halfvec column type, so the
+    family is matched from its `vector_type`); `sparsevec_*` ↔ `SparseVectorField`; `bit_*`
+    ↔ `BitVectorField`. (Corrected 2026-12-24 while implementing: the note above originally
+    read "`halfvec_*` has no shipped field"; `VectorField.vector_type` accepts `"halfvec"`
+    and `tests/test_pg_integration.py` already declares a halfvec `VectorField` with
+    `halfvec_cosine_ops`.)
+  - Hook point: `HNSWIndex.get_sql` / `IVFFlatIndex.get_sql` after
+    `resolve_expressions(model)`, so only real model fields are cross-checked; raw
+    expression indexes (no field object) are skipped; each field in a mixed-type index is
+    validated against its own field class. Mismatch raises `IndexDefinitionError` naming the
+    field, field class, `dist_metric` and the allowed metrics; valid combinations unchanged;
+    no write-time field check changes.
+  - Slices: (1) `indexes/_opclass.py` + `indexes/hnsw_index.py` + `tests/test_hnsw_index.py`;
+    (2) `docs/api/indexes.md` + `CHANGELOG.md`.
+
+### AF.3 Verification and follow-up gating
+
+- Docs-only rows (4920–4922, 4924, 4928, 4929, 4936–4938) and the status-alignment edits are
+  complete on inspection; no `.py` changed, so no CLI gate applies beyond the docs link/anchor
+  checks noted above.
+- **Build round 2026-12-24 (ready recorded for rows 4959–4968):** build rows 4959–4961
+  (TenantMixin; document/chunk primitives; consistency helpers) and 4963–4968 (guards,
+  observability, multivector, edge vectors, diffusion, opclass cross-check) landed with tests
+  and docs in the 0.7.0 release. Row 4962 (content-hash invalidation helpers) is **not
+  built** — its slices remain pending a fresh explicit ready; `docs/guides/caching.md` keeps
+  the "designed, gated" section and CHANGELOG does not claim it.
+- Test files over the 600-line rule were split without changing assertions or counts:
+  `tests/test_document_consistency.py` (+ `test_document_consistency_live.py`,
+  `_document_consistency_cases.py`; 47 tests) and `tests/test_diffusion.py`
+  (+ `test_diffusion_live.py`, `_diffusion_cases.py`; 54 tests).
+- The earlier gated design rows (4923, 4925–4935) are superseded by their build rows; nothing
+  further is dispatchable without a fresh ready (rule 8).

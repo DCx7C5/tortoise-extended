@@ -264,6 +264,34 @@ commitments.
      or running a full-vector index at 50M+ rows "because accuracy".
      `VectorField` is storage-only today; a quantization-aware index would
      need dual-column modeling, so this stays application-side for now.
+   - **Shipped 2026-12-24 (`plan.md` §AF OD-16 / row 4932):** multi-vector /
+     late-interaction (ColBERT-style max-sim) is an application-side recipe
+     over a companion token table (documented in
+     [VectorField](../api/vector-field.md#multi-vector-late-interaction-max-sim-recipe))
+     plus the pure stdlib `max_sim` scorer in
+     `tortoise_extended.expressions.multivector` (no `numpy`); storage shapes are
+     unchanged (`VectorField` remains single-vector).
+   - **Shipped 2026-12-24 (§AF OD-17 / row 4933):** edge vectors are a
+     documented recipe (`VectorField` on an `Edge` subclass, in
+     [Models](../api/models.md#graph-endpoint-rules-and-orphan-cleanup)) plus the
+     opt-in `edge_vector_scores` helper in
+     `tortoise_extended.expressions.graph_vector_search` (one parameterized
+     queryset query; soft-delete/namespace-aware when the edge model declares
+     the columns); `Edge` stays not soft-delete-capable by default.
+   - **Shipped 2026-12-24 (§AF OD-15 / row 4931):** observability hooks are
+     opt-in only — an in-core `tortoise_extended.observability` module with a
+     frozen `RetrievalEvent`, a `ContextVar`-backed hook setter
+     (`set_retrieval_hook` / `get_retrieval_hook`), a `recall_at_k` pure
+     helper, and `emit_retrieval_event` that no-ops when no hook is installed
+     and catches/logs hook exceptions. No tokenizer, no hard dependency, and
+     no automatic instrumentation of retrieval helpers. Supersedes the §I.4
+     item 7 deferral with `plan.md` §AF.
+   - **Shipped 2026-12-24 (§AF OD-14 / row 4930):** cost/latency guardrails are
+     opt-in — `tortoise_extended.guards` ships a `QueryBudget` value object
+     plus `apply_statement_timeout` (transaction-scoped
+     `set_config('statement_timeout', …)`); defaults, query builders and
+     caching are untouched, and there is no token estimation. Supersedes the
+     §I.4 item 7 deferral with `plan.md` §AF.
 
 2. **Graph algorithms** — PageRank, community detection, and shortest-path
    variants are all expressible as recursive SQL (our `RecursiveCTE`
@@ -277,6 +305,13 @@ commitments.
      what recursive SQL does in place.
    - Decision: add algorithm helpers only if a concrete use case needs
      them; keep raw `RecursiveCTE` as the escape hatch.
+   - **Shipped 2026-12-24 (`plan.md` §AF OD-18 / row 4934):** bounded
+     fixed-iteration diffusion in
+     `tortoise_extended.expressions.diffusion.diffuse_scores` — one recursive CTE
+     (iteration counter in the recursive term, parameterized seeds, edge `weight`
+     when declared, soft-delete/namespace predicates via the shipped helpers)
+     beside the documented raw-SQL pattern; community detection remains parked
+     (`plan.md` §I.4 item 10).
 
 3. **Streaming ingestion** — COPY is bulk-throughput king for well-formed
    batches; row-wise streaming gives low latency with per-row control.
@@ -295,11 +330,43 @@ commitments.
    - **Anti-pattern:** "hoping the correct WHERE is written in every SQL
      query" — one missed filter leaks a tenant's rows; RLS is a last line
      of defense, not a replacement for correct queries.
-   - Not built yet: no code in this package enforces RLS or sets the tenant
-     GUC; a `TenantMixin` + policy-generation helper and tenant-scoped
-     `QuerySet`/traversal helpers are explicitly deferred to a separate
-     decision, and `VectorField`/ltree columns must participate in policies
-     too.
+   - Not built by the library: no code in this package enforces RLS or sets
+     the tenant GUC; `VectorField`/ltree columns participate in policies like
+     any other column, and the recipe stays manual.
+   - **Decided 2026-12-24 (`plan.md` §AF OD-8 / row 4923), shipped:**
+     `TenantMixin` (plain field-only mixin declaring no fields; `tenant_key` names
+     the model's tenant column) + `for_tenant()` (lazy `cls.filter(**{tenant_key:
+     tenant})`, explicit call only, never implicit filtering, overrides no
+     `save()`/`delete()`, no GUC/RLS policy/partition DDL). Explicit
+     `FieldDefinitionError` when `tenant_key` is unset/unknown or the value is blank
+     or not a string. The tenant-scoped index and partitioning guidance is documented in
+     [Tenant Security & Row Level Security](../guides/tenant-security.md#tenant-scoped-indexes-and-partitioning)
+     and the reference in [API → Models](../api/models.md#tenantmixin--explicit-tenant-scoped-reads).
+
+5. **Document/chunk layer** — opt-in, field-only document and chunk columns for
+   RAG applications (`DocumentMixin`, `ChunkMixin`, `BaseDocument`, `BaseChunk`
+   in `tortoise_extended.models`; no vector column, no FK, no blob store, no
+   auto-embedding). Practice: embeddings stay in your chunk subclass and are
+   generated by application code; parent/chunk consistency is explicit — never a
+   save/delete hook.
+   - **Shipped 2026-12-24 (`plan.md` §AF OD-11 / row 4925):** the four model
+     primitives in `models/document.py`, exported from `tortoise_extended.models`
+     ([API → Models](../api/models.md#documentchunk-layer--documentmixin-chunkmixin-basedocument-basechunk)).
+   - **Shipped 2026-12-24 (`plan.md` §AF OD-12 / row 4926):** explicit async
+     consistency helpers in `models/document.py` (imported from the module, not
+     `tortoise_extended.models`): `reparent_chunks()` (one parameterized
+     `UPDATE … WHERE id IN (…)`, bounded at 10 000 ids) and
+     `soft_delete_document()` (stamps the projected `deleted_at` column on the
+     document and its chunks in one transaction via queryset `update()`; never a
+     hard `DELETE`). No automatic hooks; `FieldDefinitionError` on invalid
+     models/arguments
+     ([API → Models](../api/models.md#consistency-helpers-explicit--no-hooks)).
+   - **Designed, gated 2026-12-24 (`plan.md` §AF OD-13 / row 4927):**
+     content-hash invalidation — `content_digest()`, `update_chunk_content()`
+     and `stale_chunks()` helpers over `content_hash` (the SHA-256 hex column
+     both mixins already declare), invalidating cache-backed fields through
+     `cached_invalidate` / `CachedFieldsMixin`; not implemented yet
+     ([Caching guide → Content-change invalidation](../guides/caching.md#content-change-invalidation-designed-gated)).
 
 ### What We Won't Do
 
@@ -311,3 +378,10 @@ commitments.
 5. **Quantization storage formats** — pgvector's `halfvec`/`bit` need
    dual-column modeling and are application decisions; `VectorField`
    remains full-precision storage
+6. **In-core embedding / LLM helper implementations** — `BaseEmbeddingAdapter`
+   and `BaseLLMAdapter` are structural protocols only (decision 2026-12-24,
+   `plan.md` §AF row 4924); the package ships no in-database AI helpers and
+   never calls an adapter for you
+7. **Automatic tenant filtering, RLS policy generation or partition
+   management** — opt-in helpers only (rows 4923 / 4928); the RLS recipe,
+   tables and partitions stay application-owned

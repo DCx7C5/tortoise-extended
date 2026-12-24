@@ -107,6 +107,50 @@ shape, so it can be passed directly to the hook:
 See [Hybrid Retriever](../api/hybrid-retriever.md) for the full search and
 fusion contract.
 
+## In-database embedding and LLM adapters (recipe)
+
+`BaseEmbeddingAdapter` and `BaseLLMAdapter` are P3/niche structural contracts only — the
+package ships no implementation, and nothing in core calls them (decision 2026-12-24,
+`plan.md` §AF row 4924). If your database offers an embedding or generation extension, or you
+call an external model, keep the adapter in application code and pass the results into the
+retrieval layer yourself:
+
+```python
+from collections.abc import Sequence
+
+from tortoise_extended import BaseEmbeddingAdapter, BaseLLMAdapter
+
+
+class MyEmbedder:  # structurally a BaseEmbeddingAdapter
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        rows = await my_db_client.query(...)  # your extension client or HTTP call
+        return [row.vector for row in rows]
+
+
+class MyLLM:  # structurally a BaseLLMAdapter
+    async def complete(self, prompt: str, *, max_tokens: int = 256) -> str:
+        return await my_llm_client.generate(prompt, max_tokens=max_tokens)
+
+
+async def embed_and_store(
+    chunks: list[Chunk], embedder: BaseEmbeddingAdapter
+) -> None:
+    vectors = await embedder.embed([c.content for c in chunks])
+    for chunk, vector in zip(chunks, vectors, strict=True):
+        chunk.embedding = vector
+        await chunk.save(update_fields=["embedding"])
+```
+
+- The package never invokes an adapter for you: embedding generation is a write-time
+  application step, and `HybridSearch`, `GraphVectorSearch` and `HybridRetriever` only consume
+  the stored vector columns (see
+  [Design Decisions → What We Won't Do](../architecture/design-decisions.md#what-we-wont-do)).
+- No new core dependency, no extension in `lifecycle.EXTENSIONS`, nothing in the Docker init;
+  the client library behind your adapter stays yours to install.
+- Invalidation on content change: store a content hash on the chunk and re-embed explicitly
+  when it drifts — design note and gated helper in `plan.md` §AF (row 4927; see
+  [Future Considerations](../architecture/design-decisions.md#potential-enhancements)).
+
 ## Guarantees
 
 - **No hard dependencies.** `adapters` imports only the standard library
@@ -129,3 +173,6 @@ fusion contract.
 | Apache AGE / pgGraph (specialized graph engine) | Not integrated — recorded ruling: plain tables + recursive CTEs are the deliberate design ([Why No Apache AGE?](../architecture/design-decisions.md#why-no-apache-age), [From Apache AGE](migration.md#from-apache-age)). Use `BaseGraphEngineAdapter` as an escape hatch only. |
 | In-database embeddings / LLM calls | P3 / niche — opt-in protocol only (`BaseEmbeddingAdapter`, `BaseLLMAdapter`), never a hard dependency. |
 | `pg_stat_statements` | Docs-only — not installed; setup and query recipe in [Performance Tuning](performance.md#statement-statistics-with-pg_stat_statements-opt-in-not-installed). |
+| `auto_explain` | Docs-only — not installed; plan-logging recipe in [Performance Tuning](performance.md#plan-logging-with-auto_explain-opt-in-not-installed). |
+| `unaccent` / `fuzzystrmatch` | Optional only — not installed; FTS-quality recipes in [Full-Text Search](../api/full-text-search.md#optional-fts-quality-extensions-unaccent-fuzzystrmatch). |
+| `pgvectorscale` / `VectorChord` / `pgvecto.rs` / `pg_vectorsearch` (vector index extensions) | Optional only — not integrated; pgvector is the only vector index engine targeted. Raw-SQL DDL escape hatch only; see [Future-Proofing Guide §2](../../TORTOISE_EXTENDED_FUTURE.md). |

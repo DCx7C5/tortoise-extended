@@ -71,6 +71,26 @@ precision `vector` columns, the `sparsevec_*` metrics index a `SparseVectorField
 column (`sparsevec(N)`), and `bit_hamming_ops` / `bit_jaccard_ops` index a
 `BitVectorField` column (`bit(N)`).
 
+### Field-class cross-check
+
+`HNSWIndex.get_sql()` (and `IVFFlatIndex.get_sql()`) cross-check each real
+model field participating in the index against `dist_metric` after resolving
+the index expressions, raising `IndexDefinitionError` naming the field, its
+field class, the `dist_metric`, and the metrics that field class accepts:
+
+| Field class | Accepted operator-class family |
+|-------------|--------------------------------|
+| `VectorField` (default, `vector_type="vector"`) | `vector_*` |
+| `VectorField(vector_type="halfvec")` | `halfvec_*` |
+| `SparseVectorField` | `sparsevec_*` |
+| `BitVectorField` | `bit_*` |
+
+- Raw expression indexes (no field object) are skipped, and each field of a
+  mixed-type index is validated against its own field class.
+- Valid combinations are unchanged; write-time field checks are not affected.
+- The check runs at DDL generation (`get_sql`), so the error names the
+  offending field before PostgreSQL rejects the operator class.
+
 ### Usage
 
 ```python
@@ -178,7 +198,9 @@ IVFFlatIndex(
 `IVFFlatIndex` accepts only the operator classes pgvector publishes for IVFFlat:
 `vector_l2_ops`, `vector_ip_ops`, `halfvec_l2_ops`, `halfvec_ip_ops` and `bit_hamming_ops`
 (bit columns only — no `bit_jaccard_ops`, no `sparsevec_*_ops`). Any other value raises
-`IndexDefinitionError` at construction. pgvector itself also supports cosine IVFFlat, but this
+`IndexDefinitionError` at construction. The same field-class cross-check as `HNSWIndex`
+applies at `get_sql`: e.g. `halfvec_l2_ops` requires a `VectorField(vector_type="halfvec")`,
+`bit_hamming_ops` requires a `BitVectorField`. pgvector itself also supports cosine IVFFlat, but this
 library deliberately does not — if you need one, create it with raw SQL and pair it with
 `CosineDistance`.
 
@@ -438,6 +460,96 @@ match it.
 For `tsvector` full-text search, upstream `GinIndex` is documented in
 [Full-Text Search](full-text-search.md) (import at line 19, usage at line 43).
 
+### Soft-deleted rows and recall
+
+Soft-delete filtering is applied by the **query** (`deleted_at IS NULL`), not by the ANN
+index. HNSW still indexes soft-deleted rows until vacuum cleans the dead tuples, and a
+filtered ANN scan returns fewer rows the more selective the filter is: pgvector documents
+that with HNSW's default `hnsw.ef_search` of 40 and a filter matching 10% of rows only about
+4 rows match on average. Decision (2026-12-24, `plan.md` §AF OD-7 / row 4922): post-filtering
+stays and the recall trade-off is documented; no tombstone protocol is planned, and `Edge`
+remains not soft-delete-capable by default.
+
+- **Partial HNSW index on the live rows** — `SoftDeleteModel` / `SoftDeleteQuerySet` default
+  queries always carry `deleted_at IS NULL`, so a partial index with that predicate is used by
+  them (raw DDL; upstream `PartialIndex` cannot express `IS NULL`):
+
+  ```sql
+  CREATE INDEX CONCURRENTLY ix_documents_embedding_live
+  ON documents USING hnsw (embedding vector_cosine_ops) WHERE deleted_at IS NULL;
+  ```
+
+  A row soft-deleted later leaves the partial index on its `UPDATE` (dead tuples can still
+  limit results until vacuum); `with_deleted()` / `only_deleted()` do not match the predicate
+  and do not use that index.
+- **Iterative scans** — let the index keep scanning when the filter discards candidates (next
+  section).
+- **Models without a `deleted_at` column** are unaffected: their SQL is unchanged and no
+  partial-index predicate applies.
+
+## Filtered vector search (iterative scans)
+
+Approximate indexes apply `WHERE` filters **after** the index scan (pgvector README). pgvector
+0.8.0+ adds **iterative index scans** that keep scanning the index until enough rows pass the
+filter or a cap is reached. The repository pins pgvector 0.8.6
+(`docker/postgres-ext/scripts/00-extensions.sql`); these are optional session GUCs — nothing
+in tortoise-extended sets them.
+
+```sql
+-- Per query: SET LOCAL is scoped to the transaction (reset at COMMIT/ROLLBACK).
+BEGIN;
+SET LOCAL hnsw.iterative_scan = relaxed_order;   -- off (default) | relaxed_order | strict_order
+-- or for IVFFlat (no strict_order mode):
+-- SET LOCAL ivfflat.iterative_scan = relaxed_order;
+SELECT id, embedding <=> $1::vector AS distance
+FROM documents
+WHERE deleted_at IS NULL AND namespace = $2
+ORDER BY distance
+LIMIT 10;
+COMMIT;
+```
+
+| GUC | Values / default (pgvector 0.8.6) | Notes |
+|---|---|---|
+| `hnsw.iterative_scan` | `off` (default), `relaxed_order`, `strict_order` | `strict_order` returns exact distance order; `relaxed_order` may return rows slightly out of order but gives better recall |
+| `ivfflat.iterative_scan` | `off` (default), `relaxed_order` | IVFFlat has no `strict_order` mode |
+| `hnsw.max_scan_tuples` | default `20000` | max tuples visited by iterative scans; approximate — the initial scan is unaffected. Raise `hnsw.scan_mem_multiplier` instead when raising this stops helping |
+| `hnsw.scan_mem_multiplier` | default `1` (× `work_mem`) | memory cap for iterative scans |
+| `ivfflat.max_probes` | default `32768` (the `lists` cap) | max probes for iterative scans; when lower than `ivfflat.probes`, `ivfflat.probes` is used |
+
+- **Strict ordering under `relaxed_order`:** wrap the query in a materialized CTE and sort its
+  output: `WITH relaxed AS MATERIALIZED (SELECT ... ORDER BY distance LIMIT 5) SELECT * FROM
+  relaxed ORDER BY distance + 0` (`+ 0` is required on PostgreSQL 17+). For distance filters,
+  put the filter outside the materialized CTE so the scan sees `ORDER BY ... LIMIT` alone.
+- **Re-rank / over-fetch:** request more candidates than you display (e.g. `LIMIT 100`) and
+  re-rank or filter app-side; when `strict_order` is off, re-sort by the returned distance.
+- **Widen the basic knobs first:** `SET LOCAL hnsw.ef_search = 64` (default 40) or
+  `SET LOCAL ivfflat.probes = 10` (default 1) raise recall on the first scan before iterative
+  scans are needed.
+- **Selective filters may prefer an exact plan:** a btree index on the filter column (or a
+  composite `(tenant_id, ...)` index — see
+  [Tenant Security & RLS → Tenant-scoped indexes and partitioning](../guides/tenant-security.md#tenant-scoped-indexes-and-partitioning))
+  serves exact nearest-neighbour over a small candidate set, and the planner may pick a
+  sequential scan + sort (exact) instead of the ANN index. Check `EXPLAIN (ANALYZE, BUFFERS)`
+  before assuming the ANN index is the access path.
+- **Soft delete:** `deleted_at IS NULL` is a post-filter like any other — combine a partial
+  index on the live rows with iterative scans (see above and
+  [Soft-deleted rows and recall](#soft-deleted-rows-and-recall)).
+- **Scope of these claims:** the GUC names, defaults and semantics mirror the pgvector 0.8.6
+  README and source (`src/hnsw.c`, `src/ivfflat.c`); the test suite does not measure recall
+  and sets none of these settings.
+
+### Other vector index extensions (optional, not integrated)
+
+pgvector is the only vector index engine this package targets — `HNSWIndex` / `IVFFlatIndex`
+emit pgvector DDL only. Other options stay optional and non-integrated: `pgvectorscale`
+(StreamingDiskANN), `VectorChord` / `pgvecto.rs` successors and `pg_vectorsearch` (PRISM) are
+listed in the [Future-Proofing Guide §2](../../TORTOISE_EXTENDED_FUTURE.md). None is added to
+`lifecycle.EXTENSIONS` or the Docker init scripts, and none is exercised by this repository's
+gate. If you adopt one, create its indexes with raw SQL DDL (migration `RunSQL` or
+`connections.get(...).execute_query(...)`, the same escape hatch as the partial-index recipe)
+— no `Meta.indexes` class is provided.
+
 ---
 
 ## Comparison
@@ -506,5 +618,7 @@ operations = [
 - HNSW indexes are created with the table
 - IVFFlat indexes require data to exist
 - Both indexes are approximate (not exact)
-- Recall improves with more resources (memory, build time)
+- Recall improves with more resources (memory, build time) and, for filtered queries, with
+  iterative scans / wider `ef_search` / `probes` (see
+  [Filtered vector search (iterative scans)](#filtered-vector-search-iterative-scans))
 - Distance metric must match query filter (cosine query → cosine index)

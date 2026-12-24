@@ -191,3 +191,12 @@ path = await shortest_path(
 - `namespace` is optional (`None` = unscoped); a blank string raises
   `GraphTraversalError`, and models without a `namespace` column keep their
   SQL unchanged
+
+## See also — score diffusion
+
+[`diffuse_scores`](graph-traversal.md#diffusion-diffuse_scores) in
+`tortoise_extended.expressions.diffusion` propagates seed scores over a
+node/edge model in bounded fixed iterations (personalized-PageRank-style,
+one recursive CTE with an iteration counter) — use it alongside these
+pathfinding helpers when you need ranked propagation rather than a single
+path or cycle list.

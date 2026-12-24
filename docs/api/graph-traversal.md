@@ -184,3 +184,89 @@ traversal = GraphTraversal(UnifiedEntity, Relationship, node_key="uid")
   fields (or a non-UUID key against UUID endpoint columns) raise `GraphTraversalError`
 - `namespace` is bound as a query parameter (`$N`), never interpolated; a blank
   value raises `GraphTraversalError` at construction
+
+## Diffusion (`diffuse_scores`)
+
+Fixed-iteration, personalized-PageRank-style score propagation over the same
+node/edge models, in one recursive CTE — no convergence loop, no Python-side
+iteration between queries. Imported from
+`tortoise_extended.expressions.diffusion`:
+
+```python
+from tortoise_extended.expressions.diffusion import diffuse_scores
+
+scores = await diffuse_scores(
+    Entity,
+    Relationship,
+    seeds={seed.pk: 1.0},
+    iterations=5,
+    damping=0.85,
+    namespace="shop",
+)
+ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+```
+
+### Signature
+
+```python
+async def diffuse_scores(
+    node_model: type[Model],
+    edge_model: type[Model],
+    *,
+    seeds: Mapping[UUID, float],
+    iterations: int = 5,
+    damping: float = 0.85,
+    namespace: str | None = None,
+    using_db: BaseDBAsyncClient | None = None,
+) -> dict[UUID, float]
+```
+
+### Recurrence
+
+Let `s_0(v) = seeds[v]` for each live, in-namespace seed node (all other nodes
+start at `0`). For each iteration `t = 1 .. iterations`:
+
+```text
+s_t(v) = damping * sum_{u -> v} s_{t-1}(u) * w(u, v) / W(u)
+```
+
+`u -> v` ranges over `u`'s live outgoing edges (`source_id -> target_id`,
+directed — `is_bidirectional` is not interpreted) whose target node is live
+and in the requested namespace; `W(u)` is the sum of those same edges'
+weights. When the edge model declares no `weight` column, `w = 1.0` and `W(u)`
+is the live out-degree. The returned score per node is the sum over all
+iterations including the base term:
+
+```text
+score(v) = sum_{t=0}^{iterations} s_t(v)
+```
+
+Scores are **not rounded** (PostgreSQL `double precision` sums).
+
+### Notes
+
+- **Parameterized:** seed UUIDs and seed scores are bound as `$N` parameters,
+  never interpolated.
+- **Soft-delete & namespace:** the predicates come from the shipped helpers
+  (`_soft_delete.py`, `_edge_filter.py`) and are emitted only when the models
+  project those columns — models without them produce the same SQL as before
+  (none). Both seeds/reached nodes and the edge join are filtered.
+- **Validation (`GraphTraversalError`):** `iterations` must be a positive
+  `int` (`bool` rejected); `damping` a finite number in `[0, 1]`; `seeds`
+  non-empty with `UUID` keys and finite numeric scores; `namespace` non-blank;
+  the edge model must declare `source_id` / `target_id`.
+- **Escape hatch:** a different normalization or teleport term is a raw
+  `RecursiveCTE` statement; community detection is intentionally not part of
+  this helper (`plan.md` §I.4 item 10).
+- Related shortest-path/cycle helpers: [Pathfinding](pathfinding.md).
+
+## Edge vectors
+
+To score the edges incident to one node by vector similarity, annotate the
+pgvector distance on the edge model via
+[`edge_vector_scores`](graph-vector-search.md#edge-vectors) (one parameterized
+queryset query — no raw SQL): declare a `VectorField` on an `Edge` subclass
+and call `await edge_vector_scores(Relationship, node_id=..., query_embedding=...)`.
+`Edge` stays not soft-delete-capable by default; the helper honours a
+`deleted_at` / `namespace` column when the edge model declares one and leaves
+the traversal SQL above byte-identical.

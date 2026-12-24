@@ -32,6 +32,13 @@ Full parameter, operator-class and DDL reference: [Indexes](../api/indexes.md).
   [operator-class table](../api/indexes.md#distance-metrics)).
 - Rebuild live tables with `CREATE INDEX CONCURRENTLY` / `DROP INDEX CONCURRENTLY` (cannot run
   inside a transaction block) — see [Indexes → Creating Indexes](../api/indexes.md#creating-indexes).
+- **Filtered queries lose results (post-filtering):** pgvector applies `WHERE` filters *after*
+  the index scan, so a selective filter (or `deleted_at IS NULL` over many soft-deleted rows)
+  returns fewer hits than `LIMIT`. Widen `ef_search`/`probes`, enable pgvector 0.8 iterative
+  scans (`SET LOCAL hnsw.iterative_scan = relaxed_order` / `ivfflat.iterative_scan =
+  relaxed_order`) or add a partial index for the common predicate — full recipe and caps in
+  [Indexes → Filtered vector search (iterative scans)](../api/indexes.md#filtered-vector-search-iterative-scans)
+  and [Soft-deleted rows and recall](../api/indexes.md#soft-deleted-rows-and-recall).
 
 ### Query Optimization
 
@@ -65,6 +72,13 @@ entities = (
 
 (The distance has to be annotated because a filter name is not an orderable field; the later
 snippets on this page assume those two imports.)
+
+For filtered vector queries the `WHERE` clause is applied after the ANN scan. A highly
+selective filter can be faster **and exact** as a btree lookup on the filter column plus a
+sort, or a sequential scan — check `EXPLAIN (ANALYZE, BUFFERS)` before assuming the ANN index
+is the access path, and see
+[Indexes → Filtered vector search (iterative scans)](../api/indexes.md#filtered-vector-search-iterative-scans)
+for the iterative-scan settings.
 
 ### Batch Operations
 
@@ -124,10 +138,15 @@ Common graph access patterns and the index that serves each:
 | `HybridSearch` vector branch / `GraphVectorSearch` | `HNSWIndex` / `IVFFlatIndex` with the matching `dist_metric` | see [Vector Search Optimization](#vector-search-optimization) |
 | `HybridSearch` full-text branch (`t.<text_field>_tsv`) | upstream `GinIndex` on the `tsvector` column | see [Full-Text Search](../api/full-text-search.md) |
 | `pg_trgm` similarity filters / KNN distance ordering | `TrigramIndex` — GIN for boolean filters, GiST for `<->` ordering | see [Trigram and fuzzy text matching](#text-and-trigram-optimization) |
+| Tenant-scoped reads under RLS (`tenant_id = ...` / `namespace = ...`) | composite btree with the tenant key first, then the filter/order columns; partial indexes for fixed literals | see [Tenant Security & RLS → Tenant-scoped indexes and partitioning](tenant-security.md#tenant-scoped-indexes-and-partitioning) |
 
 Soft-deleted rows are filtered in the query (`deleted_at IS NULL`); a partial index for that
 predicate needs raw DDL (upstream `PartialIndex` cannot express `IS NULL`) — recipe in
 [Indexes → Partial and expression indexes](../api/indexes.md#partial-and-expression-indexes-upstream).
+Because the ANN index still holds soft-deleted rows until vacuum, filtered vector searches on
+tables with many soft deletions are a recall trade-off — see
+[Indexes → Soft-deleted rows and recall](../api/indexes.md#soft-deleted-rows-and-recall) and
+[Filtered vector search (iterative scans)](../api/indexes.md#filtered-vector-search-iterative-scans).
 
 ### Depth Limiting
 
@@ -152,6 +171,26 @@ neighbors = await traversal.neighbors(node_id=entity.id, max_depth=10)
 # Good: Limited depth
 neighbors = await traversal.neighbors(node_id=entity.id, max_depth=2)
 ```
+
+**Defaults reviewed 2026-12-24 (`plan.md` §AF OD-1 / row 4920): unchanged.** The permissive
+defaults listed above stay as they are (changing them would be a behaviour break); cap
+`max_depth` / `max_hops` at the call site and treat results at 5+ hops as a red flag.
+
+**Early termination (decided 2026-12-24, OD-10 / row 4921): no dedicated API.** There is no
+early-termination parameter on `GraphTraversal`, `pathfinding` or the `Graph` facade — bound
+the walk and stop app-side, or drop to a raw `RecursiveCTE` whose **recursive term** carries
+the prune predicate (a terminal-node condition, a visited-set filter or a node budget):
+
+```sql
+-- recursive term of a hand-built RecursiveCTE: prune inside the term, keep the depth bound
+WHERE e.source_id = walk.id
+  AND walk.depth < $1
+  AND NOT coalesce(n.stop, false)
+```
+
+Keep the recursive CTE parameterized and soft-delete / namespace predicates inside the term
+just like the shipped builders do (see [Recursive CTE](../api/recursive-cte.md) and
+[Graph Traversal](../api/graph-traversal.md)).
 
 ### When to Switch
 
@@ -235,6 +274,92 @@ scored = (
   with the distance filters (`[pattern, threshold]`) or by filtering the annotated score.
 - `TrigramIndex` is declared in `Meta.indexes` like the other index types; see
   [Indexes](../api/indexes.md#trigramindex) for DDL and requirements.
+
+### Optional FTS quality: `unaccent` and `fuzzystrmatch`
+
+Neither extension is installed by tortoise-extended (never in `lifecycle.EXTENSIONS` or the
+Docker init). Both are PostgreSQL-contributed and marked *trusted*, so a non-superuser with
+`CREATE` on the database can install them from a migration:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS unaccent;
+CREATE EXTENSION IF NOT EXISTS fuzzystrmatch;
+```
+
+**`unaccent` — diacritic-insensitive search.** It strips accents from lexemes; put it in a
+text search configuration so the explicit config name keeps `to_tsvector` immutable:
+
+```sql
+CREATE TEXT SEARCH CONFIGURATION en_unaccented (COPY = english);
+ALTER TEXT SEARCH CONFIGURATION en_unaccented
+    ALTER MAPPING FOR hword, hword_part, word WITH unaccent, english_stem;
+
+-- PostgreSQL's documented example: accented text matches the unaccented query
+SELECT to_tsvector('en_unaccented', 'Hôtel de la Mer') @@ to_tsquery('en_unaccented', 'Hotels');
+```
+
+The `unaccent(text)` function itself is **not immutable** (its dictionary is looked up at run
+time), so PostgreSQL rejects it directly in an index expression or generated column. Wrap it
+in an `IMMUTABLE` SQL function pinning the dictionary, then index the same expression:
+
+```sql
+CREATE OR REPLACE FUNCTION immutable_unaccent(txt text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS
+$$ SELECT unaccent('public.unaccent', txt) $$;  -- schema-qualify to your install schema
+
+CREATE INDEX ix_documents_title_unaccent
+ON documents USING gin (to_tsvector('english', immutable_unaccent(title)));
+```
+
+**`fuzzystrmatch` — phonetic and edit-distance matching.** Complements `pg_trgm` (which stays
+the indexable fuzzy path): `levenshtein` / `levenshtein_less_equal` score typo distance
+(arguments up to 255 characters; the `_less_equal` form stops early once `max_d` is
+exceeded), and `daitch_mokotoff` returns `text[]` phonetic codes matched with `&&` (GIN
+indexable; suited to non-English names). `soundex`, `difference`, `metaphone`, `dmetaphone`
+and `dmetaphone_alt` do **not** work well with multibyte (UTF-8) encodings — avoid them for
+non-ASCII data.
+
+```sql
+-- the candidate set is bounded by a primary filter; distance only orders/prunes it
+SELECT id, title
+FROM documents
+WHERE tenant_id = $1 AND levenshtein(code, $2) <= 2
+ORDER BY levenshtein(code, $2)
+LIMIT 10;
+```
+
+A function call like `levenshtein(code, $2) <= 2` cannot use a btree index unless the value is
+stored in a generated column or compared against a constant expression index; narrow with
+`pg_trgm` or FTS first and let fuzzystrmatch rank or prune the small candidate set. FTS-side
+notes: [Full-Text Search → Optional FTS-quality extensions](../api/full-text-search.md#optional-fts-quality-extensions-unaccent-fuzzystrmatch).
+
+## Cost and latency guardrails (opt-in)
+
+`tortoise_extended.guards` is an opt-in pair of helpers — nothing in the core query builders
+applies a budget or timeout on its own, and defaults are unchanged:
+
+```python
+from tortoise_extended.exceptions import FieldDefinitionError
+from tortoise_extended.guards import QueryBudget, apply_statement_timeout, validate_budget
+
+budget = validate_budget(max_hops=3, max_results=20, statement_timeout_ms=500)
+
+async with in_transaction() as conn:
+    await apply_statement_timeout(conn, budget)  # or apply_statement_timeout(conn, 500)
+    rows = await run_bounded_query(conn, budget)
+```
+
+- `QueryBudget` is a frozen, slotted dataclass with optional `max_hops`, `max_depth`,
+  `max_results` and `statement_timeout_ms` (`int | None = None`); `validate_budget(...)`
+  rejects bools, non-ints and non-positive values with `FieldDefinitionError` naming the field
+  and value. Constructing `QueryBudget` directly does not validate.
+- `apply_statement_timeout(connection, budget_or_ms)` executes the parameterized SQL
+  `SELECT set_config('statement_timeout', $1, true)` with the duration bound as a parameter
+  (for example `"500ms"`) — transaction-scoped, so it resets automatically at
+  `COMMIT` / `ROLLBACK`. It never interpolates the number into SQL.
+- The helpers only validate and set the timeout; enforcing `max_hops` / `max_depth` /
+  `max_results` stays in your own query code (and in the traversal keyword arguments). There
+  is no token estimation and no caching layer.
 
 ## Connection Pool Tuning
 
@@ -458,6 +583,80 @@ SELECT pg_stat_statements_reset();
   tracked with call counts and timings — you get the statement shape, not the bound literals.
 - Never add it to `lifecycle.EXTENSIONS` (that `CREATE EXTENSION` runs unconditionally at setup
   and fails without the preload) or to the Docker init.
+
+### Plan logging with `auto_explain` (opt-in, not installed)
+
+`auto_explain` is **not** installed or preloaded by tortoise-extended either (same reason as
+`pg_stat_statements`: it is a server-level module). It logs the execution plan of slow
+statements automatically — useful for catching a graph or hybrid query that only misbehaves in
+production. Load it per session (superuser, no restart) or through the preload list:
+
+```ini
+# postgresql.conf (server-level; requires a restart)
+shared_preload_libraries = 'pg_stat_statements,auto_explain'
+```
+
+```sql
+-- session-level alternative (superuser; requires no restart)
+LOAD 'auto_explain';
+
+-- nothing is logged until a threshold is set (default -1 = disabled); 0 logs every statement
+SET auto_explain.log_min_duration = '250ms';
+
+-- EXPLAIN ANALYZE output; per-node timing runs for ALL statements, not just logged ones
+SET auto_explain.log_analyze = on;
+SET auto_explain.log_timing = off;              -- row counts without per-node clock overhead
+SET auto_explain.log_nested_statements = on;    -- statements inside functions (off = top-level only)
+SET auto_explain.log_parameter_max_length = 0;  -- default -1 logs bound parameter values in full
+```
+
+- All `auto_explain.*` settings are superuser-only; the module exposes no SQL functions.
+- **Sensitivity:** `auto_explain.log_parameter_max_length` defaults to `-1`, which logs bound
+  parameter values **in full** — set `0` (or a byte cap) when tenant ids or query text are
+  sensitive (compare the `pg_stat_statements` note above: it never shows bound values).
+- `log_analyze = on` adds per-node timing to every statement executed on the server, logged or
+  not; set `log_timing = off` or turn it on only in a diagnostic session.
+- Never add it to `lifecycle.EXTENSIONS` or the Docker init scripts — like
+  `pg_stat_statements` it needs a preload and is absent from the pinned image.
+
+### Retrieval observability hooks (opt-in, in-core)
+
+`tortoise_extended.observability` is a zero-cost-when-disabled hook surface for measuring
+retrieval calls from application code — no tokenizer, no server module, stdlib only:
+
+```python
+from tortoise_extended.observability import (
+    RetrievalEvent,
+    emit_retrieval_event,
+    recall_at_k,
+    set_retrieval_hook,
+)
+
+def on_event(event: RetrievalEvent) -> None:
+    metrics.observe(
+        "retrieval", 1, tags={"op": event.op, "namespace": event.namespace or ""}
+    )
+
+set_retrieval_hook(on_event)
+emit_retrieval_event(
+    RetrievalEvent(op="hybrid_search", namespace="docs", result_count=8, duration_ms=4.2)
+)
+
+# Offline relevance check: share of relevant pks present in the first k results
+score = recall_at_k(expected=[1, 2, 3], retrieved=[3, 2, 9], k=2)  # 2/3
+```
+
+- The hook lives in a `ContextVar` (per task/context, default `None`); with no hook
+  installed `emit_retrieval_event` returns after one lookup, and callers can skip building
+  the event entirely. A hook that raises is caught and logged as a warning through
+  `tortoise_extended.observability` — the query result is unaffected.
+- `RetrievalEvent` is a frozen slotted dataclass (`op`, `namespace`, `result_count`,
+  optional `duration_ms`, `recall_at_k`); `recall_at_k(expected, retrieved, *, k=10)` treats
+  `expected` as a set and counts hits in `retrieved[:k]` (`0.0` for empty `expected`,
+  `FieldDefinitionError` for `k < 1`).
+- Hook call sites inside the retrieval helpers (`HybridSearch`, `GraphVectorSearch`,
+  `HybridRetriever`) are a separate opt-in wiring slice — today you emit events yourself
+  around your calls.
 
 ## Production Checklist
 

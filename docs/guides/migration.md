@@ -7,7 +7,7 @@
 There is no PyPI release yet, so install from git and pin a release tag:
 
 ```bash
-uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.6.0"
+uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.7.0"
 ```
 
 ### Step 2: Import Before Tortoise

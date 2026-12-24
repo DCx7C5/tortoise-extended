@@ -10,12 +10,16 @@ monkey-patches tortoise-orm at import time.
 **Vector & pgvector**
 - **`VectorField`** — pgvector `vector` / `halfvec` column (self-contained, no `tortoise-embeddings`)
 - **`SparseVectorField` / `BitVectorField`** — pgvector `sparsevec(N)` (1-based `dict[int, float]`) and PostgreSQL `bit(N)` (`'0'`/`'1'` string) columns
-- **`HNSWIndex` / `IVFFlatIndex`** — pgvector ANN index types
+- **`HNSWIndex` / `IVFFlatIndex`** — pgvector ANN index types (at DDL time each indexed field is cross-checked against the operator class implied by `dist_metric`: `vector_*`/`halfvec_*`, `sparsevec_*`, `bit_*`)
 - **Distance filters** — `__l1_distance`, `__l2_distance`, `__cosine_distance`, `__inner_product`; bit-only `__hamming_distance` / `__jaccard_distance` on `BitVectorField`
 - **`HybridSearch`** — weighted vector + full-text (`ts_rank_cd`) scoring, soft-delete-aware, optional tenant `namespace` scoping and typed parameterized `filters=`
 - **`HybridRetriever` / `RetrieverHit`** — one-call retrieval over `HybridSearch` + `GraphVectorSearch` + graph neighbors, fused (RRF / weighted / custom), hydrated into typed hits, with `namespace`, general `filters` and an optional reranker hook
 - **Fusion utilities** — reciprocal rank fusion, weighted score fusion, MMR diversity re-ranking
 - **Decay & recency scoring** — pure deterministic `decay_score` / `recency_score` exponential half-life helpers
+- **Multi-vector scoring** — pure `max_sim` late-interaction scorer (`expressions/multivector.py`, stdlib only; companion-table recipe)
+- **Edge-vector scoring** — `edge_vector_scores()` (`expressions/graph_vector_search.py`) ranks edges incident to a node by pgvector cosine distance in one parameterized query (soft-delete- and namespace-aware)
+- **Bounded score diffusion** — `diffuse_scores()` (`expressions/diffusion.py`) fixed-iteration personalized-PageRank-style recurrence over a node/edge model in one recursive CTE
+- **Cost & observability helpers (opt-in)** — `QueryBudget` / `validate_budget` / `apply_statement_timeout` (`guards.py`) and `RetrievalEvent` / `set_retrieval_hook` / `recall_at_k` (`observability.py`); zero-cost when unused, no tokenizer, no token estimation
 - **Optional adapter protocols** — structural `typing.Protocol` contracts for graph engines, BM25 rankers, rerankers and in-DB embedding/LLM adapters (no hard dependencies)
 
 **Graph & hierarchy**
@@ -36,7 +40,7 @@ monkey-patches tortoise-orm at import time.
 
 **Columns, models & caching**
 - **Field types** — `CharField`, `CharEnumField`, `IPv4Field`, `InetField`, `MacAddrField` / `MacAddr8Field`, `CitextField`, `PathField`, `URLField`, `UUID4Field` / `UUID7Field`, `PGPEncryptedField`
-- **Model bases** — `Model` (BigInt pk), `UnifiedIdModel`, `UserModel` (argon2id auth), `TimestampMixin`, `SoftDeleteModel` + `SoftDeleteQuerySet`, `SoftDeleteNode`, `UnifiedNode`, `VersionMixin`, `PolymorphicRefMixin` (cross-table refs), `TemporalMemoryMixin` + `supersede` (bi-temporal validity), `ProvenanceMixin` + `ExtractionMetadata`
+- **Model bases** — `Model` (BigInt pk), `UnifiedIdModel`, `UserModel` (argon2id auth), `TimestampMixin`, `SoftDeleteModel` + `SoftDeleteQuerySet`, `SoftDeleteNode`, `UnifiedNode`, `VersionMixin`, `PolymorphicRefMixin` (cross-table refs), `TemporalMemoryMixin` + `supersede` (bi-temporal validity), `ProvenanceMixin` + `ExtractionMetadata`, `TenantMixin` (explicit `for_tenant()`), `DocumentMixin` / `ChunkMixin` + `BaseDocument` / `BaseChunk` (explicit `reparent_chunks` / `soft_delete_document` helpers in `models/document.py`)
 - **Redis caching** (optional `redis` extra) — `RedisCache`, `CacheableModel`, `CachedQuerySet`, `@cached`, `CachedField` / `RedisPrimaryField`, `CachedFieldsMixin`
 - **pgcrypto helpers** — `Digest`, `DigestHex`, `HMACDigest`
 - **QuerySet & query helpers** — `QuerySet.paginate` + `PageInfo`, `QuerySet.random`, `distinct_on()`, window functions, `Model.bulk_insert` (asyncpg COPY), `ensure_extensions` / `setup`
@@ -51,7 +55,7 @@ API pages are indexed in [docs/README.md](docs/README.md).
 No PyPI release yet — install from git and pin a release tag (add `[redis]` for caching):
 
 ```bash
-uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.6.0"
+uv add "tortoise-extended @ git+https://github.com/DCx7C5/tortoise-extended@v0.7.0"
 ```
 
 ```python

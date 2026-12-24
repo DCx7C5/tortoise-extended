@@ -348,6 +348,15 @@ and `await node.delete_edges(...)` — see [Graph](graph.md#edge).
   `Graph` join on the primary key by default and require an explicit
   `node_key="uid"` (e.g. on a `UnifiedNode` model). Bare `SoftDeleteNode` has
   a `BigInt` pk — stack `(SoftDeleteNode, Node)` for UUID7 identity.
+- **Edge vectors:** an `Edge` subclass may declare a `VectorField` (e.g.
+  `embedding = VectorField(dimensions=1536)`) to store an embedding on the
+  edge itself; `Edge` remains not soft-delete-capable by default. Score the
+  edges incident to a node in one query with
+  [`edge_vector_scores`](graph-vector-search.md#edge-vectors)
+  (`from tortoise_extended.expressions.graph_vector_search import edge_vector_scores`) —
+  it returns `[(edge_pk, cosine_distance), ...]` ordered closest-first, with
+  `GraphError` when the edge model lacks the vector field or the
+  `source_id` / `target_id` endpoint columns.
 
 ---
 
@@ -499,6 +508,109 @@ version the committed row does not have, and the next `save()` raises a
 spurious `VersionMismatchError`. The instance is only as current as the last
 *committed* save: after a rollback — or after another writer touched the row —
 call `refresh_from_db()` before saving again.
+
+---
+
+## TenantMixin — explicit tenant-scoped reads
+
+`TenantMixin` is a plain, field-only mixin (`class Note(Model, TenantMixin)`) that adds one
+explicit helper — `for_tenant()` — and **nothing else**: no fields, no `save()`/`delete()`
+override, no default queryset filter, no GUC, RLS policy or partition DDL. Tenancy is
+never implicit.
+
+```python
+from tortoise import fields
+from tortoise_extended.models import Model, TenantMixin
+
+class Note(Model, TenantMixin):
+    tenant_key = "tenant_id"          # names an existing column on this model
+    tenant_id = fields.CharField(max_length=64)
+    body = fields.TextField()
+
+    class Meta:
+        table = "notes"
+
+notes = await Note.for_tenant("acme").all()
+```
+
+- `tenant_key` (class attribute, `str | None = None`) names the model's tenant column; the
+  concrete model declares the column itself and sets `tenant_key` to its name.
+- `for_tenant(cls, tenant: str) -> QuerySet[Self]` returns the lazy
+  `cls.filter(**{cls.tenant_key: tenant})` queryset — no query is executed and the caller
+  chains `order_by()` / `limit()` / `all()` as usual.
+- Raises `FieldDefinitionError` when `tenant_key` is unset, names no declared field of the
+  model, or `tenant` is not a non-empty, non-whitespace string.
+- Other reads (`.all()`, `.filter()`, traversal helpers) stay unscoped unless you filter
+  explicitly — see the [Tenant security guide](../guides/tenant-security.md) for the index
+  and partitioning recipes.
+
+---
+
+## Document/chunk layer — `DocumentMixin`, `ChunkMixin`, `BaseDocument`, `BaseChunk`
+
+An opt-in two-layer layout for RAG/retrieval applications: a document row owns its full text
+and metadata, and chunk rows hold the pieces. All four symbols are exported from
+`tortoise_extended.models`:
+
+| Symbol | Kind | Adds |
+|---|---|---|
+| `DocumentMixin` | plain field-only mixin | `title CharField(255)`, `content TextField(null=True)`, `content_hash CharField(64, null=True, db_index=True)`, `metadata_json JSONField(default=dict)` |
+| `ChunkMixin` | plain field-only mixin | `document_id BigIntField(db_index=True)`, `ordinal IntField(default=0)`, `content TextField`, `content_hash CharField(64, null=True, db_index=True)`, `metadata_json JSONField(default=dict)` |
+| `BaseDocument` | abstract base | root `Model` (`BigInt` pk) + `DocumentMixin` + `TimestampMixin` |
+| `BaseChunk` | abstract base | root `Model` (`BigInt` pk) + `ChunkMixin` + `TimestampMixin` |
+
+```python
+from tortoise_extended.fields.vector import VectorField
+from tortoise_extended.models import BaseChunk, BaseDocument
+
+class Document(BaseDocument):
+    class Meta:
+        table = "documents"
+
+class Chunk(BaseChunk):
+    embedding = VectorField(dimensions=1536)   # your embedding column; no auto-embedding
+
+    class Meta:
+        table = "chunks"
+        # Tortoise does not inherit Meta.indexes from abstract bases.
+        indexes = (("document_id", "ordinal"),)
+```
+
+- **No cross-table FK:** `document_id` is a plain indexed `BigInt` pointer — add a foreign
+  key in your own subclass if you want database-level referential integrity. Delete
+  semantics are yours (chunks are not cascaded automatically).
+- **No vector column, no auto-embedding, no blob store:** content lives in the columns;
+  add `VectorField(dimensions=N)` (or any field) to your chunk subclass and generate
+  embeddings in your own code. `content_hash` is a nullable 64-char column you fill yourself
+  (see the [Caching guide → Content-change invalidation](../guides/caching.md#content-change-invalidation-designed-gated)
+  for the digest helper pattern).
+- **`metadata_json`** is a `JSONField` with a per-instance `{}` default; its keys are your
+  application contract.
+- **Field-only mixins** follow the identity base (`class Doc(Model, DocumentMixin)`) and
+  impose no methods — no `save()`/`delete()` hooks.
+- **`Meta.indexes` is not inherited** from abstract bases, so each concrete chunk subclass
+  redeclares its own indexes.
+
+### Consistency helpers (explicit — no hooks)
+
+Two async helpers live beside the bases in `tortoise_extended.models.document` (import them
+from that module — they are not re-exported from `tortoise_extended.models` or the package
+root) and run only when called — no `save()`/`delete()` hook and no implicit cascade:
+
+```python
+from tortoise_extended.models.document import reparent_chunks, soft_delete_document
+
+# Move chunks to another parent document (one parameterized UPDATE)
+moved = await reparent_chunks(Chunk, document_id=target_doc.pk, chunk_ids=[1, 2, 3])
+
+# Soft-delete a document and its chunks in one transaction (never a hard DELETE)
+doc_rows, chunk_rows = await soft_delete_document(doc, chunk_model=Chunk)
+```
+
+| Helper | Signature | Behaviour |
+|---|---|---|
+| `reparent_chunks` | `(chunk_model, *, document_id: int, chunk_ids: Sequence[int], using_db=None) -> int` | One parameterized `UPDATE … SET document_id = $1 WHERE id IN (…)` targeting the `ChunkMixin` `document_id` field; returns the number of rows updated. Empty `chunk_ids` returns `0` without SQL; the list is bounded at 10 000 ids per call (larger raises — never truncated or split). Soft-deleted chunks stay untouched and uncounted when the model is a `SoftDeleteModel` (its default live-only filter). `FieldDefinitionError` for a non-`ChunkMixin` model, non-int/bool `document_id`, non-int/bool ids, or an oversized list. |
+| `soft_delete_document` | `(document: Model, *, chunk_model, using_db=None) -> tuple[int, int]` | Stamps `deleted_at = now` (timezone-aware UTC) on the document row and every chunk row whose resolved `document_id` equals `document.pk`, in one transaction (opened on the default connection when `using_db=None`, or on the given connection as-is). Returns `(document_rows_updated, chunk_rows_updated)`. Uses the shipped soft-delete column detection (`deleted_at`, or a renamed field mapped onto that column); the in-memory soft-delete attribute is set on `document` when its row changed. Never issues a `DELETE`. Already soft-deleted rows are not re-stamped when the model applies its live-only filter. `FieldDefinitionError` for an unsaved document (`pk is None`), a non-int/bool `pk`, either model lacking a `deleted_at` column, or the chunk model lacking a `document_id` column. |
 
 ---
 

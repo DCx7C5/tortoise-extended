@@ -186,3 +186,55 @@ Nothing, deliberately. `HybridSearch` keeps its own `ts_rank_cd` expression beca
 combine a text score with a vector distance in one statement; a `QuerySet` convenience wrapper over
 the annotate/filter pair would need a patch site and its own tests for no capability gain. The
 `SearchVectorField` item on the roadmap was re-scoped to this page for that reason.
+
+## Optional FTS-quality extensions (`unaccent`, `fuzzystrmatch`)
+
+Neither extension is installed by tortoise-extended — they are absent from
+`lifecycle.EXTENSIONS` and `docker/postgres-ext/scripts/00-extensions.sql`, and nothing here
+depends on them. Both are PostgreSQL-contributed and marked *trusted*, so a migration (or a role
+with `CREATE` on the database) can add them opt-in:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS unaccent;
+CREATE EXTENSION IF NOT EXISTS fuzzystrmatch;
+```
+
+**`unaccent`** — a filtering dictionary that removes diacritics, for accent-insensitive
+matching. Add it to a text search configuration (the explicit config name keeps
+`to_tsvector` immutable, so it works in generated `tsvector` columns and indexes):
+
+```sql
+CREATE TEXT SEARCH CONFIGURATION en_unaccented (COPY = english);
+ALTER TEXT SEARCH CONFIGURATION en_unaccented
+    ALTER MAPPING FOR hword, hword_part, word WITH unaccent, english_stem;
+
+-- PostgreSQL's documented example: accented text matches the unaccented query
+SELECT to_tsvector('en_unaccented', 'Hôtel de la Mer') @@ to_tsquery('en_unaccented', 'Hotels');
+```
+
+The `unaccent(text)` function is **not immutable** (its dictionary is looked up at run time), so
+PostgreSQL rejects it directly in an index expression or generated column. Wrap it in an
+`IMMUTABLE` SQL function pinning the dictionary (schema-qualify to your install schema), then
+index / query with the same wrapper:
+
+```sql
+CREATE OR REPLACE FUNCTION immutable_unaccent(txt text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS
+$$ SELECT unaccent('public.unaccent', txt) $$;
+
+CREATE INDEX ix_documents_title_unaccent
+ON documents USING gin (to_tsvector('english', immutable_unaccent(title)));
+```
+
+**`fuzzystrmatch`** — phonetic codes and edit distance, used **alongside** `pg_trgm` (which stays
+the indexable boolean-similarity path, [pg_trgm](trigram.md)):
+
+| Function | Use |
+|---|---|
+| `levenshtein(a, b[, costs])` / `levenshtein_less_equal(a, b, max_d)` | Edit distance (arguments up to 255 characters; `_less_equal` stops early past `max_d`) — rank or prune a bounded candidate set |
+| `daitch_mokotoff(text) -> text[]` | Six-digit phonetic codes for non-English names; match with `&&` and index with GIN (`WITH (fastupdate = off)` in PostgreSQL's own example) |
+| `soundex` / `difference(a, b) -> 0..4` / `metaphone` / `dmetaphone` / `dmetaphone_alt` | English-centric phonetic matching — documented **not** to work well with multibyte encodings such as UTF-8; do not use for non-ASCII data |
+
+Function calls like `levenshtein(code, $1) <= 2` cannot use a btree index on `code`; bound the
+candidate set first (primary filter, FTS or `pg_trgm`) and let `fuzzystrmatch` score within it.
+Background and index guidance: [Performance Tuning → Optional FTS quality](../guides/performance.md#optional-fts-quality-unaccent-and-fuzzystrmatch).
