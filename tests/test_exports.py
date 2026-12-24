@@ -77,8 +77,12 @@ class TestModelsAllCoversReexports:
         models_pkg = importlib.import_module("tortoise_extended.models")
         models_all: list[str] = getattr(models_pkg, "__all__", [])
         expected = {
+            "BaseChunk",
+            "BaseDocument",
             "CacheableModel",
             "CachedFieldsMixin",
+            "ChunkMixin",
+            "DocumentMixin",
             "Edge",
             "ExtractionMetadata",
             "HierarchyModel",
@@ -95,6 +99,7 @@ class TestModelsAllCoversReexports:
             "SoftDeleteNodeQuerySet",
             "SoftDeleteQuerySet",
             "TemporalMemoryMixin",
+            "TenantMixin",
             "TimeSeriesModel",
             "TimestampEndMixin",
             "TimestampMixin",
@@ -111,8 +116,12 @@ class TestModelsAllCoversReexports:
 
 
 _MODEL_PRIMITIVES = (
+    "BaseChunk",
+    "BaseDocument",
     "CacheableModel",
     "CachedFieldsMixin",
+    "ChunkMixin",
+    "DocumentMixin",
     "Edge",
     "ExtractionMetadata",
     "HierarchyModel",
@@ -129,6 +138,7 @@ _MODEL_PRIMITIVES = (
     "SoftDeleteNodeQuerySet",
     "SoftDeleteQuerySet",
     "TemporalMemoryMixin",
+    "TenantMixin",
     "TimeSeriesModel",
     "TimestampEndMixin",
     "TimestampMixin",

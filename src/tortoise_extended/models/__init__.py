@@ -12,8 +12,11 @@ The naming follows two families:
   :class:`SoftDeleteNodeQuerySet` (subtree-aware soft delete over the
   adjacency list), :class:`CacheableModel` (model-level Redis caching),
   :class:`HierarchyModel` (ltree materialized paths), :class:`SampleModel`
-  (TimescaleDB multi-stream) and :class:`TimeSeriesModel` (time-series base
-  subclassing ``SampleModel``).
+  (TimescaleDB multi-stream), :class:`TimeSeriesModel` (time-series base
+  subclassing ``SampleModel``), and the abstract document/chunk bases
+  :class:`BaseDocument` / :class:`BaseChunk` (root ``Model`` ``BigInt`` pk,
+  content columns, plain indexed ``document_id`` with no FK, no vector
+  column).
 * **Graph classes** — bare names with no ``Model`` suffix: :class:`Node`
   (UUID7 pk, adjacency-list graph node), :class:`Edge` (typed/weighted
   relationships, UUID4 pk) and :class:`UnifiedNode` (BigInt ``id`` + UUID7
@@ -28,9 +31,13 @@ reference pair with :func:`ref_label` / :func:`resolve_ref_model` helpers)
 add fields and override ``save()``/``delete()``/queryset methods;
 :class:`TimestampMixin`, :class:`TimestampEndMixin` and
 :class:`TemporalMemoryMixin` add timestamp or bi-temporal validity columns
-only; :class:`ProvenanceMixin` adds provenance columns (``source``,
-``confidence``, ``extraction_metadata``, typed by :class:`ExtractionMetadata`)
-and overrides no methods; :func:`supersede` retires a temporal-memory row by stamping
+only; :class:`DocumentMixin` and :class:`ChunkMixin` add document/chunk columns
+only (``metadata_json`` is an app-typed JSON dict); :class:`ProvenanceMixin`
+adds provenance columns (``source``, ``confidence``, ``extraction_metadata``,
+typed by :class:`ExtractionMetadata`) and overrides no methods;
+:class:`TenantMixin` declares no fields and adds
+only the explicit :meth:`~TenantMixin.for_tenant` filter helper (never
+implicit tenant scoping); :func:`supersede` retires a temporal-memory row by stamping
 ``valid_to``/``recorded_at``.  A method-overriding mixin must be listed
 **before** the identity base — ``class Document(VersionMixin, Model,
 TimestampMixin)``, ``class Entity(CachedFieldsMixin, CacheableModel)`` —
@@ -53,6 +60,7 @@ Usage::
 from .base import Model
 from .cacheable_model import CacheableModel
 from .cached_mixin import CachedFieldsMixin
+from .document import BaseChunk, BaseDocument, ChunkMixin, DocumentMixin
 from .graph_edge import Edge
 from .hierarchy_model import HierarchyModel
 from .mixins import TimestampEndMixin, TimestampMixin
@@ -67,6 +75,7 @@ from .sample import SampleMixin, SampleModel
 from .soft_delete import SoftDeleteModel, SoftDeleteQuerySet
 from .soft_delete_node import SoftDeleteNode, SoftDeleteNodeQuerySet
 from .temporal import TemporalMemoryMixin, supersede
+from .tenant import TenantMixin
 from .time_series import TimeSeriesModel
 from .unified import UnifiedIdModel
 from .unified_node import UnifiedNode
@@ -74,8 +83,12 @@ from .user import UserModel
 from .versioned import VersionMixin
 
 __all__ = [
+    "BaseChunk",
+    "BaseDocument",
     "CacheableModel",
     "CachedFieldsMixin",
+    "ChunkMixin",
+    "DocumentMixin",
     "Edge",
     "ExtractionMetadata",
     "HierarchyModel",
@@ -92,6 +105,7 @@ __all__ = [
     "SoftDeleteNodeQuerySet",
     "SoftDeleteQuerySet",
     "TemporalMemoryMixin",
+    "TenantMixin",
     "TimeSeriesModel",
     "TimestampEndMixin",
     "TimestampMixin",
