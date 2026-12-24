@@ -654,7 +654,7 @@ score = recall_at_k(expected=[1, 2, 3], retrieved=[3, 2, 9], k=2)  # 2/3
 - `RetrievalEvent` is a frozen slotted dataclass (`op`, `namespace`, `result_count`,
   optional `duration_ms`, `recall_at_k`); `recall_at_k(expected, retrieved, *, k=10)` treats
   `expected` as a set and counts hits in `retrieved[:k]` (`0.0` for empty `expected`,
-  `FieldDefinitionError` for `k < 1`).
+  `FieldDefinitionError` unless `k` is an `int >= 1` — `bool` is rejected).
 - Hook call sites inside the retrieval helpers (`HybridSearch`, `GraphVectorSearch`,
   `HybridRetriever`) are a separate opt-in wiring slice — today you emit events yourself
   around your calls.

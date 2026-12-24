@@ -357,13 +357,30 @@ class TestRecallAtK:
         retrieved = [*range(10), 99]
         assert recall_at_k([99], retrieved, k=11) == 1.0
 
-    @pytest.mark.parametrize("k", [0, -1, -10])
-    def test_k_less_than_one_raises_with_k_in_the_message(self, k: int) -> None:
+    @pytest.mark.parametrize(
+        "k",
+        [
+            pytest.param(0, id="zero"),
+            pytest.param(-1, id="negative"),
+            pytest.param(-10, id="large-negative"),
+            pytest.param(True, id="bool-true"),
+            pytest.param(False, id="bool-false"),
+            pytest.param(1.5, id="float"),
+            pytest.param("2", id="str"),
+        ],
+    )
+    def test_k_not_a_positive_int_raises_with_k_in_the_message(
+        self, k: int | bool | float | str
+    ) -> None:
         with pytest.raises(FieldDefinitionError) as excinfo:
             recall_at_k([1, 2], [1, 2], k=k)
         message = str(excinfo.value)
         assert "k must be >= 1" in message
         assert str(k) in message
+
+    def test_k_equal_one_considers_only_the_first_result(self) -> None:
+        assert recall_at_k([1], [1, 2], k=1) == 1.0
+        assert recall_at_k([2], [1, 2], k=1) == 0.0
 
     def test_k_validation_runs_even_when_expected_is_empty(self) -> None:
         with pytest.raises(FieldDefinitionError):

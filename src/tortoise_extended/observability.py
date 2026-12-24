@@ -143,16 +143,18 @@ def recall_at_k(
         expected: Relevant primary keys (treated as a set of relevant pks).
         retrieved: Ordered retrieved primary keys; only ``retrieved[:k]`` is
             considered.
-        k: Cutoff rank; must be at least ``1``.
+        k: Cutoff rank; must be an ``int`` at least ``1`` (``bool`` is
+            rejected).
 
     Returns:
         Fraction in ``[0.0, 1.0]`` of relevant pks retrieved in the top *k*,
         or ``0.0`` when *expected* is empty.
 
     Raises:
-        FieldDefinitionError: If *k* is less than ``1``.
+        FieldDefinitionError: If *k* is not an ``int`` or is less than ``1``
+            (``bool`` is rejected).
     """
-    if k < 1:
+    if type(k) is not int or k < 1:
         raise FieldDefinitionError(f"k must be >= 1 (got {k!r})")
     relevant = set(expected)
     if not relevant:
