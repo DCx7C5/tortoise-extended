@@ -8,6 +8,7 @@ from typing import cast
 
 from tortoise import fields
 from tortoise.backends.base.client import BaseDBAsyncClient
+from tortoise.models import Model as TortoiseModel
 
 from tortoise_extended.models import (
     BaseChunk,
@@ -28,6 +29,7 @@ RENAMED_DOCUMENT_TABLE = "document_consistency_renamed_documents"
 RENAMED_CHUNK_TABLE = "document_consistency_renamed_chunks"
 NODOC_CHUNK_TABLE = "document_consistency_nodoc_chunks"
 RENAMED_DOCID_CHUNK_TABLE = "document_consistency_renamed_docid_chunks"
+NONID_CHUNK_TABLE = "document_consistency_nonid_chunks"
 
 _TABLES = (
     DOCUMENT_TABLE,
@@ -38,6 +40,7 @@ _TABLES = (
     RENAMED_CHUNK_TABLE,
     NODOC_CHUNK_TABLE,
     RENAMED_DOCID_CHUNK_TABLE,
+    NONID_CHUNK_TABLE,
 )
 
 
@@ -103,6 +106,15 @@ class RenamedDocIdChunk(Model):
 
     class Meta:
         table = RENAMED_DOCID_CHUNK_TABLE
+
+
+class CustomPkChunk(TortoiseModel, ChunkMixin):
+    """Chunk model whose primary-key attribute is ``chunk_pk``, not ``id``."""
+
+    chunk_pk = fields.BigIntField(primary_key=True)
+
+    class Meta:
+        table = NONID_CHUNK_TABLE
 
 
 # --- Recording connection doubles ------------------------------------------

@@ -355,7 +355,7 @@ commitments.
    - **Shipped 2026-12-24 (`plan.md` §AF OD-12 / row 4926):** explicit async
      consistency helpers in `models/document.py` (imported from the module, not
      `tortoise_extended.models`): `reparent_chunks()` (one parameterized
-     `UPDATE … WHERE id IN (…)`, bounded at 10 000 ids) and
+     `UPDATE … WHERE <pk> IN (…)`, bounded at 10 000 ids) and
      `soft_delete_document()` (stamps the projected `deleted_at` column on the
      document and its chunks in one transaction via queryset `update()`; never a
      hard `DELETE`). No automatic hooks; `FieldDefinitionError` on invalid

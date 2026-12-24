@@ -347,9 +347,11 @@ async def reparent_chunks(
     """Move chunks to another parent document in one parameterized UPDATE.
 
     Runs a single queryset ``update(document_id=document_id)`` over
-    ``chunk_model.filter(id__in=chunk_ids)`` — one parameterized
-    ``UPDATE … SET document_id = $1 WHERE id IN (…)``, never raw SQL and never
-    a per-row save.  When the chunk model uses
+    ``chunk_model.filter(pk__in=chunk_ids)`` — one parameterized
+    ``UPDATE … SET document_id = $1 WHERE <pk> IN (…)``, never raw SQL and
+    never a per-row save.  The ``pk`` alias resolves to the model's primary-key
+    column, so a chunk model whose primary key is not named ``id`` works too.
+    When the chunk model uses
     :class:`~tortoise_extended.models.soft_delete.SoftDeleteModel` its default
     live-only filter applies, so already soft-deleted chunks are left untouched
     and excluded from the returned count.  No save/delete hook runs.
@@ -410,7 +412,7 @@ async def reparent_chunks(
             "into smaller calls (the list is never truncated)."
         )
     return await (
-        chunk_model.filter(id__in=ids)
+        chunk_model.filter(pk__in=ids)
         .using_db(using_db)
         .update(document_id=document_id)
     )

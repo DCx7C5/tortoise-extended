@@ -31,6 +31,7 @@ from tests._document_consistency_cases import (
     RENAMED_DOCUMENT_TABLE,
     SD_CHUNK_TABLE,
     _TABLES,
+    CustomPkChunk,
     PlainChunk,
     PlainDocument,
     RenamedChunk,
@@ -155,6 +156,27 @@ class TestReparentChunksLive:
 
         assert updated == 2
         assert await PlainChunk.filter(document_id=target.pk).count() == 2
+
+    @pytest.mark.asyncio
+    async def test_moves_chunks_on_model_with_non_id_primary_key(self) -> None:
+        """A ChunkMixin model whose pk is ``chunk_pk`` moves by its pk attribute."""
+        assert CustomPkChunk._meta.pk_attr == "chunk_pk"
+        source = await PlainDocument.create(title="source")
+        target = await PlainDocument.create(title="target")
+        moved = await CustomPkChunk.create(document_id=source.pk, content="moved")
+        untouched = await CustomPkChunk.create(document_id=source.pk, content="kept")
+
+        updated = await reparent_chunks(
+            CustomPkChunk,
+            document_id=target.pk,
+            chunk_ids=[moved.chunk_pk],
+        )
+
+        assert updated == 1
+        reloaded = await CustomPkChunk.get(pk=moved.chunk_pk)
+        assert reloaded.document_id == target.pk
+        kept = await CustomPkChunk.get(pk=untouched.chunk_pk)
+        assert kept.document_id == source.pk
 
     @pytest.mark.asyncio
     async def test_empty_chunk_ids_returns_zero_and_issues_no_query(self) -> None:
